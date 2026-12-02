@@ -145,9 +145,15 @@ test('Group call upgrades require the active peer and validate E2EE key envelope
   const rules = readRules();
   assert.match(rules, /function isValidGroupCallUpgrade\(data\)[\s\S]*?data\.status == 'connected'/);
   assert.match(rules, /function isValidLiveKitCallKeyEnvelope\(envelope\)/);
+  assert.match(rules, /function isValidLiveKitCallKeyEnvelopeHeader\(envelope\)/);
+  assert.match(rules, /function isValidGroupCallWrappedKey\(envelope, recipientUid\)/);
   assert.match(
     rules,
-    /function isValidGroupCallCreate\(callId, data\)[\s\S]*?isValidLiveKitCallKeyEnvelope\(data\.e2eeKeyEnvelope\)/
+    /function groupCallEnvelopeMatchesParticipants\(envelope, hostUid, invitedUids\)[\s\S]*?recipients\.size\(\) == inviteCount \+ 1[\s\S]*?isValidGroupCallWrappedKey\(recipients\[7\], invitedUids\[6\]\)/
+  );
+  assert.match(
+    rules,
+    /function isValidGroupCallCreate\(callId, data\)[\s\S]*?isValidLiveKitCallKeyEnvelopeHeader\(data\.e2eeKeyEnvelope\)[\s\S]*?groupCallEnvelopeMatchesParticipants\(data\.e2eeKeyEnvelope, request\.auth\.uid, invitedUids\)/
   );
   assert.match(rules, /match \/groupCallRooms\/\{callId\}[\s\S]*?allow create: if isValidGroupCallCreate\(callId, incoming\(\)\);/);
   assert.match(

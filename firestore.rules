@@ -500,7 +500,7 @@ service cloud.firestore {
           && isNonEmptyStr(envelope.ciphertextBase64, 256);
     }
 
-    function isValidLiveKitCallKeyEnvelope(envelope) {
+    function isValidLiveKitCallKeyEnvelopeHeader(envelope) {
         return envelope is map
           && envelope.keys().hasOnly([
             'encryptionVersion', 'cipherAlgorithm', 'cipherProtocol',
@@ -514,7 +514,11 @@ service cloud.firestore {
           && isNonEmptyStr(envelope.cipherAad, 200)
           && envelope.keyEnvelopes is list
           && envelope.keyEnvelopes.size() >= 1
-          && envelope.keyEnvelopes.size() <= 8
+          && envelope.keyEnvelopes.size() <= 8;
+    }
+
+    function isValidLiveKitCallKeyEnvelope(envelope) {
+        return isValidLiveKitCallKeyEnvelopeHeader(envelope)
           && isValidWrappedCallKey(envelope.keyEnvelopes[0])
           && (
             envelope.keyEnvelopes.size() < 2
@@ -544,6 +548,29 @@ service cloud.firestore {
             envelope.keyEnvelopes.size() < 8
             || isValidWrappedCallKey(envelope.keyEnvelopes[7])
           );
+    }
+
+    function isValidGroupCallWrappedKey(envelope, recipientUid) {
+      return envelope is map
+        && envelope.keys().hasOnly([
+          'recipientUid', 'ephemeralPublicKeyJwk', 'ivBase64', 'ciphertextBase64'
+        ])
+        && envelope.recipientUid == recipientUid;
+    }
+
+    // Keep Rules bounded for eight recipients; clients fully validate keys before decrypting.
+    function groupCallEnvelopeMatchesParticipants(envelope, hostUid, invitedUids) {
+      let recipients = envelope.keyEnvelopes;
+      let inviteCount = invitedUids.size();
+      return recipients.size() == inviteCount + 1
+        && isValidGroupCallWrappedKey(recipients[0], hostUid)
+        && (inviteCount < 1 || isValidGroupCallWrappedKey(recipients[1], invitedUids[0]))
+        && (inviteCount < 2 || isValidGroupCallWrappedKey(recipients[2], invitedUids[1]))
+        && (inviteCount < 3 || isValidGroupCallWrappedKey(recipients[3], invitedUids[2]))
+        && (inviteCount < 4 || isValidGroupCallWrappedKey(recipients[4], invitedUids[3]))
+        && (inviteCount < 5 || isValidGroupCallWrappedKey(recipients[5], invitedUids[4]))
+        && (inviteCount < 6 || isValidGroupCallWrappedKey(recipients[6], invitedUids[5]))
+        && (inviteCount < 7 || isValidGroupCallWrappedKey(recipients[7], invitedUids[6]));
     }
 
     function isValidGroupCall(data) {
@@ -621,7 +648,8 @@ service cloud.firestore {
         && data.mode in ['audio', 'video']
         && data.status == 'creating'
         && isBoundedStringList(invitedUids, 1, 7)
-        && isValidLiveKitCallKeyEnvelope(data.e2eeKeyEnvelope)
+        && isValidLiveKitCallKeyEnvelopeHeader(data.e2eeKeyEnvelope)
+        && groupCallEnvelopeMatchesParticipants(data.e2eeKeyEnvelope, request.auth.uid, invitedUids)
         && data.joinedUids.size() == 0
         && data.acceptedUids == [request.auth.uid]
         && data.declinedUids.size() == 0

@@ -174,3 +174,66 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
     })
   );
 });
+
+test('Firestore Rules allow phone-authenticated group calls with the maximum participant count', async (t) => {
+  const environment = await initializeTestEnvironment({
+    projectId,
+    firestore: {
+      rules: readFileSync('firestore.rules', 'utf8'),
+    },
+  });
+  t.after(() => environment.cleanup());
+
+  const hostUid = 'phone_host_uid';
+  const invitedUids = Array.from({ length: 7 }, (_, index) => `peer_uid_${index}`);
+  const recipientKeys = await Promise.all(
+    Array.from({ length: 8 }, () => createPublicKeyJwk())
+  );
+  const hostDb = environment
+    .authenticatedContext(hostUid, {
+      email: '6281328567263@phone.handrawina.app',
+      email_verified: false,
+    })
+    .firestore();
+
+  await environment.withSecurityRulesDisabled(async (context) => {
+    for (const contactUid of invitedUids) {
+      await setDoc(doc(context.firestore(), 'users', hostUid, 'contacts', contactUid), {
+        ownerUid: hostUid,
+        contactUid,
+      });
+    }
+  });
+
+  const callId = 'phone_group_call_max_8';
+  const envelope = (
+    await createLiveKitCallKeyEnvelope(callId, [
+      { uid: hostUid, publicKeyJwk: recipientKeys[0] },
+      ...invitedUids.map((uid, index) => ({
+        uid,
+        publicKeyJwk: recipientKeys[index + 1],
+      })),
+    ])
+  ).envelope;
+
+  await assertSucceeds(
+    setDoc(doc(hostDb, 'groupCallRooms', callId), {
+      callId,
+      hostUid,
+      hostName: 'Host',
+      mode: 'video',
+      status: 'creating',
+      invitedUids,
+      acceptedUids: [hostUid],
+      declinedUids: [],
+      meteredRoomName: '',
+      liveKitRoomName: '',
+      e2eeKeyEnvelope: envelope,
+      sourceCallRoomCode: '',
+      sourcePeerUid: '',
+      joinedUids: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});

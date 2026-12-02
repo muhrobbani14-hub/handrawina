@@ -408,7 +408,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'roomCode', 'mode', 'status', 'conversationId', 'hostUid', 'hostName',
           'calleeUid', 'calleeName', 'participantIds', 'offerSdp', 'offerType',
-          'answerSdp', 'answerType', 'protectIpViaTurn', 'createdAt', 'updatedAt'
+          'answerSdp', 'answerType', 'protectIpViaTurn', 'createdAt', 'updatedAt',
+          'liveKitRoomName', 'e2eeKeyEnvelope'
         ])
         && isValidId(data.roomCode) && data.roomCode.size() >= 8 && data.roomCode.size() <= 32
         && data.mode in ['audio', 'video']
@@ -872,7 +873,6 @@ service cloud.firestore {
             && incoming().status == 'ringing'
             && incoming().keys().hasAny(['e2eeKeyEnvelope'])
             && isValidLiveKitCallKeyEnvelope(incoming().e2eeKeyEnvelope)
-            && (!incoming().keys().hasAny(['liveKitRoomName']) || incoming().liveKitRoomName == '')
             && (
               (
                 isNonEmptyStr(incoming().meteredRoomName, 128)

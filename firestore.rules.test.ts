@@ -153,10 +153,23 @@ test('Group call upgrades require the active peer and validate E2EE key envelope
     rules,
     /request\.auth\.uid in existing\(\)\.acceptedUids[\s\S]*?incoming\(\)\.joinedUids\.size\(\) == groupCallJoinedUids\(existing\(\)\)\.size\(\) \+ 1[\s\S]*?hasOnly\(\['joinedUids', 'updatedAt'\]\)/
   );
+  const liveKitTransition = rules.match(
+    /existing\(\)\.status == 'creating'[\s\S]*?incoming\(\)\.acceptedUids == existing\(\)\.acceptedUids/
+  )?.[0];
+  assert.ok(liveKitTransition);
+  assert.match(
+    liveKitTransition,
+    /isNonEmptyStr\(groupCallLiveKitRoomName\(incoming\(\)\), 128\)/
+  );
+  assert.doesNotMatch(liveKitTransition, /incoming\(\)\.liveKitRoomName == ''/);
 });
 
 test('Direct LiveKit call rooms require and preserve their E2EE key envelope', () => {
   const rules = readRules();
+  assert.match(
+    rules,
+    /function isValidCallRoom\(data\)[\s\S]*?data\.keys\(\)\.hasOnly\(\[[\s\S]*?'liveKitRoomName', 'e2eeKeyEnvelope'[\s\S]*?\]\)/
+  );
   assert.match(
     rules,
     /match \/callRooms\/\{roomCode\}[\s\S]*?allow create:[\s\S]*?isValidLiveKitCallKeyEnvelope\(incoming\(\)\.e2eeKeyEnvelope\)/

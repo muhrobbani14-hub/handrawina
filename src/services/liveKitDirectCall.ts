@@ -58,6 +58,22 @@ function getErrorCode(error: unknown): string | null {
   return null;
 }
 
+function getErrorName(error: unknown): string | null {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'name' in error &&
+    typeof error.name === 'string'
+  ) {
+    return error.name;
+  }
+  return null;
+}
+
+function getErrorMessage(error: unknown): string | null {
+  return error instanceof Error ? error.message : null;
+}
+
 async function loadPeerPublicKey(
   peerUid: string,
   contacts: SavedContactRecord[]
@@ -100,6 +116,7 @@ export async function connectLiveKitDirectCall(
         params.identityKey ?? (await loadOrCreateUserIdentityKey(params.user.uid));
       failureStage = 'load_peer_public_key';
       const peerPublicKey = await loadPeerPublicKey(params.peerUid, params.contacts);
+      failureStage = 'create_call_key_envelope';
       const { envelope, key } = await createLiveKitCallKeyEnvelope(params.roomCode, [
         { uid: params.user.uid, publicKeyJwk: identity.publicKeyJwk },
         { uid: params.peerUid, publicKeyJwk: peerPublicKey },
@@ -150,6 +167,7 @@ export async function connectLiveKitDirectCall(
       failureStage = 'load_identity';
       const identity =
         params.identityKey ?? (await loadOrCreateUserIdentityKey(params.user.uid));
+      failureStage = 'decrypt_call_key_envelope';
       mediaKey = await decryptLiveKitCallKeyEnvelope({
         callId: params.roomCode,
         envelope: call.e2eeKeyEnvelope,
@@ -235,6 +253,8 @@ export async function connectLiveKitDirectCall(
     console.error('LiveKit direct call failed at stage:', {
       stage: failureStage,
       code: getErrorCode(error),
+      errorName: getErrorName(error),
+      errorMessage: getErrorMessage(error),
     });
     unsubscribe();
     let cleanupMessage = '';

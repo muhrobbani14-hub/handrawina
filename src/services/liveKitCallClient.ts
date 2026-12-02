@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   ExternalE2EEKeyProvider,
   Room,
+  RoomEvent,
 } from 'livekit-client';
 
 export type LiveKitCallType = 'direct' | 'group';
@@ -77,5 +78,46 @@ export async function createE2EELiveKitRoom(mediaKey: string): Promise<Room> {
   } catch (error) {
     worker.terminate();
     throw error;
+  }
+}
+
+export async function enableLiveKitE2EE(room: Room): Promise<void> {
+  if (room.isE2EEEnabled) return;
+
+  const localIdentity = room.localParticipant.identity;
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timeoutId);
+      room.off(RoomEvent.ParticipantEncryptionStatusChanged, onEncryptionStatusChanged);
+      room.off(RoomEvent.EncryptionError, onEncryptionError);
+    };
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (error) reject(error);
+      else resolve();
+    };
+    const onEncryptionStatusChanged = (enabled: boolean, participant?: { identity: string }) => {
+      if (enabled && participant?.identity === localIdentity) finish();
+    };
+    const onEncryptionError = (error: Error, participant?: { identity: string }) => {
+      if (!participant || participant.identity === localIdentity) finish(error);
+    };
+    const timeoutId = setTimeout(
+      () => finish(new Error('LiveKit tidak mengonfirmasi aktivasi E2EE dalam batas waktu.')),
+      10_000
+    );
+
+    room.on(RoomEvent.ParticipantEncryptionStatusChanged, onEncryptionStatusChanged);
+    room.on(RoomEvent.EncryptionError, onEncryptionError);
+    void room.setE2EEEnabled(true).catch((error: unknown) => {
+      finish(error instanceof Error ? error : new Error(String(error)));
+    });
+  });
+
+  if (!room.isE2EEEnabled) {
+    throw new Error('LiveKit mengirim status E2EE aktif yang tidak konsisten.');
   }
 }

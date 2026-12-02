@@ -17,7 +17,11 @@ import {
 } from '../crypto/liveKitCallKey';
 import type { SavedContactRecord } from '../utils/phoneAuthAndContacts';
 import { loadOrCreateUserIdentityKey, type PersistentIdentityKey } from './handrawinaFirestore';
-import { createE2EELiveKitRoom, requestLiveKitAccessToken } from './liveKitCallClient';
+import {
+  createE2EELiveKitRoom,
+  enableLiveKitE2EE,
+  requestLiveKitAccessToken,
+} from './liveKitCallClient';
 
 export interface LiveKitDirectCallParams {
   user: User;
@@ -83,7 +87,6 @@ export async function connectLiveKitDirectCall(
     params.displayName.trim() || params.user.displayName?.trim() || 'Pengguna Handrawina';
   const callRef = doc(db, 'callRooms', params.roomCode);
   let mediaKey: string;
-  let callRoomCreated = false;
   let room: Room | null = null;
   let unsubscribe: Unsubscribe = () => {};
   let failureStage = 'validate_call';
@@ -123,7 +126,6 @@ export async function connectLiveKitDirectCall(
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
-      callRoomCreated = true;
       params.onCallRoomReady();
     } else {
       failureStage = 'read_call_room';
@@ -141,7 +143,6 @@ export async function connectLiveKitDirectCall(
       ) {
         throw new Error('Panggilan ini tidak mengizinkan akun Anda bergabung.');
       }
-      callRoomCreated = true;
       params.onCallRoomReady();
       if (!isLiveKitCallKeyEnvelope(call.e2eeKeyEnvelope)) {
         throw new Error('Panggilan ini tidak memiliki kunci E2EE yang valid.');
@@ -194,7 +195,7 @@ export async function connectLiveKitDirectCall(
       params.onPeerConnected(participant.name || 'Peserta', participant.identity);
     });
     room.on(RoomEvent.ParticipantEncryptionStatusChanged, (encrypted, participant) => {
-      if (!encrypted && participant) {
+      if (!encrypted && participant && participant.identity !== room?.localParticipant.identity) {
         params.onE2eeFailure(`${participant.name || 'Peserta'} belum mengaktifkan E2EE.`);
       }
     });
@@ -220,10 +221,7 @@ export async function connectLiveKitDirectCall(
     failureStage = 'connect_livekit_room';
     await room.connect(access.url, access.token);
     failureStage = 'enable_e2ee';
-    await room.setE2EEEnabled(true);
-    if (!room.isE2EEEnabled) {
-      throw new Error('LiveKit tidak mengaktifkan E2EE; panggilan non-E2EE ditolak.');
-    }
+    await enableLiveKitE2EE(room);
     failureStage = 'publish_microphone';
     for (const track of params.localStream.getAudioTracks()) {
       await room.localParticipant.publishTrack(track, { source: Track.Source.Microphone });
@@ -248,19 +246,6 @@ export async function connectLiveKitDirectCall(
           cleanupError instanceof Error
             ? cleanupError.message
             : 'Gagal menutup koneksi LiveKit.';
-      }
-    }
-    if (callRoomCreated) {
-      try {
-        await updateDoc(callRef, { status: 'ended', updatedAt: serverTimestamp() });
-      } catch (cleanupError) {
-        const firestoreCleanupMessage =
-          cleanupError instanceof Error
-            ? cleanupError.message
-            : 'Gagal mengakhiri ruang panggilan.';
-        cleanupMessage = cleanupMessage
-          ? `${cleanupMessage} ${firestoreCleanupMessage}`
-          : firestoreCleanupMessage;
       }
     }
     if (cleanupMessage) {

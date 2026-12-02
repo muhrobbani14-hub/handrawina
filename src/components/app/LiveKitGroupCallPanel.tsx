@@ -34,6 +34,7 @@ import {
 import { loadOrCreateUserIdentityKey } from '../../services/handrawinaFirestore';
 import {
   createE2EELiveKitRoom,
+  enableLiveKitE2EE,
   requestLiveKitAccessToken,
   type LiveKitAccessToken,
 } from '../../services/liveKitCallClient';
@@ -502,7 +503,11 @@ export function LiveKitGroupCallPanel({
         updateRemoteTrack(track, participant, true);
       });
       room.on(RoomEvent.ParticipantEncryptionStatusChanged, (encrypted, participant) => {
-        if (!encrypted && participant) {
+        if (
+          !encrypted &&
+          participant &&
+          participant.identity !== room.localParticipant.identity
+        ) {
           setError(`${participant.name || 'Peserta'} belum mengaktifkan E2EE; panggilan dihentikan.`);
           void finishCurrentCall(false).catch((error) => {
             console.error('Failed to close a call with an unencrypted participant:', error);
@@ -542,10 +547,7 @@ export function LiveKitGroupCallPanel({
 
       try {
         await room.connect(tokenResponse.url, tokenResponse.token);
-        await room.setE2EEEnabled(true);
-        if (!room.isE2EEEnabled) {
-          throw new Error('LiveKit tidak mengaktifkan enkripsi media. Panggilan non-E2EE ditolak.');
-        }
+        await enableLiveKitE2EE(room);
         await room.localParticipant.setMicrophoneEnabled(true);
         if (call.mode === 'video') {
           await room.localParticipant.setCameraEnabled(true);

@@ -24,7 +24,7 @@ import {
   Track,
   type Room,
 } from 'livekit-client';
-import { db } from '../../firebase';
+import { db, refreshVerifiedCallIdentity } from '../../firebase';
 import type { LiveKitCallKeyEnvelope } from '../../crypto/liveKitCallKey';
 import {
   createLiveKitCallKeyEnvelope,
@@ -130,6 +130,18 @@ function toGroupCallRecord(callId: string, value: unknown): GroupCallRecord | nu
 
 function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
+}
+
+function getErrorCode(error: unknown): string | null {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'code' in error &&
+    typeof error.code === 'string'
+  ) {
+    return error.code;
+  }
+  return null;
 }
 
 async function markGroupCallParticipantJoined(callId: string, uid: string): Promise<void> {
@@ -335,6 +347,10 @@ export function LiveKitGroupCallPanel({
         setIncomingCalls(activeCalls);
       },
       (snapshotError) => {
+        console.error('LiveKit group call failed at stage:', {
+          stage: 'listen_group_call_invites',
+          code: getErrorCode(snapshotError),
+        });
         setError(`Gagal memuat undangan panggilan grup: ${snapshotError.message}`);
       }
     );
@@ -417,6 +433,10 @@ export function LiveKitGroupCallPanel({
         }
       },
       (snapshotError) => {
+        console.error('LiveKit group call failed at stage:', {
+          stage: 'listen_group_call_status',
+          code: getErrorCode(snapshotError),
+        });
         setError(`Gagal memantau panggilan grup: ${snapshotError.message}`);
       }
     );
@@ -582,7 +602,11 @@ export function LiveKitGroupCallPanel({
     let failureStage = 'prepare';
     try {
       const callRef = doc(collection(db, 'groupCallRooms'));
-      const cleanName = (displayName || firebaseUser.displayName || 'Pengguna').slice(0, 80);
+      const cleanName = (
+        displayName.trim() || firebaseUser.displayName?.trim() || 'Pengguna'
+      ).slice(0, 80);
+      failureStage = 'refresh_auth_claims';
+      await refreshVerifiedCallIdentity(firebaseUser);
       failureStage = 'load_identity';
       const identity = await loadOrCreateUserIdentityKey(firebaseUser.uid);
       const recipients = [
@@ -654,7 +678,10 @@ export function LiveKitGroupCallPanel({
       );
       setSelectedUids([]);
     } catch (error) {
-      console.error('LiveKit group call failed at stage:', failureStage);
+      console.error('LiveKit group call failed at stage:', {
+        stage: failureStage,
+        code: getErrorCode(error),
+      });
       const message = getErrorMessage(error, 'Gagal memulai panggilan grup.');
       if (createdCallRef) {
         try {
@@ -689,6 +716,7 @@ export function LiveKitGroupCallPanel({
     onActiveChange(true);
     setError(null);
     try {
+      await refreshVerifiedCallIdentity(firebaseUser);
       const callRef = doc(db, 'groupCallRooms', call.callId);
       await runTransaction(db, async (transaction) => {
         const snapshot = await transaction.get(callRef);
@@ -735,6 +763,10 @@ export function LiveKitGroupCallPanel({
       };
       await joinLiveKitRoom({ ...call, status: 'active' }, access);
     } catch (error) {
+      console.error('LiveKit group call failed at stage:', {
+        stage: 'accept_group_call',
+        code: getErrorCode(error),
+      });
       setError(getErrorMessage(error, 'Gagal bergabung ke panggilan grup.'));
       if (!activeGroupCallRef.current) onActiveChange(false);
     } finally {
@@ -747,6 +779,7 @@ export function LiveKitGroupCallPanel({
     setBusy(true);
     setError(null);
     try {
+      await refreshVerifiedCallIdentity(firebaseUser);
       const callRef = doc(db, 'groupCallRooms', call.callId);
       await runTransaction(db, async (transaction) => {
         const snapshot = await transaction.get(callRef);
@@ -769,6 +802,10 @@ export function LiveKitGroupCallPanel({
         });
       });
     } catch (error) {
+      console.error('LiveKit group call failed at stage:', {
+        stage: 'decline_group_call',
+        code: getErrorCode(error),
+      });
       setError(getErrorMessage(error, 'Gagal menolak undangan panggilan.'));
     } finally {
       setBusy(false);

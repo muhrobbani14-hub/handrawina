@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
+  getIdTokenResult,
   getAuth,
   GoogleAuthProvider,
   signInWithEmailAndPassword,
@@ -16,12 +17,20 @@ import {
   validatePhonePin,
   type NormalizedPhoneIdentity,
 } from './utils/phoneAuthAndContacts';
+import { hasVerifiedCallIdentity } from './utils/callAuthorization';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export async function refreshVerifiedCallIdentity(user: User): Promise<void> {
+  const tokenResult = await getIdTokenResult(user, true);
+  if (!hasVerifiedCallIdentity(tokenResult.claims)) {
+    throw new Error('Akun belum memenuhi verifikasi Firebase yang diwajibkan untuk panggilan.');
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

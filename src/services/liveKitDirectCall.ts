@@ -9,7 +9,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { RoomEvent, Track, type Room } from 'livekit-client';
-import { db } from '../firebase';
+import { db, refreshVerifiedCallIdentity } from '../firebase';
 import {
   createLiveKitCallKeyEnvelope,
   decryptLiveKitCallKeyEnvelope,
@@ -42,6 +42,18 @@ export interface LiveKitDirectCallConnection {
   unsubscribe: Unsubscribe;
 }
 
+function getErrorCode(error: unknown): string | null {
+  if (
+    error &&
+    typeof error === 'object' &&
+    'code' in error &&
+    typeof error.code === 'string'
+  ) {
+    return error.code;
+  }
+  return null;
+}
+
 async function loadPeerPublicKey(
   peerUid: string,
   contacts: SavedContactRecord[]
@@ -67,29 +79,37 @@ export async function connectLiveKitDirectCall(
   if (params.direction === 'outgoing' && params.peerUid === params.user.uid) {
     throw new Error('Akun tidak dapat menelepon dirinya sendiri.');
   }
+  const displayName =
+    params.displayName.trim() || params.user.displayName?.trim() || 'Pengguna Handrawina';
   const callRef = doc(db, 'callRooms', params.roomCode);
   let mediaKey: string;
   let callRoomCreated = false;
   let room: Room | null = null;
   let unsubscribe: Unsubscribe = () => {};
+  let failureStage = 'validate_call';
 
   try {
+    failureStage = 'refresh_auth_claims';
+    await refreshVerifiedCallIdentity(params.user);
     if (params.direction === 'outgoing') {
+      failureStage = 'load_identity';
       const identity =
         params.identityKey ?? (await loadOrCreateUserIdentityKey(params.user.uid));
+      failureStage = 'load_peer_public_key';
       const peerPublicKey = await loadPeerPublicKey(params.peerUid, params.contacts);
       const { envelope, key } = await createLiveKitCallKeyEnvelope(params.roomCode, [
         { uid: params.user.uid, publicKeyJwk: identity.publicKeyJwk },
         { uid: params.peerUid, publicKeyJwk: peerPublicKey },
       ]);
       mediaKey = key;
+      failureStage = 'create_call_room';
       await setDoc(callRef, {
         roomCode: params.roomCode,
         mode: params.mode,
         status: 'ringing',
         conversationId: params.conversationId,
         hostUid: params.user.uid,
-        hostName: params.displayName,
+        hostName: displayName,
         calleeUid: '',
         calleeName: '',
         participantIds: [params.user.uid, params.peerUid],
@@ -106,6 +126,7 @@ export async function connectLiveKitDirectCall(
       callRoomCreated = true;
       params.onCallRoomReady();
     } else {
+      failureStage = 'read_call_room';
       const snapshot = await getDoc(callRef);
       if (!snapshot.exists()) throw new Error('Ruang panggilan tidak ditemukan.');
       const call = snapshot.data();
@@ -125,6 +146,7 @@ export async function connectLiveKitDirectCall(
       if (!isLiveKitCallKeyEnvelope(call.e2eeKeyEnvelope)) {
         throw new Error('Panggilan ini tidak memiliki kunci E2EE yang valid.');
       }
+      failureStage = 'load_identity';
       const identity =
         params.identityKey ?? (await loadOrCreateUserIdentityKey(params.user.uid));
       mediaKey = await decryptLiveKitCallKeyEnvelope({
@@ -133,22 +155,25 @@ export async function connectLiveKitDirectCall(
         recipientUid: params.user.uid,
         identityPrivateKey: identity.keyPair.privateKey,
       });
+      failureStage = 'accept_call_room';
       await updateDoc(callRef, {
         status: 'connected',
         calleeUid: params.user.uid,
-        calleeName: params.displayName,
+        calleeName: displayName,
         answerSdp: '',
         answerType: '',
         updatedAt: serverTimestamp(),
       });
     }
 
+    failureStage = 'request_livekit_token';
     const access = await requestLiveKitAccessToken({
       user: params.user,
       callType: 'direct',
       callId: params.roomCode,
-      displayName: params.displayName,
+      displayName,
     });
+    failureStage = 'create_e2ee_room';
     room = await createE2EELiveKitRoom(mediaKey);
     let remoteStream: MediaStream | null = null;
     room.on(RoomEvent.TrackSubscribed, (track) => {
@@ -183,22 +208,36 @@ export async function connectLiveKitDirectCall(
           params.onCallEndedRemotely();
         }
       },
-      (error) => params.onE2eeFailure(`Gagal memantau status panggilan: ${error.message}`)
+      (error) => {
+        console.error('LiveKit direct call failed at stage:', {
+          stage: 'listen_call_room',
+          code: getErrorCode(error),
+        });
+        params.onE2eeFailure(`Gagal memantau status panggilan: ${error.message}`);
+      }
     );
 
+    failureStage = 'connect_livekit_room';
     await room.connect(access.url, access.token);
+    failureStage = 'enable_e2ee';
     await room.setE2EEEnabled(true);
     if (!room.isE2EEEnabled) {
       throw new Error('LiveKit tidak mengaktifkan E2EE; panggilan non-E2EE ditolak.');
     }
+    failureStage = 'publish_microphone';
     for (const track of params.localStream.getAudioTracks()) {
       await room.localParticipant.publishTrack(track, { source: Track.Source.Microphone });
     }
+    failureStage = 'publish_camera';
     for (const track of params.localStream.getVideoTracks()) {
       await room.localParticipant.publishTrack(track, { source: Track.Source.Camera });
     }
     return { room, unsubscribe };
   } catch (error) {
+    console.error('LiveKit direct call failed at stage:', {
+      stage: failureStage,
+      code: getErrorCode(error),
+    });
     unsubscribe();
     let cleanupMessage = '';
     if (room) {

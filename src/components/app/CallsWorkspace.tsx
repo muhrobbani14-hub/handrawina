@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Camera,
@@ -13,6 +13,7 @@ import {
   Users,
   Video,
   VideoOff,
+  Volume2,
 } from 'lucide-react';
 import type { CallRecord, Conversation } from '../../types/handrawina';
 import type { SavedContactRecord } from '../../utils/phoneAuthAndContacts';
@@ -81,6 +82,7 @@ export function CallsWorkspace({
   const [cameraOn, setCameraOn] = useState(true);
   const [screenSharing, setScreenSharing] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [remoteAudioBlocked, setRemoteAudioBlocked] = useState(false);
   const oneToOneCallContext = useMemo(
     () =>
       activeCall && callConnected && activeCall.peerUid
@@ -98,12 +100,47 @@ export function CallsWorkspace({
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const onLocalStreamReadyRef = useRef(onLocalStreamReady);
   onLocalStreamReadyRef.current = onLocalStreamReady;
   const onCallSetupErrorRef = useRef(onCallSetupError);
   onCallSetupErrorRef.current = onCallSetupError;
+  const remoteAudioStream = useMemo(() => {
+    const tracks = remoteStream?.getAudioTracks() ?? [];
+    return tracks.length > 0 ? new MediaStream(tracks) : null;
+  }, [remoteStream]);
+  const remoteVideoStream = useMemo(() => {
+    const tracks = remoteStream?.getVideoTracks() ?? [];
+    return tracks.length > 0 ? new MediaStream(tracks) : null;
+  }, [remoteStream]);
+
+  const playRemoteAudio = useCallback(async () => {
+    const audioElement = remoteAudioRef.current;
+    if (!audioElement) return;
+
+    try {
+      await audioElement.play();
+      setRemoteAudioBlocked(false);
+    } catch (error) {
+      if (
+        error &&
+        typeof error === 'object' &&
+        'name' in error &&
+        error.name === 'NotAllowedError'
+      ) {
+        setRemoteAudioBlocked(true);
+        return;
+      }
+      console.error('Failed to play remote call audio:', error);
+      setMediaNotice(
+        error instanceof Error
+          ? `Audio peserta gagal diputar: ${error.message}`
+          : 'Audio peserta gagal diputar oleh browser.'
+      );
+    }
+  }, []);
 
   // Join call room by code form
   const [joinRoomInput, setJoinRoomInput] = useState('');
@@ -213,12 +250,26 @@ export function CallsWorkspace({
     return () => window.clearInterval(timer);
   }, [activeCall?.roomCode, callConnected]);
 
-  // Attach remote WebRTC stream whenever received from peer
+  // Keep remote audio separate from video so mobile browsers can unlock playback.
   useEffect(() => {
     if (remoteVideoRef.current) {
-      remoteVideoRef.current.srcObject = remoteStream;
+      remoteVideoRef.current.srcObject = remoteVideoStream;
     }
-  }, [remoteStream, activeCall?.participants.length]);
+  }, [remoteVideoStream, activeCall?.participants.length]);
+
+  useEffect(() => {
+    const audioElement = remoteAudioRef.current;
+    if (!audioElement) return;
+
+    audioElement.srcObject = remoteAudioStream;
+    setRemoteAudioBlocked(false);
+    if (remoteAudioStream) void playRemoteAudio();
+
+    return () => {
+      audioElement.pause();
+      audioElement.srcObject = null;
+    };
+  }, [playRemoteAudio, remoteAudioStream]);
 
   // Attach active stream to <video> element whenever cameraOn / screenSharing flips
   useEffect(() => {
@@ -374,7 +425,7 @@ export function CallsWorkspace({
                 const showLiveVideoElement =
                   isLocal && ((hasLiveVideoTrack && cameraOn) || screenSharing);
                 const showRemoteVideoElement =
-                  isFirstRemote && Boolean(remoteStream && remoteStream.getTracks().length > 0);
+                  isFirstRemote && Boolean(remoteVideoStream);
 
                 return (
                   <div
@@ -395,6 +446,7 @@ export function CallsWorkspace({
                         ref={remoteVideoRef}
                         autoPlay
                         playsInline
+                        muted
                         className="absolute inset-0 w-full h-full object-cover"
                       />
                     )}
@@ -438,10 +490,21 @@ export function CallsWorkspace({
                 );
               })}
             </div>
+            <audio ref={remoteAudioRef} autoPlay playsInline className="sr-only" />
 
             {/* Call Control Bar */}
             <div className="px-5 py-4 border-t border-amber-200/15 bg-stone-900/75 flex flex-wrap items-center justify-end gap-3">
               <div className="flex flex-wrap items-center gap-2">
+                {remoteAudioBlocked && (
+                  <button
+                    type="button"
+                    onClick={() => void playRemoteAudio()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border border-amber-400 bg-amber-400 text-stone-950 cursor-pointer whitespace-nowrap"
+                  >
+                    <Volume2 className="w-4 h-4" aria-hidden="true" />
+                    Aktifkan suara lawan bicara
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setMuted((m) => !m)}

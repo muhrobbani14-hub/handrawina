@@ -39,7 +39,7 @@ test('Phase 0 Dirty Dozen #3: Shadow field injection blocked via hasAll + hasOnl
     'isValidQrToken',
     'isValidConversation',
     'isValidMessage',
-    'isValidCallRoom',
+    'isValidCallRoomFields',
     'isValidCallSignalBucket',
     'isValidStatusUpdate',
   ];
@@ -47,7 +47,11 @@ test('Phase 0 Dirty Dozen #3: Shadow field injection blocked via hasAll + hasOnl
     const fnIdx = rules.indexOf(`function ${fn}(data)`);
     assert.ok(fnIdx !== -1, `Missing validation blueprint ${fn}`);
     const slice = rules.slice(fnIdx, fnIdx + 2200);
-    assert.ok(slice.includes('data.keys().hasAll('), `${fn} must enforce hasAll`);
+    if (fn === 'isValidCallRoomFields') {
+      assert.ok(slice.includes('data.keys().hasOnly('), `${fn} must reject unexpected fields`);
+    } else {
+      assert.ok(slice.includes('data.keys().hasAll('), `${fn} must enforce hasAll`);
+    }
     assert.ok(slice.includes('data.keys().hasOnly('), `${fn} must enforce hasOnly`);
   }
 });
@@ -143,7 +147,12 @@ test('Group call upgrades require the active peer and validate E2EE key envelope
   assert.match(rules, /function isValidLiveKitCallKeyEnvelope\(envelope\)/);
   assert.match(
     rules,
-    /incoming\(\)\.keys\(\)\.hasAny\(\['e2eeKeyEnvelope'\]\)[\s\S]*?isValidLiveKitCallKeyEnvelope\(incoming\(\)\.e2eeKeyEnvelope\)/
+    /function isValidGroupCallCreate\(callId, data\)[\s\S]*?isValidLiveKitCallKeyEnvelope\(data\.e2eeKeyEnvelope\)/
+  );
+  assert.match(rules, /match \/groupCallRooms\/\{callId\}[\s\S]*?allow create: if isValidGroupCallCreate\(callId, incoming\(\)\);/);
+  assert.match(
+    rules,
+    /match \/groupCallRooms\/\{callId\}[\s\S]*?allow update:[\s\S]*?incoming\(\)\.e2eeKeyEnvelope == existing\(\)\.e2eeKeyEnvelope/
   );
   assert.match(
     rules,
@@ -168,15 +177,16 @@ test('Direct LiveKit call rooms require and preserve their E2EE key envelope', (
   const rules = readRules();
   assert.match(
     rules,
-    /function isValidCallRoom\(data\)[\s\S]*?data\.keys\(\)\.hasOnly\(\[[\s\S]*?'liveKitRoomName', 'e2eeKeyEnvelope'[\s\S]*?\]\)/
+    /function isValidCallRoomFields\(data\)[\s\S]*?data\.keys\(\)\.hasOnly\(\[[\s\S]*?'liveKitRoomName', 'e2eeKeyEnvelope'[\s\S]*?\]\)/
   );
   assert.match(
     rules,
-    /match \/callRooms\/\{roomCode\}[\s\S]*?allow create:[\s\S]*?isValidLiveKitCallKeyEnvelope\(incoming\(\)\.e2eeKeyEnvelope\)/
+    /match \/callRooms\/\{roomCode\}[\s\S]*?allow create:[\s\S]*?isValidCallRoom\(incoming\(\)\)[\s\S]*?incoming\(\)\.keys\(\)\.hasAny\(\['e2eeKeyEnvelope'\]\)/
   );
+  assert.match(rules, /function isValidCallRoom\(data\)[\s\S]*?isValidLiveKitCallKeyEnvelope\(data\.e2eeKeyEnvelope\)/);
   assert.match(
     rules,
-    /callRoomE2eeKeyEnvelope\(incoming\(\)\) == callRoomE2eeKeyEnvelope\(existing\(\)\)/
+    /match \/callRooms\/\{roomCode\}[\s\S]*?allow update:[\s\S]*?callRoomE2eeKeyEnvelope\(incoming\(\)\) == callRoomE2eeKeyEnvelope\(existing\(\)\)/
   );
 });
 

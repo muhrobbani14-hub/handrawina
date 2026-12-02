@@ -398,14 +398,8 @@ service cloud.firestore {
         );
     }
 
-    function isValidCallRoom(data) {
-      return data.keys().hasAll([
-          'roomCode', 'mode', 'status', 'conversationId', 'hostUid', 'hostName',
-          'calleeUid', 'calleeName', 'participantIds', 'offerSdp', 'offerType',
-          'answerSdp', 'answerType', 'protectIpViaTurn', 'createdAt', 'updatedAt',
-          'liveKitRoomName', 'e2eeKeyEnvelope'
-        ])
-        && data.keys().hasOnly([
+    function isValidCallRoomFields(data) {
+      return data.keys().hasOnly([
           'roomCode', 'mode', 'status', 'conversationId', 'hostUid', 'hostName',
           'calleeUid', 'calleeName', 'participantIds', 'offerSdp', 'offerType',
           'answerSdp', 'answerType', 'protectIpViaTurn', 'createdAt', 'updatedAt',
@@ -426,12 +420,14 @@ service cloud.firestore {
         && isOptStr(data.answerType, 16)
         && data.protectIpViaTurn is bool
         && (!data.keys().hasAny(['liveKitRoomName']) || isOptStr(data.liveKitRoomName, 128))
-        && (
-          !data.keys().hasAny(['e2eeKeyEnvelope'])
-          || isValidLiveKitCallKeyEnvelope(data.e2eeKeyEnvelope)
-        )
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidCallRoom(data) {
+      return isValidCallRoomFields(data)
+        && (!data.keys().hasAny(['e2eeKeyEnvelope'])
+          || isValidLiveKitCallKeyEnvelope(data.e2eeKeyEnvelope));
     }
 
     function callRoomLiveKitRoomName(data) {
@@ -488,15 +484,11 @@ service cloud.firestore {
 
     function isValidWrappedCallKey(envelope) {
         return envelope is map
-          && envelope.keys().hasAll([
-            'recipientUid', 'ephemeralPublicKeyJwk', 'ivBase64', 'ciphertextBase64'
-          ])
           && envelope.keys().hasOnly([
             'recipientUid', 'ephemeralPublicKeyJwk', 'ivBase64', 'ciphertextBase64'
           ])
           && isValidId(envelope.recipientUid)
           && envelope.ephemeralPublicKeyJwk is map
-          && envelope.ephemeralPublicKeyJwk.keys().hasAll(['kty', 'crv', 'x', 'y'])
           && envelope.ephemeralPublicKeyJwk.keys().hasOnly([
             'kty', 'crv', 'x', 'y', 'ext', 'key_ops'
           ])
@@ -510,10 +502,6 @@ service cloud.firestore {
 
     function isValidLiveKitCallKeyEnvelope(envelope) {
         return envelope is map
-          && envelope.keys().hasAll([
-            'encryptionVersion', 'cipherAlgorithm', 'cipherProtocol',
-            'cipherIvBase64', 'ciphertextBase64', 'cipherAad', 'keyEnvelopes'
-          ])
           && envelope.keys().hasOnly([
             'encryptionVersion', 'cipherAlgorithm', 'cipherProtocol',
             'cipherIvBase64', 'ciphertextBase64', 'cipherAad', 'keyEnvelopes'
@@ -559,11 +547,10 @@ service cloud.firestore {
     }
 
     function isValidGroupCall(data) {
-      return data.keys().hasAll([
-          'callId', 'hostUid', 'hostName', 'mode', 'status', 'invitedUids',
-          'acceptedUids', 'declinedUids', 'meteredRoomName', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
+      let sourceCallRoomCode = groupCallSourceRoomCode(data);
+      let sourcePeerUid = groupCallSourcePeerUid(data);
+      let joinedUids = groupCallJoinedUids(data);
+      return data.keys().hasOnly([
           'callId', 'hostUid', 'hostName', 'mode', 'status', 'invitedUids',
           'acceptedUids', 'declinedUids', 'meteredRoomName', 'createdAt', 'updatedAt',
           'sourceCallRoomCode', 'sourcePeerUid', 'joinedUids',
@@ -581,22 +568,15 @@ service cloud.firestore {
         && (!data.keys().hasAny(['sourcePeerUid']) || isOptStr(data.sourcePeerUid, 128))
         && (!data.keys().hasAny(['liveKitRoomName']) || isOptStr(data.liveKitRoomName, 128))
         && (
-          !data.keys().hasAny(['e2eeKeyEnvelope'])
-          || isValidLiveKitCallKeyEnvelope(data.e2eeKeyEnvelope)
-        )
-        && (
           !data.keys().hasAny(['joinedUids'])
-          || (
-            isBoundedStringList(data.joinedUids, 0, 8)
-            && data.joinedUids.toSet().size() == data.joinedUids.size()
-          )
+          || isBoundedStringList(joinedUids, 0, 8)
         )
         && (
-          (groupCallSourceRoomCode(data) == '' && groupCallSourcePeerUid(data) == '')
+          (sourceCallRoomCode == '' && sourcePeerUid == '')
           || (
-            isNonEmptyStr(groupCallSourceRoomCode(data), 128)
-            && isNonEmptyStr(groupCallSourcePeerUid(data), 128)
-            && groupCallSourcePeerUid(data) in data.invitedUids
+            isNonEmptyStr(sourceCallRoomCode, 128)
+            && isNonEmptyStr(sourcePeerUid, 128)
+            && sourcePeerUid in data.invitedUids
           )
         )
         && isOptStr(data.meteredRoomName, 128)
@@ -615,13 +595,43 @@ service cloud.firestore {
     }
 
     function invitedContactsAreSaved(ownerUid, invitedUids, sourcePeerUid) {
-      return (invitedUids.size() < 1 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[0], sourcePeerUid))
-        && (invitedUids.size() < 2 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[1], sourcePeerUid))
-        && (invitedUids.size() < 3 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[2], sourcePeerUid))
-        && (invitedUids.size() < 4 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[3], sourcePeerUid))
-        && (invitedUids.size() < 5 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[4], sourcePeerUid))
-        && (invitedUids.size() < 6 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[5], sourcePeerUid))
-        && (invitedUids.size() < 7 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[6], sourcePeerUid));
+      let inviteCount = invitedUids.size();
+      return (inviteCount < 1 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[0], sourcePeerUid))
+        && (inviteCount < 2 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[1], sourcePeerUid))
+        && (inviteCount < 3 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[2], sourcePeerUid))
+        && (inviteCount < 4 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[3], sourcePeerUid))
+        && (inviteCount < 5 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[4], sourcePeerUid))
+        && (inviteCount < 6 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[5], sourcePeerUid))
+        && (inviteCount < 7 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[6], sourcePeerUid));
+    }
+
+    function isValidGroupCallCreate(callId, data) {
+      let invitedUids = data.invitedUids;
+      let sourcePeerUid = groupCallSourcePeerUid(data);
+      return isVerifiedUser()
+        && data.keys().hasOnly([
+          'callId', 'hostUid', 'hostName', 'mode', 'status', 'invitedUids',
+          'acceptedUids', 'declinedUids', 'meteredRoomName', 'createdAt', 'updatedAt',
+          'sourceCallRoomCode', 'sourcePeerUid', 'joinedUids',
+          'liveKitRoomName', 'e2eeKeyEnvelope'
+        ])
+        && data.callId == callId
+        && data.hostUid == request.auth.uid
+        && isNonEmptyStr(data.hostName, 80)
+        && data.mode in ['audio', 'video']
+        && data.status == 'creating'
+        && isBoundedStringList(invitedUids, 1, 7)
+        && isValidLiveKitCallKeyEnvelope(data.e2eeKeyEnvelope)
+        && data.joinedUids.size() == 0
+        && data.acceptedUids == [request.auth.uid]
+        && data.declinedUids.size() == 0
+        && !(request.auth.uid in invitedUids)
+        && invitedContactsAreSaved(request.auth.uid, invitedUids, sourcePeerUid)
+        && isValidGroupCallUpgrade(data)
+        && data.meteredRoomName == ''
+        && groupCallLiveKitRoomName(data) == ''
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
     }
 
     function isValidCallSignalBucket(data) {
@@ -831,32 +841,15 @@ service cloud.firestore {
         );
       allow list: if isSignedIn()
         && request.auth.uid in resource.data.invitedUids;
-      allow create: if isVerifiedUser()
-        && isValidId(callId)
-        && isValidGroupCall(incoming())
-        && incoming().callId == callId
-        && incoming().hostUid == request.auth.uid
-        && incoming().status == 'creating'
-        && incoming().keys().hasAny(['e2eeKeyEnvelope'])
-        && isValidLiveKitCallKeyEnvelope(incoming().e2eeKeyEnvelope)
-        && incoming().acceptedUids == [request.auth.uid]
-        && !(request.auth.uid in incoming().invitedUids)
-        && incoming().invitedUids.toSet().size() == incoming().invitedUids.size()
-        && invitedContactsAreSaved(
-          request.auth.uid,
-          incoming().invitedUids,
-          groupCallSourcePeerUid(incoming())
-        )
-        && isValidGroupCallUpgrade(incoming())
-        && incoming().declinedUids.size() == 0
-        && incoming().meteredRoomName == ''
-        && groupCallLiveKitRoomName(incoming()) == ''
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+      allow create: if isValidGroupCallCreate(callId, incoming());
       allow update: if isVerifiedUser()
+        && resource != null
         && isValidId(callId)
-        && isValidGroupCall(incoming())
         && existing().status != 'ended'
+        && existing().keys().hasAny(['e2eeKeyEnvelope'])
+        && incoming().keys().hasAny(['e2eeKeyEnvelope'])
+        && incoming().e2eeKeyEnvelope == existing().e2eeKeyEnvelope
+        && isValidGroupCall(incoming())
         && incoming().callId == existing().callId
         && incoming().hostUid == existing().hostUid
         && incoming().hostName == existing().hostName
@@ -871,8 +864,6 @@ service cloud.firestore {
             existing().status == 'creating'
             && existing().hostUid == request.auth.uid
             && incoming().status == 'ringing'
-            && incoming().keys().hasAny(['e2eeKeyEnvelope'])
-            && isValidLiveKitCallKeyEnvelope(incoming().e2eeKeyEnvelope)
             && (
               (
                 isNonEmptyStr(incoming().meteredRoomName, 128)
@@ -1213,20 +1204,21 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(roomCode);
       allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
       allow create: if isVerifiedUser()
-        && isValidId(roomCode)
         && isValidCallRoom(incoming())
         && incoming().roomCode == roomCode
         && incoming().hostUid == request.auth.uid
         && incoming().status == 'ringing'
         && incoming().keys().hasAny(['e2eeKeyEnvelope'])
-        && isValidLiveKitCallKeyEnvelope(incoming().e2eeKeyEnvelope)
         && request.auth.uid in incoming().participantIds
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
+        && resource != null
         && isValidId(roomCode)
-        && isValidCallRoom(incoming())
         && existing().status != 'ended'
+        && isValidCallRoomFields(incoming())
+        && existing().keys().hasAny(['e2eeKeyEnvelope'])
+        && incoming().keys().hasAny(['e2eeKeyEnvelope'])
         && incoming().roomCode == existing().roomCode
         && incoming().mode == existing().mode
         && incoming().hostUid == existing().hostUid

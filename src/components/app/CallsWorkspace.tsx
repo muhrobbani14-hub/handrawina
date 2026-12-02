@@ -18,7 +18,7 @@ import type { CallRecord, Conversation } from '../../types/handrawina';
 import type { SavedContactRecord } from '../../utils/phoneAuthAndContacts';
 import { formatDuration } from '../../utils/handrawinaState';
 import { parseHandrawinaJoinInput } from '../../utils/barcodeGenerator';
-import { MeteredGroupCallTestPanel } from './MeteredGroupCallTestPanel';
+import { LiveKitGroupCallPanel } from './LiveKitGroupCallPanel';
 
 export interface ActiveCallSession {
   roomCode: string;
@@ -312,7 +312,7 @@ export function CallsWorkspace({
           </div>
         </header>
 
-        <MeteredGroupCallTestPanel
+        <LiveKitGroupCallPanel
           contacts={contacts}
           firebaseUser={firebaseUser}
           displayName={displayName}
@@ -322,10 +322,10 @@ export function CallsWorkspace({
           onOneToOneCallUpgradeComplete={onOneToOneCallUpgradeComplete}
         />
 
-        {/* Active WebRTC Video/Voice Call Stage */}
+        {/* Active LiveKit E2EE Video/Voice Call Stage */}
         {activeCall && (
           <section
-            aria-label="Panggung panggilan WebRTC aktif"
+            aria-label="Panggung panggilan LiveKit E2EE aktif"
             data-testid="active-call-stage"
             className="bg-stone-950/88 backdrop-blur-xl text-stone-100 rounded-lg border border-amber-300/25 overflow-hidden shadow-2xl"
           >
@@ -354,7 +354,7 @@ export function CallsWorkspace({
               <div className="flex items-center gap-3">
                 <div className="hidden sm:flex items-center gap-1.5 text-xs text-stone-300">
                   <Lock className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-                  <span>WebRTC DTLS-SRTP</span>
+                  <span>LiveKit E2EE</span>
                 </div>
               </div>
             </div>

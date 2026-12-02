@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  type Unsubscribe,
+} from 'firebase/firestore';
+import { RoomEvent, Track, type Room } from 'livekit-client';
+import {
   Camera,
   CircleDashed,
   Image as ImageIcon,
@@ -42,12 +46,8 @@ import { CinematicBackdrop } from './components/app/CinematicBackdrop';
 import { AkuAiEmblem } from './components/app/AkuAiEmblem';
 import { AuthGateScreen } from './components/app/AuthGateScreen';
 import { useFirebaseHandrawina } from './hooks/useFirebaseHandrawina';
-import {
-  DEFAULT_ICE_SERVERS,
-  HandrawinaWebRtcSession,
-  type WebRtcSignalingCallbacks,
-} from './services/webrtcSignaling';
-import { fetchTurnIceServers } from './services/turnCredentials';
+import { connectLiveKitDirectCall } from './services/liveKitDirectCall';
+import { endCallRoom } from './services/webrtcSignaling';
 import { parseHandrawinaJoinInput } from './utils/barcodeGenerator';
 import { DEFAULT_APP_SETTINGS } from './utils/settingsAndDialer';
 import { getNavbarThemeConfig } from './utils/navbarTheme';
@@ -95,6 +95,7 @@ export default function App() {
   activeCallRef.current = activeCall;
   const [joinModalOpen, setJoinModalOpen] = useState<boolean>(false);
   const [joinModalMode, setJoinModalMode] = useState<JoinBarcodeMode>('invite');
+  const [joinModalCode, setJoinModalCode] = useState<string | undefined>();
   const [outgoingCallModalOpen, setOutgoingCallModalOpen] = useState<boolean>(false);
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('profile');
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
@@ -120,8 +121,11 @@ export default function App() {
   });
   const [cloudBannerNotice, setCloudBannerNotice] = useState<string | null>(null);
 
-  // Real WebRTC P2P signaling session state
-  const webrtcSessionRef = useRef<HandrawinaWebRtcSession | null>(null);
+  const liveKitDirectRoomRef = useRef<Room | null>(null);
+  const directCallRoomUnsubscribeRef = useRef<Unsubscribe | null>(null);
+  const directCallRoomCreatedRef = useRef<string | null>(null);
+  const directCallRingTimerRef = useRef<number | null>(null);
+  const intentionalDirectDisconnectRef = useRef(false);
   const connectedAtRef = useRef<number | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const [webrtcStatus, setWebrtcStatus] = useState<string | null>(null);
@@ -134,11 +138,20 @@ export default function App() {
 
   useEffect(
     () => () => {
-      const session = webrtcSessionRef.current;
-      webrtcSessionRef.current = null;
-      if (session) {
-        void session.endCall(true).catch((error) => {
-          console.error('Failed to close WebRTC call on application exit:', error);
+      const room = liveKitDirectRoomRef.current;
+      liveKitDirectRoomRef.current = null;
+      const roomCode = directCallRoomCreatedRef.current;
+      directCallRoomCreatedRef.current = null;
+      directCallRoomUnsubscribeRef.current?.();
+      directCallRoomUnsubscribeRef.current = null;
+      if (room) {
+        void room.disconnect().catch((error) => {
+          console.error('Failed to close LiveKit call on application exit:', error);
+        });
+      }
+      if (roomCode) {
+        void endCallRoom(roomCode).catch((error) => {
+          console.error('Failed to end LiveKit call on application exit:', error);
         });
       }
     },
@@ -149,12 +162,25 @@ export default function App() {
     const roomCode = activeCallRef.current?.roomCode;
     if (!roomCode || failedRoomRef.current === roomCode) return;
     failedRoomRef.current = roomCode;
+    if (directCallRingTimerRef.current !== null) {
+      window.clearTimeout(directCallRingTimerRef.current);
+      directCallRingTimerRef.current = null;
+    }
     activeCallRef.current = null;
-    const session = webrtcSessionRef.current;
-    webrtcSessionRef.current = null;
-    if (session) {
-      void session.endCall(true).catch((error) => {
-        console.error('Failed to close WebRTC call after setup failure:', error);
+    const room = liveKitDirectRoomRef.current;
+    liveKitDirectRoomRef.current = null;
+    intentionalDirectDisconnectRef.current = true;
+    directCallRoomUnsubscribeRef.current?.();
+    directCallRoomUnsubscribeRef.current = null;
+    if (room) {
+      void room.disconnect().catch((error) => {
+        console.error('Failed to close LiveKit call after setup failure:', error);
+      });
+    }
+    if (directCallRoomCreatedRef.current === roomCode) {
+      directCallRoomCreatedRef.current = null;
+      void endCallRoom(roomCode).catch((error) => {
+        console.error('Failed to end failed LiveKit call room:', error);
       });
     }
     connectedAtRef.current = null;
@@ -257,12 +283,9 @@ export default function App() {
     }
   };
 
-  const handleRotateGroupEpoch = async (conversationId: string) => {
-    await cloud.rotateGroupEpoch(conversationId);
-  };
-
   const handleOpenJoinBarcode = useCallback((mode: JoinBarcodeMode) => {
     setJoinModalMode(mode);
+    setJoinModalCode(undefined);
     setJoinModalOpen(true);
     setMobileMenuOpen(false);
   }, []);
@@ -301,7 +324,7 @@ export default function App() {
         roomCode,
         conversation: targetConv,
         mode: params.mode,
-        topology: 'P2P-DTLS-SRTP',
+        topology: 'SFU-SFrame-E2EE',
         participants: [effectiveSnapshot?.account.displayName ?? 'Anda', targetConv.name],
         peerUid,
         direction: 'outgoing',
@@ -339,7 +362,7 @@ export default function App() {
         const syntheticRoomConv: Conversation = {
           id: `room-${normalized.toLowerCase()}`,
           name: hostName !== 'Host Handrawina' ? hostName : `Ruang Panggilan · ${normalized}`,
-          handle: 'WebRTC P2P DTLS-SRTP',
+          handle: 'LiveKit E2EE',
           kind: 'direct',
           initials: 'VC',
           unreadCount: 0,
@@ -353,7 +376,7 @@ export default function App() {
           roomCode: normalized,
           conversation: syntheticRoomConv,
           mode: modeOverride,
-          topology: 'P2P-DTLS-SRTP',
+          topology: 'SFU-SFrame-E2EE',
           participants: [effectiveSnapshot?.account.displayName ?? 'Anda', hostName],
           ...(peerUid ? { peerUid } : {}),
           direction: 'incoming',
@@ -364,154 +387,141 @@ export default function App() {
     [effectiveSnapshot?.account.displayName, groupCallActive]
   );
 
-  // Wire real Firestore WebRTC P2P signaling whenever CallsWorkspace provides local media stream
   const handleLocalStreamReady = useCallback(
     async (localStream: MediaStream) => {
       const call = activeCallRef.current;
       if (!isCloudMultiUser || !cloud.firebaseUser || !call) return;
       const user = cloud.firebaseUser;
       const myName = cloud.account?.displayName ?? user.displayName ?? 'Pengguna Handrawina';
-
-      setWebrtcStatus('Menyiapkan koneksi WebRTC...');
-      const iceServers = [...DEFAULT_ICE_SERVERS];
-      try {
-        const turnServers = await fetchTurnIceServers(await user.getIdToken());
-        iceServers.push(...turnServers);
-        setRuntimeIceConfig({
-          stunUrls: DEFAULT_ICE_CONFIG.stunUrls,
-          turnUrl: 'TURN aktif',
-          relayRegion: 'STUN + TURN',
-        });
-      } catch (error) {
-        const detail =
-          error instanceof Error ? error.message : 'kredensial TURN tidak tersedia';
-        setRuntimeIceConfig({
-          stunUrls: DEFAULT_ICE_CONFIG.stunUrls,
-          turnUrl: `STUN saja (${detail})`,
-          relayRegion: 'STUN saja',
-        });
+      const peerUid =
+        call.direction === 'incoming'
+          ? call.peerUid ?? ''
+          : cloud.getPeerUidForConversation(call.conversation.id) ?? '';
+      if ((call.direction !== 'incoming' && !peerUid) || peerUid === user.uid) {
+        handleCallFailure('Kontak ini tidak memiliki akun cloud valid yang dapat dipanggil.');
+        return;
       }
 
-      if (activeCallRef.current?.roomCode !== call.roomCode) return;
-      void webrtcSessionRef.current?.endCall(false).catch((error) => {
-        console.error('Failed to close previous WebRTC session:', error);
+      setWebrtcStatus('Menyiapkan LiveKit E2EE...');
+      setRuntimeIceConfig({
+        stunUrls: [],
+        turnUrl: 'Dikelola LiveKit',
+        relayRegion: 'LiveKit SFU',
       });
-      const role = call.direction === 'incoming' ? 'callee' : 'caller';
-      const session = new HandrawinaWebRtcSession(call.roomCode, role, iceServers);
-      webrtcSessionRef.current = session;
       setRemoteStream(null);
-      setWebrtcStatus(role === 'caller' ? 'Menunggu rekan bergabung...' : 'Menyambungkan P2P...');
+      directCallRoomUnsubscribeRef.current?.();
+      directCallRoomUnsubscribeRef.current = null;
 
-      const callbacks: WebRtcSignalingCallbacks = {
-        onRemoteStream: (stream: MediaStream) => {
-          setRemoteStream(stream);
-        },
-        onPeerConnected: (peerName: string) => {
-          setActiveCall((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  participants: [prev.participants[0] ?? myName, peerName],
-                }
-              : prev
-          );
-        },
-        onConnectionStateChange: (state: string) => {
-          const map: Record<string, string> = {
-            new: 'Menyiapkan ICE',
-            connecting: 'Menyambungkan P2P...',
-            connected: 'Tersambung Live P2P',
-            disconnected: 'Koneksi Terputus Sementara',
-            failed: 'Koneksi ICE gagal',
-            closed: 'Selesai',
-          };
-          setWebrtcStatus(map[state] ?? state);
-          if (state === 'connected') {
-            if (connectedAtRef.current === null) connectedAtRef.current = Date.now();
-            setCallConnected(true);
-          }
-        },
-        onTransportTypeChange: (topology) => {
-          setActiveCall((prev) => (prev ? { ...prev, topology } : prev));
-        },
-        onCallEndedRemotely: () => {
-          const endedCall = activeCallRef.current;
-          const connectedAt = connectedAtRef.current;
-          const durationSec = connectedAt
-            ? Math.max(1, Math.floor((Date.now() - connectedAt) / 1000))
-            : 0;
-          const currentSession = webrtcSessionRef.current;
-          webrtcSessionRef.current = null;
-          activeCallRef.current = null;
-          connectedAtRef.current = null;
-          void currentSession?.endCall(false);
-          setRemoteStream(null);
-          setWebrtcStatus(null);
-          setCallConnected(false);
-          setActiveCall(null);
-          if (endedCall && durationSec > 0) {
-            void cloud
-              .logCall({
-                conversationId: endedCall.conversation.id,
-                peerName: endedCall.conversation.name,
-                mode: endedCall.mode,
-                topology: endedCall.topology,
-                participants: endedCall.participants,
-                durationSec,
-                direction: endedCall.direction ?? 'outgoing',
-              })
-              .catch((error) => console.error('Failed to save call history:', error));
-          }
-        },
-        onCallError: handleCallFailure,
+      const finishAfterRemoteEnd = (roomCode: string) => {
+        if (activeCallRef.current?.roomCode !== roomCode) return;
+        const endedCall = activeCallRef.current;
+        const connectedAt = connectedAtRef.current;
+        const durationSec = connectedAt
+          ? Math.max(1, Math.floor((Date.now() - connectedAt) / 1000))
+          : 0;
+        if (directCallRingTimerRef.current !== null) {
+          window.clearTimeout(directCallRingTimerRef.current);
+          directCallRingTimerRef.current = null;
+        }
+        activeCallRef.current = null;
+        connectedAtRef.current = null;
+        directCallRoomCreatedRef.current = null;
+        directCallRoomUnsubscribeRef.current?.();
+        directCallRoomUnsubscribeRef.current = null;
+        const room = liveKitDirectRoomRef.current;
+        liveKitDirectRoomRef.current = null;
+        intentionalDirectDisconnectRef.current = true;
+        void room?.disconnect().catch((error) => {
+          console.error('Failed to close remotely ended LiveKit call:', error);
+        });
+        setRemoteStream(null);
+        setWebrtcStatus(null);
+        setCallConnected(false);
+        setActiveCall(null);
+        if (endedCall && durationSec > 0) {
+          void cloud
+            .logCall({
+              conversationId: endedCall.conversation.id,
+              peerName: endedCall.conversation.name,
+              mode: endedCall.mode,
+              topology: 'SFU-SFrame-E2EE',
+              participants: endedCall.participants,
+              durationSec,
+              direction: endedCall.direction ?? 'outgoing',
+            })
+            .catch((error) => console.error('Failed to save call history:', error));
+        }
       };
 
-      if (role === 'caller') {
-        const targetPeerUid = cloud.getPeerUidForConversation(call.conversation.id);
-        if (!targetPeerUid) {
-          handleCallFailure('Kontak ini tidak memiliki akun cloud yang dapat dipanggil.');
+      try {
+        const previousRoom = liveKitDirectRoomRef.current;
+        liveKitDirectRoomRef.current = null;
+        if (previousRoom) await previousRoom.disconnect();
+        const connection = await connectLiveKitDirectCall({
+          user,
+          roomCode: call.roomCode,
+          mode: call.mode,
+          direction: call.direction ?? 'outgoing',
+          conversationId: call.conversation.id,
+          peerUid,
+          displayName: myName,
+          contacts: cloud.contacts,
+          identityKey: cloud.identityKey,
+          localStream,
+          onCallRoomReady: () => {
+            directCallRoomCreatedRef.current = call.roomCode;
+          },
+          onRemoteStream: setRemoteStream,
+          onPeerConnected: (peerName, connectedPeerUid) => {
+            if (directCallRingTimerRef.current !== null) {
+              window.clearTimeout(directCallRingTimerRef.current);
+              directCallRingTimerRef.current = null;
+            }
+            if (connectedAtRef.current === null) connectedAtRef.current = Date.now();
+            setCallConnected(true);
+            setWebrtcStatus('Tersambung · LiveKit E2EE aktif');
+            setActiveCall((previous) =>
+              previous
+                ? {
+                    ...previous,
+                    topology: 'SFU-SFrame-E2EE',
+                    participants: [previous.participants[0] ?? myName, peerName],
+                    peerUid: connectedPeerUid,
+                  }
+                : previous
+            );
+          },
+          onCallEndedRemotely: () => finishAfterRemoteEnd(call.roomCode),
+          onE2eeFailure: handleCallFailure,
+        });
+        if (activeCallRef.current?.roomCode !== call.roomCode) {
+          connection.unsubscribe();
+          await connection.room.disconnect();
           return;
         }
-        void session
-          .startAsHost({
-            hostUid: user.uid,
-            hostName: myName,
-            targetPeerUid,
-            conversationId: call.conversation.id,
-            mode: call.mode,
-            protectIpViaTurn: false,
-            localStream,
-            callbacks,
-          })
-          .catch((error) =>
-            handleCallFailure(
-              error instanceof Error ? error.message : 'Gagal memulai signaling panggilan.'
-            )
+        liveKitDirectRoomRef.current = connection.room;
+        directCallRoomUnsubscribeRef.current = connection.unsubscribe;
+        directCallRoomCreatedRef.current = call.roomCode;
+        intentionalDirectDisconnectRef.current = false;
+        connection.room.on(RoomEvent.Disconnected, () => {
+          if (!intentionalDirectDisconnectRef.current) {
+            handleCallFailure('Koneksi LiveKit terputus. Panggilan dihentikan.');
+          }
+        });
+        setActiveCall((previous) =>
+          previous ? { ...previous, topology: 'SFU-SFrame-E2EE' } : previous
+        );
+        setWebrtcStatus('Menunggu peserta · media E2EE aktif');
+        if (call.direction !== 'incoming') {
+          directCallRingTimerRef.current = window.setTimeout(
+            () => handleCallFailure('Panggilan tidak dijawab.'),
+            45_000
           );
-      } else {
-        void session
-          .joinAsCallee({
-            calleeUid: user.uid,
-            calleeName: myName,
-            localStream,
-            callbacks,
-          })
-          .then((res) => {
-            if (!res.ok && res.error) {
-              handleCallFailure(res.error);
-            } else if (res.ok && res.hostUid) {
-              setActiveCall((prev) =>
-                prev && prev.roomCode === call.roomCode
-                  ? { ...prev, peerUid: res.hostUid }
-                  : prev
-              );
-            }
-          })
-          .catch((error) =>
-            handleCallFailure(
-              error instanceof Error ? error.message : 'Gagal bergabung ke panggilan.'
-            )
-          );
+        }
+      } catch (error) {
+        handleCallFailure(
+          error instanceof Error ? error.message : 'Gagal memulai panggilan LiveKit E2EE.'
+        );
       }
     },
     [
@@ -520,6 +530,8 @@ export default function App() {
       cloud.account?.displayName,
       cloud.logCall,
       cloud.getPeerUidForConversation,
+      cloud.contacts,
+      cloud.identityKey,
       handleCallFailure,
     ]
   );
@@ -529,6 +541,12 @@ export default function App() {
     if (!pendingQrCode || !isCloudMultiUser || cloud.cloudBootstrapping) return;
     const codeToRedeem = pendingQrCode;
     setPendingQrCode(null);
+    if (codeToRedeem.startsWith('HND-PAIR-')) {
+      setJoinModalMode('pair');
+      setJoinModalCode(codeToRedeem);
+      setJoinModalOpen(true);
+      return;
+    }
     void cloud.redeemQrCode({ code: codeToRedeem }).then((res) => {
       setCloudBannerNotice(res.message);
       window.setTimeout(() => setCloudBannerNotice(null), 6500);
@@ -561,14 +579,36 @@ export default function App() {
       setWebrtcStatus(null);
       setCallConnected(false);
       connectedAtRef.current = null;
-      if (webrtcSessionRef.current) {
-        const s = webrtcSessionRef.current;
-        webrtcSessionRef.current = null;
+      if (directCallRingTimerRef.current !== null) {
+        window.clearTimeout(directCallRingTimerRef.current);
+        directCallRingTimerRef.current = null;
+      }
+      directCallRoomUnsubscribeRef.current?.();
+      directCallRoomUnsubscribeRef.current = null;
+      const room = liveKitDirectRoomRef.current;
+      liveKitDirectRoomRef.current = null;
+      intentionalDirectDisconnectRef.current = true;
+      if (room) {
         try {
-          await s.endCall(updateRoomStatus);
+          await room.disconnect();
         } catch (error) {
           setCloudBannerNotice(
-            error instanceof Error ? `Panggilan berakhir, tetapi status cloud gagal diperbarui: ${error.message}` : 'Panggilan berakhir, tetapi status cloud gagal diperbarui.'
+            error instanceof Error
+              ? `Panggilan berakhir, tetapi koneksi LiveKit gagal ditutup: ${error.message}`
+              : 'Panggilan berakhir, tetapi koneksi LiveKit gagal ditutup.'
+          );
+        }
+      }
+      const roomCode = directCallRoomCreatedRef.current;
+      directCallRoomCreatedRef.current = null;
+      if (updateRoomStatus && roomCode === endedCall.roomCode) {
+        try {
+          await endCallRoom(roomCode);
+        } catch (error) {
+          setCloudBannerNotice(
+            error instanceof Error
+              ? `Panggilan berakhir, tetapi status cloud gagal diperbarui: ${error.message}`
+              : 'Panggilan berakhir, tetapi status cloud gagal diperbarui.'
           );
         }
       }
@@ -601,7 +641,7 @@ export default function App() {
     const durationSec = connectedAt
       ? Math.max(1, Math.floor((Date.now() - connectedAt) / 1000))
       : 0;
-    await handleEndCall(durationSec, active.direction === 'outgoing');
+    await handleEndCall(durationSec, true);
   }, [handleEndCall]);
 
   const handleReplyToStatus = useCallback(
@@ -1031,7 +1071,6 @@ export default function App() {
             onSelectConversation={handleSelectConversation}
             onSendMessage={handleSendMessage}
             onCreateConversation={handleCreateConversation}
-            onRotateGroupEpoch={handleRotateGroupEpoch}
             onTypingChange={handleTypingChange}
             typingByConv={effectiveTypingByConv}
             onStartCall={handleStartCall}
@@ -1077,7 +1116,26 @@ export default function App() {
             webrtcStatus={webrtcStatus}
             onLocalStreamReady={handleLocalStreamReady}
             onCallSetupError={handleCallFailure}
-            onReplaceVideoTrack={(track) => webrtcSessionRef.current?.replaceVideoTrack(track)}
+            onReplaceVideoTrack={(track) => {
+              const room = liveKitDirectRoomRef.current;
+              if (!room || !track) return;
+              const publication = room.localParticipant.getTrackPublication(Track.Source.Camera);
+              if (publication?.track) {
+                void publication.track.replaceTrack(track).catch((error) => {
+                  setCloudBannerNotice(
+                    error instanceof Error ? error.message : 'Gagal mengganti track video.'
+                  );
+                });
+              } else {
+                void room.localParticipant
+                  .publishTrack(track, { source: Track.Source.Camera })
+                  .catch((error) => {
+                    setCloudBannerNotice(
+                      error instanceof Error ? error.message : 'Gagal menerbitkan track video.'
+                    );
+                  });
+              }
+            }}
             onStartCall={handleStartCall}
             onJoinCallByCode={handleJoinCallByCode}
             onEndCall={handleEndCall}
@@ -1211,20 +1269,27 @@ export default function App() {
       <JoinBarcodeModal
         open={joinModalOpen}
         initialMode={joinModalMode}
+        initialCode={joinModalCode}
         onMintToken={(mode) => cloud.mintQrToken(mode, activeCall?.roomCode ?? null)}
         onRedeemCode={cloud.redeemQrCode}
-        onClose={() => setJoinModalOpen(false)}
+        onClose={() => {
+          setJoinModalOpen(false);
+          setJoinModalCode(undefined);
+        }}
         onRedeemSuccess={(res) => {
           if (res.mode === 'invite' && res.conversationId) {
             setActiveConvId(res.conversationId);
             setActiveTab('chats');
             setJoinModalOpen(false);
+            setJoinModalCode(undefined);
           } else if (res.mode === 'pair') {
             setActiveTab('security');
             setJoinModalOpen(false);
+            setJoinModalCode(undefined);
           } else if (res.mode === 'call' && res.callRoomCode) {
             handleJoinCallByCode(res.callRoomCode);
             setJoinModalOpen(false);
+            setJoinModalCode(undefined);
           }
         }}
       />

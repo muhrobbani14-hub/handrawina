@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
-  KeyRound,
   Megaphone,
   MessageSquare,
   Phone,
@@ -45,7 +44,6 @@ interface CommunitiesWorkspaceProps {
     groupId: string
   ) => Promise<{ ok: boolean; conversationId?: string }>;
   onOpenGroupChat: (conversationId: string) => void;
-  onRotateGroupEpoch: (conversationId: string) => Promise<void>;
   onStartGroupCall: (conv: Conversation, mode: 'audio' | 'video') => void;
   onOpenJoinBarcode: (mode: JoinBarcodeMode) => void;
 }
@@ -65,7 +63,6 @@ export function CommunitiesWorkspace({
   onAddSubGroup,
   onJoinSubGroup,
   onOpenGroupChat,
-  onRotateGroupEpoch,
   onStartGroupCall,
   onOpenJoinBarcode,
 }: CommunitiesWorkspaceProps) {
@@ -96,7 +93,6 @@ export function CommunitiesWorkspace({
 
   // Busy tracking
   const [joiningGroupId, setJoiningGroupId] = useState<string | null>(null);
-  const [rotatingConvId, setRotatingConvId] = useState<string | null>(null);
 
   const filteredCommunities = useMemo(
     () => filterCommunities(communities, searchQuery),
@@ -217,15 +213,6 @@ export function CommunitiesWorkspace({
     }
   };
 
-  const handleRotateEpoch = async (conversationId: string) => {
-    setRotatingConvId(conversationId);
-    try {
-      await onRotateGroupEpoch(conversationId);
-    } finally {
-      setRotatingConvId(null);
-    }
-  };
-
   return (
     <div className="flex-1 flex min-h-0 bg-stone-950/24 overflow-hidden">
       {/* LEFT PANE: Communities & Active E2EE Groups Directory */}
@@ -242,7 +229,7 @@ export function CommunitiesWorkspace({
                 Komunitas &amp; Grup
               </h1>
               <p className="text-xs text-stone-400 truncate">
-                Sender Keys E2EE · Hingga 1.500 peserta/grup
+                Pesan grup baru dienkripsi per anggota
               </p>
             </div>
             <button
@@ -433,7 +420,7 @@ export function CommunitiesWorkspace({
                 <div>
                   <div className="text-stone-400">Protokol Grup</div>
                   <div className="text-base font-display font-bold text-amber-200 mt-0.5">
-                    Sender Keys O(1)
+                    ECDH per anggota
                   </div>
                 </div>
               </div>
@@ -529,7 +516,6 @@ export function CommunitiesWorkspace({
                 {activeCommunity.subGroups.map((sg) => {
                   const liveConv = sg.conversationId ? convById.get(sg.conversationId) : undefined;
                   const memberCount = liveConv ? liveConv.participantCount : sg.participantCount;
-                  const epoch = liveConv?.senderKeyEpoch ?? sg.senderKeyEpoch;
 
                   return (
                     <div
@@ -550,7 +536,7 @@ export function CommunitiesWorkspace({
                           <span aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1 text-stone-300">
                             <Shield className="w-3 h-3 text-amber-300" aria-hidden="true" />
-                            Sender Keys Epoch {epoch}
+                            Pesan baru dienkripsi
                           </span>
                         </div>
                       </div>
@@ -558,15 +544,6 @@ export function CommunitiesWorkspace({
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         {sg.joined && liveConv ? (
                           <>
-                            <button
-                              type="button"
-                              onClick={() => handleRotateEpoch(liveConv.id)}
-                              disabled={rotatingConvId === liveConv.id}
-                              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-stone-200 bg-stone-900/85 border border-stone-700/80 hover:bg-stone-800 rounded-md transition-colors cursor-pointer"
-                            >
-                              <KeyRound className="w-3.5 h-3.5 text-amber-300" aria-hidden="true" />
-                              {rotatingConvId === liveConv.id ? 'Merotasi...' : 'Rotasi Epoch'}
-                            </button>
                             <button
                               type="button"
                               onClick={() => onStartGroupCall(liveConv, 'video')}

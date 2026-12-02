@@ -1,7 +1,22 @@
-import type { EncryptedEnvelope } from '../types/handrawina';
+import type { EncryptedEnvelope, WrappedContentKey } from '../types/handrawina';
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
+
+export interface E2eeRecipient {
+  uid: string;
+  publicKeyJwk: JsonWebKey;
+}
+
+export interface RecipientEncryptedPayload {
+  encryptionVersion: 2;
+  cipherAlgorithm: 'AES-256-GCM';
+  cipherProtocol: 'ECDH-ES+A256GCM';
+  cipherIvBase64: string;
+  ciphertextBase64: string;
+  cipherAad: string;
+  keyEnvelopes: WrappedContentKey[];
+}
 
 function getSubtle(): SubtleCrypto {
   const cryptoApi = globalThis.crypto;
@@ -168,6 +183,144 @@ export async function decryptE2eePayload(
     ciphertext as BufferSource
   );
   return textDecoder.decode(decrypted);
+}
+
+export async function encryptE2eePayloadForRecipients(params: {
+  plaintext: string;
+  aad: string;
+  recipients: E2eeRecipient[];
+}): Promise<RecipientEncryptedPayload> {
+  const uniqueRecipients = Array.from(
+    new Map(params.recipients.map((recipient) => [recipient.uid, recipient])).values()
+  );
+  if (uniqueRecipients.length === 0) {
+    throw new Error('Pesan E2EE harus memiliki minimal satu penerima berkunci publik.');
+  }
+
+  const subtle = getSubtle();
+  const contentKeyBytes = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  const contentKey = await subtle.importKey(
+    'raw',
+    contentKeyBytes,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt']
+  );
+  const contentEnvelope = await encryptE2eePayload({
+    key: contentKey,
+    plaintext: params.plaintext,
+    aad: params.aad,
+    protocol: 'ECDH-ES+A256GCM',
+    ratchetStep: 1,
+  });
+
+  const keyEnvelopes = await Promise.all(
+    uniqueRecipients.map(async ({ uid, publicKeyJwk }) => {
+      if (!uid || !publicKeyJwk.x || !publicKeyJwk.y) {
+        throw new Error(`Kunci publik penerima ${uid || 'tidak dikenal'} tidak valid.`);
+      }
+      const ephemeralPair = await subtle.generateKey(
+        { name: 'ECDH', namedCurve: 'P-256' },
+        true,
+        ['deriveKey', 'deriveBits']
+      );
+      const ephemeralPublicKeyJwk = await subtle.exportKey('jwk', ephemeralPair.publicKey);
+      const recipientPublicKey = await subtle.importKey(
+        'jwk',
+        { kty: 'EC', crv: 'P-256', x: publicKeyJwk.x, y: publicKeyJwk.y, ext: true },
+        { name: 'ECDH', namedCurve: 'P-256' },
+        false,
+        []
+      );
+      const keyAad = `${params.aad}:key:${uid}`;
+      const wrappingKey = await deriveSessionAesKey(
+        ephemeralPair.privateKey,
+        recipientPublicKey,
+        keyAad
+      );
+      const wrapped = await encryptE2eePayload({
+        key: wrappingKey,
+        plaintext: bytesToBase64(contentKeyBytes),
+        aad: keyAad,
+        protocol: 'ECDH-ES+A256GCM',
+        ratchetStep: 1,
+      });
+
+      return {
+        recipientUid: uid,
+        ephemeralPublicKeyJwk,
+        ivBase64: wrapped.ivBase64,
+        ciphertextBase64: wrapped.ciphertextBase64,
+      };
+    })
+  );
+
+  return {
+    encryptionVersion: 2,
+    cipherAlgorithm: 'AES-256-GCM',
+    cipherProtocol: 'ECDH-ES+A256GCM',
+    cipherIvBase64: contentEnvelope.ivBase64,
+    ciphertextBase64: contentEnvelope.ciphertextBase64,
+    cipherAad: params.aad,
+    keyEnvelopes,
+  };
+}
+
+export async function decryptE2eePayloadForRecipient(params: {
+  payload: RecipientEncryptedPayload;
+  recipientUid: string;
+  identityPrivateKey: CryptoKey;
+}): Promise<string> {
+  const keyEnvelope = params.payload.keyEnvelopes.find(
+    (envelope) => envelope.recipientUid === params.recipientUid
+  );
+  if (!keyEnvelope) {
+    throw new Error('Tidak ada kunci pesan yang ditujukan ke perangkat ini.');
+  }
+
+  const ephemeralPublicKey = await getSubtle().importKey(
+    'jwk',
+    {
+      kty: 'EC',
+      crv: 'P-256',
+      x: keyEnvelope.ephemeralPublicKeyJwk.x,
+      y: keyEnvelope.ephemeralPublicKeyJwk.y,
+      ext: true,
+    },
+    { name: 'ECDH', namedCurve: 'P-256' },
+    false,
+    []
+  );
+  const keyAad = `${params.payload.cipherAad}:key:${params.recipientUid}`;
+  const wrappingKey = await deriveSessionAesKey(
+    params.identityPrivateKey,
+    ephemeralPublicKey,
+    keyAad
+  );
+  const contentKeyBase64 = await decryptE2eePayload(wrappingKey, {
+    algorithm: 'AES-256-GCM',
+    protocol: 'ECDH-ES+A256GCM',
+    ivBase64: keyEnvelope.ivBase64,
+    ciphertextBase64: keyEnvelope.ciphertextBase64,
+    ratchetStep: 1,
+    aad: keyAad,
+  });
+  const contentKey = await getSubtle().importKey(
+    'raw',
+    base64ToBytes(contentKeyBase64) as BufferSource,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt']
+  );
+
+  return decryptE2eePayload(contentKey, {
+    algorithm: params.payload.cipherAlgorithm,
+    protocol: params.payload.cipherProtocol,
+    ivBase64: params.payload.cipherIvBase64,
+    ciphertextBase64: params.payload.ciphertextBase64,
+    ratchetStep: 1,
+    aad: params.payload.cipherAad,
+  });
 }
 
 /**

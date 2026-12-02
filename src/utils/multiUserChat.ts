@@ -4,6 +4,7 @@ import type {
   EncryptedEnvelope,
   StatusAudience,
   StatusTheme,
+  WrappedContentKey,
 } from '../types/handrawina';
 
 export const BLUEPRINT_LIMITS = {
@@ -14,7 +15,7 @@ export const BLUEPRINT_LIMITS = {
   phoneMax: 32,
   aboutMax: 200,
   messagePlaintextMax: 4000,
-  ciphertextMax: 8000,
+  ciphertextMax: 24000,
   lastMessagePreviewMax: 300,
   statusTextMax: 500,
   captionTagMax: 48,
@@ -213,6 +214,8 @@ export interface FirestoreMessageRecord {
   cipherAad: string;
   ratchetStep: number;
   encryptionMode: 'ecdh-p256' | 'room-aes256';
+  encryptionVersion?: 1 | 2;
+  keyEnvelopes?: WrappedContentKey[];
   voiceDurationSec: number;
   mediaLabel: string;
   mediaSizeKb: number;
@@ -234,7 +237,8 @@ export function sortMessagesChronologically(
 
 export function mapMessageRecordToUi(
   rec: FirestoreMessageRecord,
-  decryptedPlaintext?: string
+  decryptedPlaintext?: string,
+  encryptionState?: ChatMessage['encryptionState']
 ): ChatMessage {
   return {
     id: rec.id,
@@ -244,6 +248,8 @@ export function mapMessageRecordToUi(
     senderDeviceId: rec.senderDeviceId,
     kind: rec.kind,
     plaintext: decryptedPlaintext ?? rec.plaintext,
+    encryptionVersion: rec.encryptionVersion ?? 1,
+    encryptionState: encryptionState ?? (rec.encryptionVersion === 2 ? 'encrypted' : 'legacy'),
     voiceDurationSec: rec.voiceDurationSec > 0 ? rec.voiceDurationSec : undefined,
     mediaLabel: rec.mediaLabel || undefined,
     mediaSizeKb: rec.mediaSizeKb > 0 ? rec.mediaSizeKb : undefined,
@@ -310,15 +316,24 @@ export function deserializeIceCandidates(
 export function buildVisibleUidsForStatus(
   authorUid: string,
   conversations: FirestoreConversationRecord[],
-  contactUids: string[] = []
+  contactUids: string[] = [],
+  audience: StatusAudience = 'all-contacts'
 ): string[] {
   const set = new Set<string>([sanitizeFirestoreId(authorUid, 'user')]);
-  for (const cuid of contactUids) {
-    if (cuid && VALID_ID_REGEX.test(cuid) && set.size < BLUEPRINT_LIMITS.maxStatusAudience) {
-      set.add(cuid);
+  if (audience === 'all-contacts' || audience === 'close-circle') {
+    for (const cuid of contactUids) {
+      if (cuid && VALID_ID_REGEX.test(cuid) && set.size < BLUEPRINT_LIMITS.maxStatusAudience) {
+        set.add(cuid);
+      }
     }
   }
-  for (const conv of conversations) {
+  const visibleConversations =
+    audience === 'selected-groups'
+      ? conversations.filter((conversation) => conversation.kind === 'group')
+      : audience === 'all-contacts'
+        ? conversations
+        : [];
+  for (const conv of visibleConversations) {
     for (const pid of conv.participantIds) {
       if (pid && VALID_ID_REGEX.test(pid) && set.size < BLUEPRINT_LIMITS.maxStatusAudience) {
         set.add(pid);

@@ -30,13 +30,21 @@ import type {
   StatusAudience,
   StatusTheme,
   StatusUpdate,
+  WrappedContentKey,
 } from '../types/handrawina';
 import {
+  decryptE2eePayloadForRecipient,
+  decryptCloudBackup,
   decryptE2eePayload,
   deriveConversationKey,
   deriveSessionAesKey,
-  encryptE2eePayload,
+  encryptE2eePayloadForRecipients,
+  encryptCloudBackup,
   generateEcdhKeyBundle,
+  generate64DigitRecoveryKey,
+  bytesToHex,
+  type E2eeRecipient,
+  type RecipientEncryptedPayload,
   type IdentityKeyBundle,
 } from '../crypto/e2eeEngine';
 import { DEFAULT_APP_SETTINGS } from '../utils/settingsAndDialer';
@@ -87,6 +95,26 @@ export interface UserDirectoryPage {
 
 const USER_DIRECTORY_PAGE_SIZE = 25;
 
+async function verifyEcdhKeyPair(privateKey: CryptoKey, publicKey: CryptoKey): Promise<void> {
+  const challenge = await generateEcdhKeyBundle();
+  const sharedByPrivate = await globalThis.crypto.subtle.deriveBits(
+    { name: 'ECDH', public: challenge.keyPair.publicKey },
+    privateKey,
+    256
+  );
+  const sharedByPublic = await globalThis.crypto.subtle.deriveBits(
+    { name: 'ECDH', public: publicKey },
+    challenge.keyPair.privateKey,
+    256
+  );
+  if (
+    bytesToHex(new Uint8Array(sharedByPrivate)) !==
+    bytesToHex(new Uint8Array(sharedByPublic))
+  ) {
+    throw new Error('Pasangan kunci ECDH tidak cocok.');
+  }
+}
+
 export interface PersistentIdentityKey {
   keyPair: CryptoKeyPair;
   publicKeyJwk: JsonWebKey;
@@ -99,39 +127,59 @@ export interface PersistentIdentityKey {
  */
 export async function loadOrCreateUserIdentityKey(uid: string): Promise<PersistentIdentityKey> {
   const storageKey = `${ECDH_STORAGE_PREFIX}${uid}`;
+  let raw: string | null;
   try {
-    const raw = window.localStorage.getItem(storageKey);
-    if (raw) {
-      const parsed = JSON.parse(raw) as {
-        privateJwk: JsonWebKey;
-        publicJwk: JsonWebKey;
-        fingerprintHex: string;
-      };
-      if (parsed.privateJwk && parsed.publicJwk && parsed.fingerprintHex) {
-        const subtle = globalThis.crypto.subtle;
-        const privateKey = await subtle.importKey(
-          'jwk',
-          parsed.privateJwk,
-          { name: 'ECDH', namedCurve: 'P-256' },
-          true,
-          ['deriveKey', 'deriveBits']
-        );
-        const publicKey = await subtle.importKey(
-          'jwk',
-          parsed.publicJwk,
-          { name: 'ECDH', namedCurve: 'P-256' },
-          true,
-          []
-        );
-        return {
-          keyPair: { privateKey, publicKey },
-          publicKeyJwk: parsed.publicJwk,
-          fingerprintHex: parsed.fingerprintHex,
-        };
-      }
-    }
+    raw = window.localStorage.getItem(storageKey);
   } catch {
-    // Regenerate cleanly if corrupted or unavailable
+    throw new Error('Penyimpanan kunci perangkat tidak dapat diakses.');
+  }
+
+  if (raw !== null) {
+    let parsed: {
+      privateJwk?: JsonWebKey;
+      publicJwk?: JsonWebKey;
+      fingerprintHex?: string;
+    };
+    try {
+      parsed = JSON.parse(raw) as typeof parsed;
+    } catch {
+      throw new Error('Kunci perangkat lokal rusak. Jangan hapus data browser; pulihkan dari perangkat tertaut.');
+    }
+    if (!parsed.privateJwk || !parsed.publicJwk || !parsed.fingerprintHex) {
+      throw new Error('Kunci perangkat lokal tidak lengkap. Pulihkan dari perangkat tertaut.');
+    }
+    try {
+      const subtle = globalThis.crypto.subtle;
+      const privateKey = await subtle.importKey(
+        'jwk',
+        parsed.privateJwk,
+        { name: 'ECDH', namedCurve: 'P-256' },
+        true,
+        ['deriveKey', 'deriveBits']
+      );
+      const publicKey = await subtle.importKey(
+        'jwk',
+        parsed.publicJwk,
+        { name: 'ECDH', namedCurve: 'P-256' },
+        true,
+        []
+      );
+      const publicRaw = await subtle.exportKey('raw', publicKey);
+      const fingerprintHex = bytesToHex(
+        new Uint8Array(await subtle.digest('SHA-256', publicRaw))
+      ).slice(0, 32);
+      if (fingerprintHex !== parsed.fingerprintHex) {
+        throw new Error('Sidik jari kunci tidak cocok.');
+      }
+      await verifyEcdhKeyPair(privateKey, publicKey);
+      return {
+        keyPair: { privateKey, publicKey },
+        publicKeyJwk: parsed.publicJwk,
+        fingerprintHex,
+      };
+    } catch {
+      throw new Error('Kunci perangkat lokal tidak dapat dibuka. Pulihkan dari perangkat tertaut.');
+    }
   }
 
   const generated: IdentityKeyBundle = await generateEcdhKeyBundle();
@@ -146,7 +194,7 @@ export async function loadOrCreateUserIdentityKey(uid: string): Promise<Persiste
       })
     );
   } catch {
-    // Ignore storage quota issues
+    throw new Error('Kunci perangkat baru gagal disimpan. Izinkan penyimpanan lokal lalu coba lagi.');
   }
   return generated;
 }
@@ -163,6 +211,46 @@ export async function importPeerPublicKey(jwk: JsonWebKey): Promise<CryptoKey | 
   } catch {
     return null;
   }
+}
+
+async function loadE2eeRecipients(params: {
+  recipientUids: string[];
+  ownerUid: string;
+  identityKey: PersistentIdentityKey;
+  conversation?: FirestoreConversationRecord;
+}): Promise<E2eeRecipient[]> {
+  const peer = params.conversation?.kind === 'direct'
+    ? resolvePeerPerspective(params.conversation, params.ownerUid)
+    : null;
+  const maxRecipients = params.conversation
+    ? BLUEPRINT_LIMITS.maxParticipants
+    : BLUEPRINT_LIMITS.maxStatusAudience;
+  const uniqueUids = Array.from(new Set(params.recipientUids)).slice(0, maxRecipients);
+  const recipients = await Promise.all(uniqueUids.map(async (uid) => {
+    if (uid === params.ownerUid) {
+      return { uid, publicKeyJwk: params.identityKey.publicKeyJwk };
+    }
+
+    if (peer?.peerUid === uid && peer.peerPublicKeyJwk?.x && peer.peerPublicKeyJwk.y) {
+      return { uid, publicKeyJwk: peer.peerPublicKeyJwk };
+    }
+
+    const profileSnapshot = await getDoc(doc(db, 'publicProfiles', uid));
+    const profile = profileSnapshot.data();
+    const x = String(profile?.publicKeyJwkX ?? '');
+    const y = String(profile?.publicKeyJwkY ?? '');
+    if (!profileSnapshot.exists() || !x || !y) {
+      throw new Error(`Tidak dapat mengirim E2EE: kunci publik anggota ${uid} belum tersedia.`);
+    }
+    return {
+      uid,
+      publicKeyJwk: { kty: 'EC', crv: 'P-256', x, y, ext: true },
+    };
+  }));
+  if (recipients.length !== uniqueUids.length) {
+    throw new Error('Daftar penerima E2EE tidak lengkap.');
+  }
+  return recipients;
 }
 
 export interface HydratedUserSession {
@@ -541,6 +629,68 @@ export async function searchUserDirectoryPage(
   }
 }
 
+async function restoreIdentityKeyFromTransfer(
+  uid: string,
+  transfer: { saltBase64: string; ivBase64: string; ciphertextBase64: string },
+  secret: string
+): Promise<PersistentIdentityKey> {
+  const serialized = await decryptCloudBackup(transfer, secret);
+  const bundle = JSON.parse(serialized) as {
+    privateJwk?: JsonWebKey;
+    publicJwk?: JsonWebKey;
+    fingerprintHex?: string;
+  };
+  if (
+    !bundle.privateJwk ||
+    !bundle.publicJwk?.x ||
+    !bundle.publicJwk.y ||
+    !bundle.fingerprintHex
+  ) {
+    throw new Error('Data kunci perangkat pada QR tidak valid.');
+  }
+
+  const subtle = globalThis.crypto.subtle;
+  const privateKey = await subtle.importKey(
+    'jwk',
+    bundle.privateJwk,
+    { name: 'ECDH', namedCurve: 'P-256' },
+    true,
+    ['deriveKey', 'deriveBits']
+  );
+  const publicKey = await subtle.importKey(
+    'jwk',
+    bundle.publicJwk,
+    { name: 'ECDH', namedCurve: 'P-256' },
+    true,
+    []
+  );
+  const publicRaw = await subtle.exportKey('raw', publicKey);
+  const fingerprintHex = bytesToHex(
+    new Uint8Array(await subtle.digest('SHA-256', publicRaw))
+  ).slice(0, 32);
+  if (fingerprintHex !== bundle.fingerprintHex) {
+    throw new Error('Sidik jari kunci perangkat tidak cocok.');
+  }
+
+  await verifyEcdhKeyPair(privateKey, publicKey);
+
+  const identityKey: PersistentIdentityKey = {
+    keyPair: { privateKey, publicKey },
+    publicKeyJwk: bundle.publicJwk,
+    fingerprintHex,
+  };
+  const privateJwk = await subtle.exportKey('jwk', privateKey);
+  window.localStorage.setItem(
+    `${ECDH_STORAGE_PREFIX}${sanitizeFirestoreId(uid, 'user')}`,
+    JSON.stringify({
+      privateJwk,
+      publicJwk: bundle.publicJwk,
+      fingerprintHex,
+    })
+  );
+  return identityKey;
+}
+
 /**
  * Mints a real Firestore QR token so another user on another device can scan & connect.
  */
@@ -561,6 +711,29 @@ export async function mintFirestoreQrToken(params: {
   const expiresInSec = params.mode === 'call' ? 600 : 300;
   const expiresAtMs = Date.now() + expiresInSec * 1000;
 
+  let pairingSecret: string | undefined;
+  let keyTransferFields: Record<string, string> = {};
+  if (params.mode === 'pair') {
+    pairingSecret = generate64DigitRecoveryKey();
+    const privateJwk = await globalThis.crypto.subtle.exportKey(
+      'jwk',
+      params.identityKey.keyPair.privateKey
+    );
+    const transfer = await encryptCloudBackup(
+      JSON.stringify({
+        privateJwk,
+        publicJwk: params.identityKey.publicKeyJwk,
+        fingerprintHex: params.identityKey.fingerprintHex,
+      }),
+      pairingSecret
+    );
+    keyTransferFields = {
+      keyTransferSaltBase64: transfer.saltBase64,
+      keyTransferIvBase64: transfer.ivBase64,
+      keyTransferCiphertextBase64: transfer.ciphertextBase64,
+    };
+  }
+
   const tokenRef = doc(db, 'qrTokens', code);
   try {
     await setDoc(tokenRef, {
@@ -578,6 +751,7 @@ export async function mintFirestoreQrToken(params: {
       redeemedByName: '',
       conversationId: '',
       expiresAtMs,
+      ...keyTransferFields,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -592,18 +766,18 @@ export async function mintFirestoreQrToken(params: {
       params.mode === 'invite'
         ? 'QR Hubungkan Obrolan Antar Pengguna (Firestore Real-Time)'
         : params.mode === 'pair'
-        ? 'QR Tautkan Perangkat Companion (ADV E2EE)'
+        ? 'QR Transfer Kunci Perangkat E2EE'
         : 'QR Ruang Video Call WebRTC P2P',
     expiresInSec,
-    advChallenge: params.mode === 'pair' ? params.identityKey.fingerprintHex.slice(0, 8).toUpperCase() : undefined,
     roomId: params.mode === 'call' ? code : undefined,
+    pairingSecret,
   };
 }
 
 /**
  * Redeems a scanned QR token in Firestore:
  * - 'invite': atomically pairs User A and User B into a shared E2EE conversation in Firestore.
- * - 'pair': registers a real companion device under the user's account.
+ * - 'pair': restores the owner's identity key from a passphrase-encrypted transfer.
  * - 'call': returns the WebRTC roomCode to join live audio/video signaling.
  */
 export async function redeemFirestoreQrToken(params: {
@@ -613,12 +787,14 @@ export async function redeemFirestoreQrToken(params: {
   redeemerIdentityKey: PersistentIdentityKey;
   existingConversationIds: string[];
   deviceLabel?: string;
+  deviceTransferSecret?: string;
 }): Promise<{
   ok: boolean;
   mode?: JoinBarcodeMode;
   message: string;
   conversationId?: string;
   callRoomCode?: string;
+  transferredIdentityKey?: PersistentIdentityKey;
 }> {
   const safeCode = sanitizeFirestoreId(params.code.toUpperCase(), '');
   if (!safeCode || safeCode.length < 8) {
@@ -671,6 +847,34 @@ export async function redeemFirestoreQrToken(params: {
   const redeemerName = clampStr(params.redeemerName, BLUEPRINT_LIMITS.displayNameMax, 'Pengguna Handrawina');
 
   if (mode === 'pair') {
+    if (sanitizeFirestoreId(String(token.creatorUid ?? ''), '') !== redeemerUid) {
+      return {
+        ok: false,
+        message: 'Transfer kunci hanya dapat dipakai pada perangkat dengan akun Handrawina yang sama.',
+      };
+    }
+    const deviceTransferSecret = params.deviceTransferSecret?.trim() ?? '';
+    const transfer = {
+      saltBase64: String(token.keyTransferSaltBase64 ?? ''),
+      ivBase64: String(token.keyTransferIvBase64 ?? ''),
+      ciphertextBase64: String(token.keyTransferCiphertextBase64 ?? ''),
+    };
+    if (
+      !/^[0-9a-f]{64}$/i.test(deviceTransferSecret) ||
+      !transfer.saltBase64 ||
+      !transfer.ivBase64 ||
+      !transfer.ciphertextBase64
+    ) {
+      return {
+        ok: false,
+        message: 'Masukkan kode transfer 64 karakter dari perangkat lama dan gunakan QR terbaru.',
+      };
+    }
+    const transferredIdentityKey = await restoreIdentityKeyFromTransfer(
+      redeemerUid,
+      transfer,
+      deviceTransferSecret
+    );
     const devId = `dev_${Date.now().toString(36)}`;
     const devName = clampStr(params.deviceLabel || `Perangkat ${redeemerName}`, 80, 'Perangkat Companion');
     const batch = writeBatch(db);
@@ -682,7 +886,7 @@ export async function redeemFirestoreQrToken(params: {
       platform: 'Web',
       isPrimary: false,
       online: true,
-      advSignatureShort: `adv-${params.redeemerIdentityKey.fingerprintHex.slice(0, 12)}`,
+      advSignatureShort: `adv-${transferredIdentityKey.fingerprintHex.slice(0, 12)}`,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -701,7 +905,8 @@ export async function redeemFirestoreQrToken(params: {
     return {
       ok: true,
       mode: 'pair',
-      message: `Perangkat "${devName}" berhasil ditautkan ke akun Anda secara permanen.`,
+      message: `Kunci E2EE dipindahkan secara terenkripsi ke "${devName}".`,
+      transferredIdentityKey,
     };
   }
 
@@ -865,8 +1070,7 @@ export async function createFirestoreGroupConversation(params: {
 }
 
 /**
- * Encrypts and writes a real-time message into Firestore /conversations/{convId}/messages/{msgId}.
- * Uses real ECDH P-256 shared secret when peer's public key JWK is available.
+ * Encrypts the complete message payload for each participant before writing it to Firestore.
  */
 export async function sendFirestoreEncryptedMessage(params: {
   conversation: FirestoreConversationRecord;
@@ -885,40 +1089,28 @@ export async function sendFirestoreEncryptedMessage(params: {
   const cleanPlaintext = clampStr(params.plaintext, BLUEPRINT_LIMITS.messagePlaintextMax, '');
   if (!cleanPlaintext) return;
 
-  const peer = resolvePeerPerspective(params.conversation, senderUid);
-  const epoch = params.conversation.senderKeyEpoch || 1;
-  const protocol =
-    params.conversation.kind === 'group' ? 'SenderKeys-O1' : 'Signal-DoubleRatchet';
-
-  let aesKey: CryptoKey;
-  let encryptionMode: 'ecdh-p256' | 'room-aes256' = 'room-aes256';
-
-  if (params.conversation.kind === 'direct' && peer.peerPublicKeyJwk) {
-    const peerCryptoKey = await importPeerPublicKey(peer.peerPublicKeyJwk);
-    if (peerCryptoKey) {
-      aesKey = await deriveSessionAesKey(
-        params.identityKey.keyPair.privateKey,
-        peerCryptoKey,
-        `${convId}:epoch-${epoch}`
-      );
-      encryptionMode = 'ecdh-p256';
-    } else {
-      aesKey = await deriveConversationKey(convId, epoch);
-    }
-  } else {
-    aesKey = await deriveConversationKey(convId, epoch);
-  }
-
-  const envelope = await encryptE2eePayload({
-    key: aesKey,
-    plaintext: cleanPlaintext,
-    aad: `${convId}:epoch-${epoch}`,
-    protocol,
-    ratchetStep: Math.max(1, params.ratchetStep),
-    senderKeyEpoch: params.conversation.kind === 'group' ? epoch : undefined,
-  });
-
   const messageId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const participantIds = params.conversation.participantIds.slice(0, BLUEPRINT_LIMITS.maxParticipants);
+  if (!participantIds.includes(senderUid)) {
+    throw new Error('Pengirim tidak terdaftar sebagai anggota percakapan.');
+  }
+  const recipients = await loadE2eeRecipients({
+    recipientUids: participantIds,
+    ownerUid: senderUid,
+    identityKey: params.identityKey,
+    conversation: params.conversation,
+  });
+  const aad = `${convId}:message:${messageId}:sender:${senderUid}:v2`;
+  const encrypted = await encryptE2eePayloadForRecipients({
+    plaintext: JSON.stringify({
+      plaintext: cleanPlaintext,
+      voiceDurationSec: Math.max(0, Math.min(3600, Math.round(params.voiceDurationSec ?? 0))),
+      mediaLabel: clampStr(params.mediaLabel, 200, ''),
+      mediaSizeKb: Math.max(0, Math.min(1048576, Math.round(params.mediaSizeKb ?? 0))),
+    }),
+    aad,
+    recipients,
+  });
   const timestampLabel = new Date().toLocaleTimeString('id-ID', {
     hour: '2-digit',
     minute: '2-digit',
@@ -932,19 +1124,21 @@ export async function sendFirestoreEncryptedMessage(params: {
     senderId: senderUid,
     senderName: clampStr(params.senderName, BLUEPRINT_LIMITS.displayNameMax, 'Pengguna Handrawina'),
     senderDeviceId: 'dev_primary_web',
-    participantIds: params.conversation.participantIds.slice(0, BLUEPRINT_LIMITS.maxParticipants),
+    participantIds,
     kind: params.kind ?? 'text',
-    plaintext: cleanPlaintext,
-    cipherAlgorithm: 'AES-256-GCM',
-    cipherProtocol: protocol,
-    cipherIvBase64: envelope.ivBase64.slice(0, 128),
-    ciphertextBase64: envelope.ciphertextBase64.slice(0, BLUEPRINT_LIMITS.ciphertextMax),
-    cipherAad: envelope.aad.slice(0, 256),
+    plaintext: '',
+    encryptionVersion: 2,
+    keyEnvelopes: encrypted.keyEnvelopes,
+    cipherAlgorithm: encrypted.cipherAlgorithm,
+    cipherProtocol: encrypted.cipherProtocol,
+    cipherIvBase64: encrypted.cipherIvBase64,
+    ciphertextBase64: encrypted.ciphertextBase64,
+    cipherAad: encrypted.cipherAad,
     ratchetStep: Math.max(1, params.ratchetStep),
-    encryptionMode,
-    voiceDurationSec: Math.max(0, Math.min(3600, Math.round(params.voiceDurationSec ?? 0))),
-    mediaLabel: clampStr(params.mediaLabel, 200, ''),
-    mediaSizeKb: Math.max(0, Math.min(1048576, Math.round(params.mediaSizeKb ?? 0))),
+    encryptionMode: 'ecdh-p256',
+    voiceDurationSec: 0,
+    mediaLabel: '',
+    mediaSizeKb: 0,
     status: 'sent',
     timestampLabel,
     clientTimestampMs: Date.now(),
@@ -953,7 +1147,7 @@ export async function sendFirestoreEncryptedMessage(params: {
   });
 
   batch.update(doc(db, 'conversations', convId), {
-    lastMessageText: cleanPlaintext.slice(0, BLUEPRINT_LIMITS.lastMessagePreviewMax),
+    lastMessageText: 'Pesan terenkripsi',
     lastMessageSenderUid: senderUid,
     lastActiveText: timestampLabel,
     updatedAt: serverTimestamp(),
@@ -973,7 +1167,51 @@ export async function decryptMessageRecord(
   identityKey: PersistentIdentityKey
 ): Promise<ChatMessage> {
   if (!rec.ciphertextBase64 || !rec.cipherIvBase64) {
-    return mapMessageRecordToUi(rec);
+    return mapMessageRecordToUi(rec, undefined, 'legacy');
+  }
+  if (rec.encryptionVersion === 2) {
+    try {
+      if (!rec.keyEnvelopes?.length || rec.cipherProtocol !== 'ECDH-ES+A256GCM') {
+        throw new Error('Envelope E2EE tidak lengkap.');
+      }
+      const payload: RecipientEncryptedPayload = {
+        encryptionVersion: 2,
+        cipherAlgorithm: 'AES-256-GCM',
+        cipherProtocol: 'ECDH-ES+A256GCM',
+        cipherIvBase64: rec.cipherIvBase64,
+        ciphertextBase64: rec.ciphertextBase64,
+        cipherAad: rec.cipherAad,
+        keyEnvelopes: rec.keyEnvelopes,
+      };
+      const decoded = await decryptE2eePayloadForRecipient({
+        payload,
+        recipientUid: currentUid,
+        identityPrivateKey: identityKey.keyPair.privateKey,
+      });
+      const content = JSON.parse(decoded) as {
+        plaintext?: unknown;
+        voiceDurationSec?: unknown;
+        mediaLabel?: unknown;
+        mediaSizeKb?: unknown;
+      };
+      if (typeof content.plaintext !== 'string') {
+        throw new Error('Konten pesan E2EE tidak valid.');
+      }
+      return mapMessageRecordToUi(
+        {
+          ...rec,
+          plaintext: content.plaintext,
+          voiceDurationSec:
+            typeof content.voiceDurationSec === 'number' ? content.voiceDurationSec : 0,
+          mediaLabel: typeof content.mediaLabel === 'string' ? content.mediaLabel : '',
+          mediaSizeKb: typeof content.mediaSizeKb === 'number' ? content.mediaSizeKb : 0,
+        },
+        content.plaintext,
+        'encrypted'
+      );
+    } catch {
+      return mapMessageRecordToUi({ ...rec, plaintext: '' }, '', 'unavailable');
+    }
   }
   try {
     const epoch = conv.senderKeyEpoch || 1;
@@ -1003,12 +1241,12 @@ export async function decryptMessageRecord(
         ratchetStep: rec.ratchetStep,
         aad: rec.cipherAad,
       });
-      return mapMessageRecordToUi(rec, decrypted);
+      return mapMessageRecordToUi(rec, decrypted, 'legacy');
     }
   } catch {
     // If local ECDH private key changed on a brand-new browser session, fall back cleanly
   }
-  return mapMessageRecordToUi(rec);
+  return mapMessageRecordToUi(rec, rec.plaintext, 'legacy');
 }
 
 export async function markFirestoreMessagesRead(
@@ -1052,20 +1290,6 @@ export async function updateFirestoreTyping(
   }
 }
 
-export async function rotateFirestoreGroupEpoch(
-  convId: string,
-  nextEpoch: number
-): Promise<void> {
-  try {
-    await updateDoc(doc(db, 'conversations', convId), {
-      senderKeyEpoch: Math.min(10000, Math.max(1, nextEpoch)),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `conversations/${convId}`);
-  }
-}
-
 export function subscribeUserConversations(
   uid: string,
   onChange: (records: FirestoreConversationRecord[]) => void
@@ -1078,6 +1302,22 @@ export function subscribeUserConversations(
   return onSnapshot(
     q,
     (snapshot) => {
+      const stalePreviewDocs = snapshot.docs.filter(
+        (d) => String(d.data().lastMessageText ?? '') !== 'Pesan terenkripsi'
+      ).slice(0, 450);
+      if (stalePreviewDocs.length > 0) {
+        const batch = writeBatch(db);
+        for (const conversationDoc of stalePreviewDocs) {
+          batch.update(conversationDoc.ref, {
+            lastMessageText: 'Pesan terenkripsi',
+            updatedAt: serverTimestamp(),
+          });
+        }
+        void batch.commit().catch((error) => {
+          handleFirestoreError(error, OperationType.UPDATE, 'conversations/previews');
+        });
+      }
+
       const list: FirestoreConversationRecord[] = snapshot.docs.map((d) => {
         const data = d.data();
         const updatedAt = data.updatedAt as { toMillis?: () => number } | undefined;
@@ -1148,12 +1388,18 @@ export function subscribeConversationMessages(
           kind: (data.kind as ChatMessage['kind']) ?? 'text',
           plaintext: String(data.plaintext ?? ''),
           cipherAlgorithm: 'AES-256-GCM',
-          cipherProtocol: (data.cipherProtocol as FirestoreMessageRecord['cipherProtocol']) ?? 'Signal-DoubleRatchet',
+          cipherProtocol:
+            (data.cipherProtocol as FirestoreMessageRecord['cipherProtocol']) ??
+            'Signal-DoubleRatchet',
           cipherIvBase64: String(data.cipherIvBase64 ?? ''),
           ciphertextBase64: String(data.ciphertextBase64 ?? ''),
           cipherAad: String(data.cipherAad ?? ''),
           ratchetStep: Number(data.ratchetStep ?? 1),
           encryptionMode: (data.encryptionMode as 'ecdh-p256' | 'room-aes256') ?? 'room-aes256',
+          encryptionVersion: data.encryptionVersion === 2 ? 2 : 1,
+          keyEnvelopes: Array.isArray(data.keyEnvelopes)
+            ? (data.keyEnvelopes as WrappedContentKey[])
+            : [],
           voiceDurationSec: Number(data.voiceDurationSec ?? 0),
           mediaLabel: String(data.mediaLabel ?? ''),
           mediaSizeKb: Number(data.mediaSizeKb ?? 0),
@@ -1219,14 +1465,15 @@ export async function removeUserDevice(uid: string, deviceId: string): Promise<v
 
 export function subscribeUserStatuses(
   uid: string,
+  identityKey: PersistentIdentityKey,
   onChange: (statuses: StatusUpdate[]) => void
 ): Unsubscribe {
   const safeUid = sanitizeFirestoreId(uid, 'user');
   const q = query(collection(db, 'statuses'), where('visibleToUids', 'array-contains', safeUid));
   return onSnapshot(
     q,
-    (snapshot) => {
-      const items = snapshot.docs.map((d) => {
+    async (snapshot) => {
+      const items = await Promise.all(snapshot.docs.map(async (d) => {
         const data = d.data();
         const viewerUids = Array.isArray(data.viewerUids) ? data.viewerUids.map(String) : [];
         const viewerNames = Array.isArray(data.viewerNames) ? data.viewerNames.map(String) : [];
@@ -1234,6 +1481,41 @@ export function subscribeUserStatuses(
         const createdLabel = createdAt?.toDate
           ? createdAt.toDate().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false })
           : 'Baru saja';
+        const encryptionVersion = data.encryptionVersion === 2 ? 2 : 1;
+        const keyEnvelopes = Array.isArray(data.keyEnvelopes)
+          ? (data.keyEnvelopes as WrappedContentKey[])
+          : [];
+        let text = String(data.text ?? '');
+        let captionTag = String(data.captionTag ?? '') || undefined;
+        let encryptionState: StatusUpdate['encryptionState'] = 'legacy';
+        if (encryptionVersion === 2) {
+          try {
+            const decoded = await decryptE2eePayloadForRecipient({
+              payload: {
+                encryptionVersion: 2,
+                cipherAlgorithm: 'AES-256-GCM',
+                cipherProtocol: 'ECDH-ES+A256GCM',
+                cipherIvBase64: String(data.cipherIvBase64 ?? ''),
+                ciphertextBase64: String(data.ciphertextBase64 ?? ''),
+                cipherAad: String(data.cipherAad ?? ''),
+                keyEnvelopes,
+              },
+              recipientUid: safeUid,
+              identityPrivateKey: identityKey.keyPair.privateKey,
+            });
+            const content = JSON.parse(decoded) as { text?: unknown; captionTag?: unknown };
+            if (typeof content.text !== 'string') {
+              throw new Error('Konten status E2EE tidak valid.');
+            }
+            text = content.text;
+            captionTag = typeof content.captionTag === 'string' ? content.captionTag : undefined;
+            encryptionState = 'encrypted';
+          } catch {
+            text = '';
+            captionTag = undefined;
+            encryptionState = 'unavailable';
+          }
+        }
         return {
           createdMs: createdAt?.toDate ? createdAt.toDate().getTime() : 0,
           status: {
@@ -1241,8 +1523,10 @@ export function subscribeUserStatuses(
             authorId: String(data.authorId ?? ''),
             authorName: String(data.authorName ?? 'Pengguna'),
             authorInitials: String(data.authorInitials ?? 'HN'),
-            text: String(data.text ?? ''),
-            captionTag: String(data.captionTag ?? '') || undefined,
+            text,
+            captionTag,
+            encryptionVersion,
+            encryptionState,
             theme: isValidStatusThemeValue(String(data.theme ?? '')) ? (data.theme as StatusTheme) : 'navy',
             audience: isValidStatusAudienceValue(String(data.audience ?? ''))
               ? (data.audience as StatusAudience)
@@ -1258,7 +1542,7 @@ export function subscribeUserStatuses(
             ],
           } satisfies StatusUpdate,
         };
-      });
+      }));
       items.sort((a, b) => b.createdMs - a.createdMs);
       onChange(items.map((x) => x.status));
     },
@@ -1275,13 +1559,35 @@ export async function createFirestoreStatus(params: {
   theme: StatusTheme;
   audience: StatusAudience;
   captionTag?: string;
+  identityKey: PersistentIdentityKey;
   conversations: FirestoreConversationRecord[];
   contactUids?: string[];
 }): Promise<string> {
   const safeUid = sanitizeFirestoreId(params.authorUid, 'user');
   const statusId = `st_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const cleanName = clampStr(params.authorName, BLUEPRINT_LIMITS.displayNameMax, 'Pengguna Handrawina');
-  const visibleToUids = buildVisibleUidsForStatus(safeUid, params.conversations, params.contactUids ?? []);
+  const audience = isValidStatusAudienceValue(params.audience)
+    ? params.audience
+    : 'all-contacts';
+  const visibleToUids = buildVisibleUidsForStatus(
+    safeUid,
+    params.conversations,
+    params.contactUids ?? [],
+    audience
+  );
+  const recipients = await loadE2eeRecipients({
+    recipientUids: visibleToUids,
+    ownerUid: safeUid,
+    identityKey: params.identityKey,
+  });
+  const encrypted = await encryptE2eePayloadForRecipients({
+    plaintext: JSON.stringify({
+      text: clampStr(params.text, BLUEPRINT_LIMITS.statusTextMax, ''),
+      captionTag: clampStr(params.captionTag, BLUEPRINT_LIMITS.captionTagMax, ''),
+    }),
+    aad: `${statusId}:status:${safeUid}:v2`,
+    recipients,
+  });
 
   try {
     await setDoc(doc(db, 'statuses', statusId), {
@@ -1289,10 +1595,17 @@ export async function createFirestoreStatus(params: {
       authorId: safeUid,
       authorName: cleanName,
       authorInitials: deriveInitials(cleanName),
-      text: clampStr(params.text, BLUEPRINT_LIMITS.statusTextMax, ''),
-      captionTag: clampStr(params.captionTag, BLUEPRINT_LIMITS.captionTagMax, ''),
+      text: '',
+      captionTag: '',
+      encryptionVersion: 2,
+      keyEnvelopes: encrypted.keyEnvelopes,
+      cipherAlgorithm: encrypted.cipherAlgorithm,
+      cipherProtocol: encrypted.cipherProtocol,
+      cipherIvBase64: encrypted.cipherIvBase64,
+      ciphertextBase64: encrypted.ciphertextBase64,
+      cipherAad: encrypted.cipherAad,
       theme: isValidStatusThemeValue(params.theme) ? params.theme : 'navy',
-      audience: isValidStatusAudienceValue(params.audience) ? params.audience : 'all-contacts',
+      audience,
       visibleToUids,
       viewerUids: [],
       viewerNames: [],

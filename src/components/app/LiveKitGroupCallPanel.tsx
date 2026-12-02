@@ -12,7 +12,6 @@ import {
   where,
 } from 'firebase/firestore';
 import {
-  AlertTriangle,
   Mic,
   MicOff,
   PhoneOff,
@@ -20,20 +19,28 @@ import {
   Video,
   VideoOff,
 } from 'lucide-react';
-import { db } from '../../firebase';
-import type { SavedContactRecord } from '../../utils/phoneAuthAndContacts';
 import {
-  loadMeteredVideoSdk,
-  getNextVideoInputDevice,
-  type MeteredMeeting,
-  type MeteredParticipant,
-  type MeteredTrackEvent,
-} from '../../services/meteredVideoSdk';
+  RoomEvent,
+  Track,
+  type Room,
+} from 'livekit-client';
+import { db } from '../../firebase';
+import type { LiveKitCallKeyEnvelope } from '../../crypto/liveKitCallKey';
+import {
+  createLiveKitCallKeyEnvelope,
+  decryptLiveKitCallKeyEnvelope,
+  isLiveKitCallKeyEnvelope,
+} from '../../crypto/liveKitCallKey';
+import { loadOrCreateUserIdentityKey } from '../../services/handrawinaFirestore';
+import {
+  createE2EELiveKitRoom,
+  requestLiveKitAccessToken,
+  type LiveKitAccessToken,
+} from '../../services/liveKitCallClient';
+import type { SavedContactRecord } from '../../utils/phoneAuthAndContacts';
 import { formatDuration } from '../../utils/handrawinaState';
 
 const GROUP_CALL_MAX_PARTICIPANTS = 8;
-const METERED_TEST_ENABLED =
-  import.meta.env.VITE_METERED_GROUP_CALL_TEST_ENABLED === 'true';
 
 type GroupCallMode = 'audio' | 'video';
 type GroupCallStatus = 'creating' | 'ringing' | 'active' | 'ended';
@@ -53,21 +60,20 @@ interface GroupCallRecord {
   acceptedUids: string[];
   declinedUids: string[];
   meteredRoomName: string;
+  liveKitRoomName: string;
+  e2eeKeyEnvelope?: LiveKitCallKeyEnvelope;
   sourceCallRoomCode: string;
   sourcePeerUid: string;
   joinedUids: string[];
 }
 
 interface ActiveGroupCall extends GroupCallRecord {
-  roomURL: string;
+  liveKitUrl: string;
 }
 
-interface ServerCallResponse {
-  roomName: string;
-  roomURL: string;
-  accessToken?: string;
-  displayName?: string;
-}
+type ServerCallResponse = LiveKitAccessToken & {
+  mediaKey: string;
+};
 
 interface ParticipantMedia {
   id: string;
@@ -95,7 +101,9 @@ function toGroupCallRecord(callId: string, value: unknown): GroupCallRecord | nu
     (data.joinedUids !== undefined && !isStringList(data.joinedUids)) ||
     (data.sourceCallRoomCode !== undefined && typeof data.sourceCallRoomCode !== 'string') ||
     (data.sourcePeerUid !== undefined && typeof data.sourcePeerUid !== 'string') ||
-    typeof data.meteredRoomName !== 'string'
+    typeof data.meteredRoomName !== 'string' ||
+    (data.liveKitRoomName !== undefined && typeof data.liveKitRoomName !== 'string') ||
+    (data.e2eeKeyEnvelope !== undefined && !isLiveKitCallKeyEnvelope(data.e2eeKeyEnvelope))
   ) {
     return null;
   }
@@ -109,6 +117,11 @@ function toGroupCallRecord(callId: string, value: unknown): GroupCallRecord | nu
     acceptedUids: data.acceptedUids,
     declinedUids: data.declinedUids,
     meteredRoomName: data.meteredRoomName,
+    liveKitRoomName:
+      typeof data.liveKitRoomName === 'string' ? data.liveKitRoomName : '',
+    ...(isLiveKitCallKeyEnvelope(data.e2eeKeyEnvelope)
+      ? { e2eeKeyEnvelope: data.e2eeKeyEnvelope }
+      : {}),
     sourceCallRoomCode: typeof data.sourceCallRoomCode === 'string' ? data.sourceCallRoomCode : '',
     sourcePeerUid: typeof data.sourcePeerUid === 'string' ? data.sourcePeerUid : '',
     joinedUids: isStringList(data.joinedUids) ? data.joinedUids : [],
@@ -140,69 +153,26 @@ async function markGroupCallParticipantJoined(callId: string, uid: string): Prom
   });
 }
 
-async function requestGroupCallApi(
-  user: User,
-  action: 'create-room' | 'join-token',
-  callId: string,
-  displayName?: string
-): Promise<ServerCallResponse> {
-  const response = await fetch(`/api/metered-group-call/${action}`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${await user.getIdToken()}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ callId, displayName }),
-  });
-  let payload: unknown;
-  try {
-    payload = await response.json();
-  } catch {
-    throw new Error('Server panggilan grup mengirim respons yang tidak dapat dibaca.');
-  }
-  if (!payload || typeof payload !== 'object') {
-    throw new Error('Server panggilan grup mengirim respons yang tidak valid.');
-  }
-  const data = payload as Record<string, unknown>;
-  if (!response.ok) {
-    throw new Error(
-      typeof data.error === 'string' ? data.error : 'Permintaan panggilan grup gagal.'
-    );
-  }
-  if (
-    typeof data.roomName !== 'string' ||
-    typeof data.roomURL !== 'string' ||
-    (action === 'join-token' && typeof data.accessToken !== 'string')
-  ) {
-    throw new Error('Server tidak mengembalikan informasi ruang panggilan yang diperlukan.');
-  }
-  return {
-    roomName: data.roomName,
-    roomURL: data.roomURL,
-    ...(typeof data.accessToken === 'string' ? { accessToken: data.accessToken } : {}),
-    ...(typeof data.displayName === 'string' ? { displayName: data.displayName } : {}),
-  };
-}
-
 function getParticipantStreams(
   participants: Record<string, ParticipantMedia>,
-  event: MeteredTrackEvent,
+  id: string,
+  name: string,
+  track: MediaStreamTrack,
   stopped = false
 ): Record<string, ParticipantMedia> {
-  const id = event.participantSessionId;
   if (!id) return participants;
   const existing = participants[id] ?? {
     id,
-    name: event.name || 'Peserta',
+    name: name || 'Peserta',
     videoStream: null,
     audioStream: null,
   };
   const updated: ParticipantMedia = {
     ...existing,
-    name: event.name || existing.name,
-    ...(event.type === 'video'
-      ? { videoStream: stopped ? null : new MediaStream([event.track]) }
-      : { audioStream: stopped ? null : new MediaStream([event.track]) }),
+    name: name || existing.name,
+    ...(track.kind === 'video'
+      ? { videoStream: stopped ? null : new MediaStream([track]) }
+      : { audioStream: stopped ? null : new MediaStream([track]) }),
   };
   if (stopped && !updated.videoStream && !updated.audioStream) {
     const { [id]: _removed, ...remaining } = participants;
@@ -264,7 +234,7 @@ function ParticipantTile({
   );
 }
 
-export function MeteredGroupCallTestPanel({
+export function LiveKitGroupCallPanel({
   contacts,
   firebaseUser,
   displayName,
@@ -287,7 +257,7 @@ export function MeteredGroupCallTestPanel({
   const [activeGroupCall, setActiveGroupCall] = useState<ActiveGroupCall | null>(null);
   const activeGroupCallRef = useRef<ActiveGroupCall | null>(null);
   activeGroupCallRef.current = activeGroupCall;
-  const meetingRef = useRef<MeteredMeeting | null>(null);
+  const liveKitRoomRef = useRef<Room | null>(null);
   const localParticipantIdRef = useRef<string | null>(null);
   const selectedVideoDeviceIdRef = useRef<string | null>(null);
   const upgradeCompletionRoomRef = useRef<string | null>(null);
@@ -375,8 +345,8 @@ export function MeteredGroupCallTestPanel({
       if (leavingRef.current) return;
       leavingRef.current = true;
       const currentCall = activeGroupCallRef.current;
-      const meeting = meetingRef.current;
-      meetingRef.current = null;
+      const liveKitRoom = liveKitRoomRef.current;
+      liveKitRoomRef.current = null;
       let cleanupError: string | null = null;
 
       try {
@@ -391,11 +361,11 @@ export function MeteredGroupCallTestPanel({
       }
 
       try {
-        if (meeting) await meeting.leaveMeeting();
+        if (liveKitRoom) await liveKitRoom.disconnect();
       } catch (error) {
         cleanupError = cleanupError
-          ? `${cleanupError} ${getErrorMessage(error, 'Gagal menutup koneksi Metered.')}`
-          : getErrorMessage(error, 'Gagal menutup koneksi Metered.');
+          ? `${cleanupError} ${getErrorMessage(error, 'Gagal menutup koneksi LiveKit.')}`
+          : getErrorMessage(error, 'Gagal menutup koneksi LiveKit.');
       } finally {
         activeGroupCallRef.current = null;
         setActiveGroupCall(null);
@@ -407,6 +377,8 @@ export function MeteredGroupCallTestPanel({
         setLocalVideoStream(null);
         setConnected(false);
         setElapsedSeconds(0);
+        setMicrophoneOn(true);
+        setCameraOn(currentCall?.mode === 'video');
         setMeetingState('Panggilan selesai');
         onActiveChange(false);
         leavingRef.current = false;
@@ -431,7 +403,7 @@ export function MeteredGroupCallTestPanel({
           : null;
         if (!call || call.status === 'ended') {
           void finishCurrentCall(false).catch((error) => {
-            console.error('Failed to clean up ended Metered group call:', error);
+            console.error('Failed to clean up ended LiveKit group call:', error);
           });
         } else if (
           hasUpgradePeerJoined(call) &&
@@ -467,113 +439,107 @@ export function MeteredGroupCallTestPanel({
 
   useEffect(
     () => () => {
-      const meeting = meetingRef.current;
-      meetingRef.current = null;
-      if (meeting) {
-        void meeting.leaveMeeting().catch((error) => {
-          console.error('Failed to close Metered group call on unmount:', error);
+      const liveKitRoom = liveKitRoomRef.current;
+      liveKitRoomRef.current = null;
+      if (liveKitRoom) {
+        void liveKitRoom.disconnect().catch((error) => {
+          console.error('Failed to close LiveKit group call on unmount:', error);
         });
       }
     },
     []
   );
 
-  const joinMeeting = useCallback(
+  const joinLiveKitRoom = useCallback(
     async (call: GroupCallRecord, tokenResponse: ServerCallResponse) => {
-      if (!tokenResponse.accessToken || !firebaseUser) {
-        throw new Error('Token Metered atau sesi Firebase tidak tersedia.');
+      if (!tokenResponse.token || !tokenResponse.mediaKey || !firebaseUser) {
+        throw new Error('Token atau kunci E2EE LiveKit tidak tersedia.');
       }
-      await loadMeteredVideoSdk();
-      if (!window.Metered) throw new Error('Metered Video SDK belum siap.');
+      const room = await createE2EELiveKitRoom(tokenResponse.mediaKey);
+      liveKitRoomRef.current = room;
+      localParticipantIdRef.current = firebaseUser.uid;
+      setLocalParticipantId(firebaseUser.uid);
 
-      const meeting = new window.Metered.Meeting();
-      meetingRef.current = meeting;
-      const updateLocalVideo = (track: MediaStreamTrack) => {
-        setLocalVideoStream(new MediaStream([track]));
-        selectedVideoDeviceIdRef.current = track.getSettings().deviceId || null;
+      const updateRemoteTrack = (
+        track: { kind: string; mediaStreamTrack: MediaStreamTrack },
+        participant: { identity: string; name?: string },
+        stopped = false
+      ) => {
+        setParticipants((current) =>
+          getParticipantStreams(
+            current,
+            participant.identity,
+            participant.name || 'Peserta',
+            track.mediaStreamTrack,
+            stopped
+          )
+        );
       };
-      const addParticipant = (participant: MeteredParticipant) => {
-        if (!participant._id || participant._id === localParticipantIdRef.current) return;
-        setParticipants((current) => ({
-          ...current,
-          [participant._id]: current[participant._id] ?? {
-            id: participant._id,
-            name: participant.name || 'Peserta',
-            videoStream: null,
-            audioStream: null,
-          },
-        }));
-      };
-
-      meeting.on('localTrackStarted', (item) => {
-        if (item.type === 'video') updateLocalVideo(item.track);
+      room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
+        updateRemoteTrack(track, participant);
       });
-      meeting.on('localTrackUpdated', (item) => {
-        if (item.type === 'video') updateLocalVideo(item.track);
+      room.on(RoomEvent.TrackUnsubscribed, (track, _publication, participant) => {
+        updateRemoteTrack(track, participant, true);
       });
-      meeting.on('localTrackStopped', (item) => {
-        if (item.type === 'video') setLocalVideoStream(null);
+      room.on(RoomEvent.ParticipantEncryptionStatusChanged, (encrypted, participant) => {
+        if (!encrypted && participant) {
+          setError(`${participant.name || 'Peserta'} belum mengaktifkan E2EE; panggilan dihentikan.`);
+          void finishCurrentCall(false).catch((error) => {
+            console.error('Failed to close a call with an unencrypted participant:', error);
+          });
+        }
       });
-      meeting.on('remoteTrackStarted', (item) => {
-        setParticipants((current) => getParticipantStreams(current, item));
+      room.on(RoomEvent.EncryptionError, (error) => {
+        setError(`Enkripsi media gagal: ${error.message}`);
+        void finishCurrentCall(false).catch((cleanupError) => {
+          console.error('Failed to close a call after an E2EE failure:', cleanupError);
+        });
       });
-      meeting.on('remoteTrackStopped', (item) => {
-        setParticipants((current) => getParticipantStreams(current, item, true));
-      });
-      meeting.on('participantJoined', addParticipant);
-      meeting.on('participantLeft', (participant) => {
+      room.on(RoomEvent.ParticipantDisconnected, (participant) => {
         setParticipants((current) => {
-          const { [participant._id]: _removed, ...remaining } = current;
+          const { [participant.identity]: _removed, ...remaining } = current;
           return remaining;
         });
       });
-      meeting.on('onlineParticipants', (onlineParticipants) => {
-        onlineParticipants.forEach(addParticipant);
-      });
-      meeting.on('stateChanged', (state) => {
-        setMeetingState(state);
-        if (state === 'joined' || state === 'reconnect_success') {
-          setConnected(true);
-          onActiveChange(true);
-        }
-        if (state === 'network_connection_lost') setConnected(false);
-        if (state === 'network_connection_restored') setConnected(false);
-      });
-      meeting.on('meetingEnded', () => {
-        void finishCurrentCall(false).catch((error) => {
-          console.error('Failed to leave an ended Metered meeting:', error);
-        });
-      });
-      meeting.on('meetingLeft', () => {
+      room.on(RoomEvent.Disconnected, () => {
         if (!leavingRef.current) {
           void finishCurrentCall(false).catch((error) => {
-            console.error('Failed to clean up a left Metered meeting:', error);
+            console.error('Failed to clean up a disconnected LiveKit room:', error);
           });
         }
       });
 
       const nextCall: ActiveGroupCall = {
         ...call,
-        roomURL: tokenResponse.roomURL,
+        liveKitUrl: tokenResponse.url,
       };
       activeGroupCallRef.current = nextCall;
       setActiveGroupCall(nextCall);
       setParticipants({});
-      localParticipantIdRef.current = null;
-      setLocalParticipantId(null);
-      setMeetingState('Menghubungkan ke Metered SFU...');
+      setMicrophoneOn(true);
+      setCameraOn(call.mode === 'video');
+      setMeetingState('Menghubungkan ke LiveKit dengan E2EE...');
 
       try {
-        const meetingInfo = await meeting.join({
-          roomURL: tokenResponse.roomURL,
-          name: tokenResponse.displayName || displayName || firebaseUser.displayName || 'Pengguna',
-          accessToken: tokenResponse.accessToken,
-        });
-        localParticipantIdRef.current = meetingInfo.participantSessionId;
-        setLocalParticipantId(meetingInfo.participantSessionId);
-        meetingInfo.onlineParticipants.forEach(addParticipant);
-        await meeting.startAudio();
-        if (call.mode === 'video') await meeting.startVideo();
+        await room.connect(tokenResponse.url, tokenResponse.token);
+        await room.setE2EEEnabled(true);
+        if (!room.isE2EEEnabled) {
+          throw new Error('LiveKit tidak mengaktifkan enkripsi media. Panggilan non-E2EE ditolak.');
+        }
+        await room.localParticipant.setMicrophoneEnabled(true);
+        if (call.mode === 'video') {
+          await room.localParticipant.setCameraEnabled(true);
+          const cameraTrack = room.localParticipant.getTrackPublication(Track.Source.Camera)?.track;
+          if (cameraTrack) {
+            setLocalVideoStream(new MediaStream([cameraTrack.mediaStreamTrack]));
+            selectedVideoDeviceIdRef.current =
+              cameraTrack.mediaStreamTrack.getSettings().deviceId || null;
+          }
+        }
+        await room.startAudio();
+        setConnected(true);
+        setMeetingState('Terhubung · media E2EE aktif');
+        onActiveChange(true);
         await markGroupCallParticipantJoined(call.callId, firebaseUser.uid);
       } catch (error) {
         try {
@@ -616,6 +582,29 @@ export function MeteredGroupCallTestPanel({
     try {
       const callRef = doc(collection(db, 'groupCallRooms'));
       const cleanName = (displayName || firebaseUser.displayName || 'Pengguna').slice(0, 80);
+      const identity = await loadOrCreateUserIdentityKey(firebaseUser.uid);
+      const recipients = [
+        { uid: firebaseUser.uid, publicKeyJwk: identity.publicKeyJwk },
+        ...invitedUids.map((uid) => {
+          const contact = contacts.find((item) => item.contactUid === uid);
+          if (!contact?.publicKeyJwkX || !contact.publicKeyJwkY) {
+            throw new Error(
+              `Kunci E2EE kontak ${contact?.contactName || uid} belum tersedia. Simpan ulang kontak sebelum mengundang.`
+            );
+          }
+          return {
+            uid,
+            publicKeyJwk: {
+              kty: 'EC',
+              crv: 'P-256',
+              x: contact.publicKeyJwkX,
+              y: contact.publicKeyJwkY,
+              ext: true,
+            } satisfies JsonWebKey,
+          };
+        }),
+      ];
+      const { envelope, key } = await createLiveKitCallKeyEnvelope(callRef.id, recipients);
       const call: GroupCallRecord = {
         callId: callRef.id,
         hostUid: firebaseUser.uid,
@@ -626,6 +615,8 @@ export function MeteredGroupCallTestPanel({
         acceptedUids: [firebaseUser.uid],
         declinedUids: [],
         meteredRoomName: '',
+        liveKitRoomName: '',
+        e2eeKeyEnvelope: envelope,
         sourceCallRoomCode: oneToOneCall?.roomCode ?? '',
         sourcePeerUid: oneToOneCall?.peerUid ?? '',
         joinedUids: [],
@@ -637,19 +628,24 @@ export function MeteredGroupCallTestPanel({
       });
       createdCallRef = callRef;
 
-      const room = await requestGroupCallApi(firebaseUser, 'create-room', call.callId);
+      const access = {
+        ...(await requestLiveKitAccessToken({
+          user: firebaseUser,
+          callType: 'group',
+          callId: call.callId,
+          displayName: cleanName,
+        })),
+        mediaKey: key,
+      };
       await updateDoc(callRef, {
-        meteredRoomName: room.roomName,
+        liveKitRoomName: access.roomName,
         status: 'ringing',
         updatedAt: serverTimestamp(),
       });
-      const access = await requestGroupCallApi(
-        firebaseUser,
-        'join-token',
-        call.callId,
-        cleanName
+      await joinLiveKitRoom(
+        { ...call, status: 'ringing', liveKitRoomName: access.roomName },
+        access
       );
-      await joinMeeting({ ...call, status: 'ringing', meteredRoomName: room.roomName }, access);
       setSelectedUids([]);
     } catch (error) {
       const message = getErrorMessage(error, 'Gagal memulai panggilan grup.');
@@ -711,13 +707,26 @@ export function MeteredGroupCallTestPanel({
           });
         }
       });
-      const access = await requestGroupCallApi(
-        firebaseUser,
-        'join-token',
-        call.callId,
-        displayName || firebaseUser.displayName || 'Pengguna'
-      );
-      await joinMeeting({ ...call, status: 'active' }, access);
+      if (!call.e2eeKeyEnvelope) {
+        throw new Error('Undangan ini tidak memiliki kunci E2EE. Panggilan non-E2EE ditolak.');
+      }
+      const identity = await loadOrCreateUserIdentityKey(firebaseUser.uid);
+      const mediaKey = await decryptLiveKitCallKeyEnvelope({
+        callId: call.callId,
+        envelope: call.e2eeKeyEnvelope,
+        recipientUid: firebaseUser.uid,
+        identityPrivateKey: identity.keyPair.privateKey,
+      });
+      const access = {
+        ...(await requestLiveKitAccessToken({
+          user: firebaseUser,
+          callType: 'group',
+          callId: call.callId,
+          displayName: displayName || firebaseUser.displayName || 'Pengguna',
+        })),
+        mediaKey,
+      };
+      await joinLiveKitRoom({ ...call, status: 'active' }, access);
     } catch (error) {
       setError(getErrorMessage(error, 'Gagal bergabung ke panggilan grup.'));
       if (!activeGroupCallRef.current) onActiveChange(false);
@@ -760,11 +769,10 @@ export function MeteredGroupCallTestPanel({
   };
 
   const toggleMicrophone = async () => {
-    const meeting = meetingRef.current;
-    if (!meeting) return;
+    const room = liveKitRoomRef.current;
+    if (!room) return;
     try {
-      if (microphoneOn) await meeting.muteLocalAudio();
-      else await meeting.unmuteLocalAudio();
+      await room.localParticipant.setMicrophoneEnabled(!microphoneOn);
       setMicrophoneOn((enabled) => !enabled);
     } catch (error) {
       setError(getErrorMessage(error, 'Gagal mengubah mikrofon.'));
@@ -772,11 +780,16 @@ export function MeteredGroupCallTestPanel({
   };
 
   const toggleCamera = async () => {
-    const meeting = meetingRef.current;
-    if (!meeting) return;
+    const room = liveKitRoomRef.current;
+    if (!room) return;
     try {
-      if (cameraOn) await meeting.stopVideo();
-      else await meeting.startVideo();
+      await room.localParticipant.setCameraEnabled(!cameraOn);
+      if (cameraOn) {
+        setLocalVideoStream(null);
+      } else {
+        const cameraTrack = room.localParticipant.getTrackPublication(Track.Source.Camera)?.track;
+        if (cameraTrack) setLocalVideoStream(new MediaStream([cameraTrack.mediaStreamTrack]));
+      }
       setCameraOn((enabled) => !enabled);
     } catch (error) {
       setError(getErrorMessage(error, 'Gagal mengubah kamera.'));
@@ -784,18 +797,19 @@ export function MeteredGroupCallTestPanel({
   };
 
   const rotateCamera = async () => {
-    const meeting = meetingRef.current;
-    if (!meeting || !cameraOn || cameraSwitching) return;
+    const room = liveKitRoomRef.current;
+    if (!room || !cameraOn || cameraSwitching) return;
     setCameraSwitching(true);
     setError(null);
     try {
-      const devices = await meeting.listVideoInputDevices();
+      const devices = (await navigator.mediaDevices.enumerateDevices())
+        .filter((device) => device.kind === 'videoinput')
+        .map((device) => ({ deviceId: device.deviceId }));
       const currentDeviceId =
         selectedVideoDeviceIdRef.current ||
         localVideoStream?.getVideoTracks()[0]?.getSettings().deviceId ||
         null;
-      const nextDevice = getNextVideoInputDevice(devices, currentDeviceId);
-      if (!nextDevice) {
+      if (devices.length < 2) {
         setError(
           devices.length === 0
             ? 'Tidak ada kamera yang tersedia.'
@@ -803,11 +817,14 @@ export function MeteredGroupCallTestPanel({
         );
         return;
       }
-
-      await meeting.chooseVideoInputDevice(nextDevice.deviceId);
-      const stream = await meeting.getLocalVideoStream();
-      const [track] = stream.getVideoTracks();
-      if (!track) throw new Error('SDK tidak mengembalikan video dari kamera yang dipilih.');
+      const currentIndex = devices.findIndex((device) => device.deviceId === currentDeviceId);
+      const nextDevice = devices[currentIndex < 0 ? 0 : (currentIndex + 1) % devices.length];
+      if (!nextDevice) throw new Error('Kamera berikutnya tidak ditemukan.');
+      const switched = await room.switchActiveDevice('videoinput', nextDevice.deviceId, true);
+      if (!switched) throw new Error('LiveKit gagal mengganti kamera aktif.');
+      const track = room.localParticipant.getTrackPublication(Track.Source.Camera)?.track
+        ?.mediaStreamTrack;
+      if (!track) throw new Error('LiveKit tidak mengembalikan track kamera.');
       selectedVideoDeviceIdRef.current = nextDevice.deviceId;
       setLocalVideoStream(new MediaStream([track]));
     } catch (error) {
@@ -823,34 +840,18 @@ export function MeteredGroupCallTestPanel({
 
   return (
     <section
-      aria-label="Prototipe panggilan grup Metered"
+      aria-label="Panggilan grup LiveKit E2EE"
       className="bg-stone-950/75 backdrop-blur-xl border border-amber-200/20 rounded-lg overflow-hidden"
-      data-testid="metered-group-call-test-panel"
+      data-testid="group-call-panel"
     >
       <div className="px-5 py-4 border-b border-amber-200/15">
-        <div className="flex items-start gap-3">
-          <AlertTriangle className="w-5 h-5 mt-0.5 text-amber-300 shrink-0" aria-hidden="true" />
-          <div>
-            <h2 className="text-sm font-semibold text-amber-50">
-              Panggilan Grup · Prototipe Uji
-            </h2>
-            <p className="mt-1 text-xs leading-relaxed text-amber-100/85">
-              Tidak menggunakan E2EE. Media dirutekan melalui Metered SFU; gunakan hanya akun
-              pengujian dan jangan membahas hal sensitif. Batas maksimum 8 peserta termasuk Anda.
-            </p>
-          </div>
-        </div>
+        <h2 className="text-sm font-semibold text-amber-50">Panggilan Grup · LiveKit E2EE</h2>
+        <p className="mt-1 text-xs leading-relaxed text-amber-100/85">
+          Media dienkripsi di perangkat sebelum dikirim ke SFU. Maksimal delapan peserta termasuk Anda.
+        </p>
       </div>
 
-      {!METERED_TEST_ENABLED ? (
-        <p className="px-5 py-4 text-xs text-stone-300">
-          Antarmuka uji dinonaktifkan. Aktifkan{' '}
-          <code className="font-mono text-amber-200">VITE_METERED_GROUP_CALL_TEST_ENABLED=true</code>{' '}
-          pada build uji dan <code className="font-mono text-amber-200">METERED_GROUP_CALL_TEST_ENABLED=true</code>{' '}
-          di server setelah menyiapkan kredensial Metered.
-        </p>
-      ) : (
-        <div className="p-5 space-y-4">
+      <div className="p-5 space-y-4">
           {error && (
             <p role="alert" className="rounded-md border border-red-400/30 bg-red-950/40 px-3 py-2 text-xs text-red-200">
               {error}
@@ -902,14 +903,14 @@ export function MeteredGroupCallTestPanel({
           ))}
 
           {activeGroupCall ? (
-            <div className="space-y-4" data-testid="metered-group-call-active">
+            <div className="space-y-4" data-testid="livekit-group-call-active">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-semibold text-stone-100">
                     {activeGroupCall.hostName} · {activeGroupCall.mode === 'video' ? 'Video' : 'Suara'}
                   </h3>
                   <p className="mt-1 text-xs text-stone-400">
-                    Metered SFU (uji non-E2EE) · {meetingState} · {formatDuration(elapsedSeconds)}
+                    LiveKit SFU · E2EE · {meetingState} · {formatDuration(elapsedSeconds)}
                   </p>
                   {activeGroupCall.sourcePeerUid &&
                     !activeGroupCall.joinedUids.includes(activeGroupCall.sourcePeerUid) && (
@@ -1086,8 +1087,7 @@ export function MeteredGroupCallTestPanel({
               )}
             </div>
           )}
-        </div>
-      )}
+      </div>
     </section>
   );
 }

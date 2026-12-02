@@ -11,12 +11,19 @@ export type MessageStatus = 'sending' | 'sent' | 'delivered' | 'read';
 
 export interface EncryptedEnvelope {
   algorithm: 'AES-256-GCM';
-  protocol: 'Signal-DoubleRatchet' | 'SenderKeys-O1';
+  protocol: 'ECDH-ES+A256GCM' | 'Signal-DoubleRatchet' | 'SenderKeys-O1';
   ivBase64: string;
   ciphertextBase64: string;
   ratchetStep: number;
   senderKeyEpoch?: number;
   aad: string;
+}
+
+export interface WrappedContentKey {
+  recipientUid: string;
+  ephemeralPublicKeyJwk: JsonWebKey;
+  ivBase64: string;
+  ciphertextBase64: string;
 }
 
 export interface ProductAttachment {
@@ -35,6 +42,8 @@ export interface ChatMessage {
   senderDeviceId: string;
   kind: 'text' | 'voice' | 'media' | 'product' | 'system';
   plaintext: string;
+  encryptionVersion?: 1 | 2;
+  encryptionState?: 'encrypted' | 'legacy' | 'unavailable';
   voiceDurationSec?: number;
   mediaLabel?: string;
   mediaSizeKb?: number;
@@ -165,6 +174,8 @@ export interface StatusUpdate {
   viewedByMe: boolean;
   viewerNames: string[];
   reactions: StatusReaction[];
+  encryptionVersion?: 1 | 2;
+  encryptionState?: 'encrypted' | 'legacy' | 'unavailable';
 }
 
 export interface CommunitySubGroup {

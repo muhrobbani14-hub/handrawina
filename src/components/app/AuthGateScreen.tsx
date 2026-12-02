@@ -99,7 +99,7 @@ export function AuthGateScreen({
           <div className="space-y-5">
             <div className="inline-flex items-center gap-2 text-xs font-medium text-[#FDBA74] tracking-wide uppercase">
               <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Komunikasi Nomor Telepon Terenkripsi E2EE</span>
+              <span>Pesan baru dienkripsi E2EE</span>
             </div>
 
             <div className="space-y-3">

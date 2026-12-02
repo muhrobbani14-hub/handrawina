@@ -10,7 +10,6 @@ import {
   Mic,
   Paperclip,
   PhoneOutgoing,
-  RefreshCw,
   Search,
   Send,
   ShieldCheck,
@@ -74,7 +73,6 @@ interface ChatWorkspaceProps {
     participantCount?: number;
     memberUids?: string[];
   }) => Promise<void>;
-  onRotateGroupEpoch: (conversationId: string) => Promise<void>;
   onTypingChange: (conversationId: string, isTyping: boolean) => void;
   typingByConv: Record<string, string | null>;
   onStartCall: (conversation: Conversation, mode: 'audio' | 'video') => void;
@@ -139,7 +137,6 @@ export function ChatWorkspace({
   onToggleFavorite,
   onSendMessage,
   onCreateConversation,
-  onRotateGroupEpoch,
   onTypingChange,
   typingByConv,
   onStartCall,
@@ -191,9 +188,6 @@ export function ChatWorkspace({
   const [savingUnsaved, setSavingUnsaved] = useState(false);
   const [unsavedFeedback, setUnsavedFeedback] = useState<string | null>(null);
   const [unsavedDismissedFor, setUnsavedDismissedFor] = useState<string | null>(null);
-
-  // Rotating group sender key loading state
-  const [rotatingEpoch, setRotatingEpoch] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -327,16 +321,6 @@ export function ChatWorkspace({
       }
     } finally {
       setSavingUnsaved(false);
-    }
-  };
-
-  const handleRotateSenderKey = async () => {
-    if (!activeConv || activeConv.kind !== 'group' || rotatingEpoch) return;
-    setRotatingEpoch(true);
-    try {
-      await onRotateGroupEpoch(activeConv.id);
-    } finally {
-      setRotatingEpoch(false);
     }
   };
 
@@ -662,21 +646,6 @@ export function ChatWorkspace({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
-                {activeConv.kind === 'group' && (
-                  <button
-                    type="button"
-                    onClick={handleRotateSenderKey}
-                    disabled={rotatingEpoch}
-                    className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-stone-100 bg-[#102A54]/90 hover:bg-[#173668] border border-amber-200/20 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <RefreshCw
-                      className={`w-3.5 h-3.5 text-[#FDBA74] ${rotatingEpoch ? 'animate-spin' : ''}`}
-                      aria-hidden="true"
-                    />
-                    Rotasi Kunci
-                  </button>
-                )}
-
                 {onToggleFavorite && (
                   <button
                     type="button"
@@ -737,10 +706,10 @@ export function ChatWorkspace({
                 <Lock className="w-3 h-3 text-[#FDBA74] shrink-0" aria-hidden="true" />
                 <span>
                   {activeConv.kind === 'group'
-                    ? `Enkripsi Sender Keys O(1) · ${activeConv.participantCount.toLocaleString('id-ID')} peserta · Epoch ${activeConv.senderKeyEpoch ?? 1}`
+                    ? `ECDH-ES + AES-256-GCM per anggota · ${activeConv.participantCount.toLocaleString('id-ID')} peserta`
                     : activeConv.kind === 'business'
-                    ? 'Enkripsi Signal E2EE hingga Business API Enclave · Auto-Reply aktif'
-                    : 'Enkripsi Signal Protocol (X3DH + Double Ratchet AES-256-GCM)'}
+                    ? 'Pesan baru dienkripsi E2EE · Auto-Reply aktif'
+                    : 'ECDH-ES + AES-256-GCM per penerima'}
                 </span>
               </div>
               <div className="flex items-center gap-3">
@@ -847,7 +816,16 @@ export function ChatWorkspace({
                         </div>
                       )}
 
-                      {msg.kind === 'product' && msg.product ? (
+                      {msg.encryptionState === 'legacy' && (
+                        <div className="text-[10px] font-medium text-amber-200/75 mb-1">
+                          Pesan lama · pra-E2EE
+                        </div>
+                      )}
+                      {msg.encryptionState === 'unavailable' ? (
+                        <p className="text-sm leading-relaxed text-amber-100/80">
+                          Pesan terenkripsi ini tidak dapat dibuka di perangkat ini.
+                        </p>
+                      ) : msg.kind === 'product' && msg.product ? (
                         <div
                           className={`p-3 rounded-xl mb-1.5 border ${
                             isSelf
@@ -880,7 +858,7 @@ export function ChatWorkspace({
                               ))}
                             </div>
                             <div className="text-[11px] font-mono tabular-nums mt-1 text-slate-300">
-                              Opus E2EE · {formatDuration(msg.voiceDurationSec ?? 12)}
+                              Pesan suara · {formatDuration(msg.voiceDurationSec ?? 12)}
                             </div>
                           </div>
                         </div>
@@ -1122,7 +1100,7 @@ export function ChatWorkspace({
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed">
-              Jika angka di atas identik di kedua perangkat, sesi Signal Protocol Anda bebas dari serangan Man-in-the-Middle.
+              Bandingkan kode ini secara langsung di kedua perangkat. Kode yang cocok membantu memastikan kunci identitas lawan bicara sama.
             </p>
 
             <div className="flex justify-end">

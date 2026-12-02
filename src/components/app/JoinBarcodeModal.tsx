@@ -20,17 +20,19 @@ export interface MintedJoinToken {
   mode: JoinBarcodeMode;
   label: string;
   expiresInSec: number;
-  advChallenge?: string;
   roomId?: string;
+  pairingSecret?: string;
 }
 
 interface JoinBarcodeModalProps {
   open: boolean;
   initialMode?: JoinBarcodeMode;
+  initialCode?: string;
   onMintToken: (mode: JoinBarcodeMode) => Promise<MintedJoinToken>;
   onRedeemCode: (params: {
     code: string;
     memberName?: string;
+    deviceTransferSecret?: string;
   }) => Promise<{
     ok: boolean;
     mode?: JoinBarcodeMode;
@@ -200,6 +202,7 @@ export function BarcodeVisualCard({
 export function JoinBarcodeModal({
   open,
   initialMode = 'invite',
+  initialCode,
   onMintToken,
   onRedeemCode,
   onClose,
@@ -213,6 +216,7 @@ export function JoinBarcodeModal({
   // Redeem / scan form
   const [redeemInput, setRedeemInput] = useState('');
   const [joinDisplayName, setJoinDisplayName] = useState('');
+  const [deviceTransferSecret, setDeviceTransferSecret] = useState('');
   const [redeemBusy, setRedeemBusy] = useState(false);
   const [redeemFeedback, setRedeemFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -224,11 +228,13 @@ export function JoinBarcodeModal({
   useEffect(() => {
     if (open) {
       setMode(initialMode);
+      setRedeemInput(initialCode ?? '');
       setRedeemFeedback(null);
       setScannerOpen(false);
       setScannerStatus(null);
+      setDeviceTransferSecret('');
     }
-  }, [open, initialMode]);
+  }, [open, initialMode, initialCode]);
 
   useEffect(() => {
     if (!open) return;
@@ -258,9 +264,9 @@ export function JoinBarcodeModal({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || initialCode) return;
     void fetchToken(mode);
-  }, [open, mode]);
+  }, [open, mode, initialCode]);
 
   useEffect(() => {
     if (!open || !token) return;
@@ -323,7 +329,15 @@ export function JoinBarcodeModal({
               if (parsed.kind !== 'invalid') {
                 setScannerOpen(false);
                 setRedeemInput(parsed.code);
-                void handleRedeem(parsed.code);
+                if (parsed.kind === 'pair') {
+                  setMode('pair');
+                  setRedeemFeedback({
+                    ok: true,
+                    text: 'QR perangkat terbaca. Masukkan kode rahasia transfer, lalu pulihkan kunci.',
+                  });
+                } else {
+                  void handleRedeem(parsed.code);
+                }
               }
             }
           } catch {
@@ -370,6 +384,7 @@ export function JoinBarcodeModal({
       const result = await onRedeemCode({
         code: parsed.code,
         memberName: joinDisplayName.trim() || undefined,
+        deviceTransferSecret: deviceTransferSecret.trim() || undefined,
       });
       if (!result.ok) {
         setRedeemFeedback({ ok: false, text: result.message });
@@ -378,6 +393,7 @@ export function JoinBarcodeModal({
       setRedeemFeedback({ ok: true, text: result.message });
       setRedeemInput('');
       setJoinDisplayName('');
+      setDeviceTransferSecret('');
       onRedeemSuccess({
         mode: result.mode ?? parsed.kind,
         message: result.message,
@@ -431,11 +447,12 @@ export function JoinBarcodeModal({
 
         <div className="p-5 space-y-5 max-h-[82vh] overflow-y-auto">
           {/* Mode Tabs */}
-          <div
-            role="tablist"
-            aria-label="Jenis barcode Handrawina"
-            className="grid grid-cols-3 gap-1 p-1 bg-stone-900/90 border border-stone-800 rounded-md"
-          >
+          {!initialCode && (
+            <div
+              role="tablist"
+              aria-label="Jenis barcode Handrawina"
+              className="grid grid-cols-3 gap-1 p-1 bg-stone-900/90 border border-stone-800 rounded-md"
+            >
             <button
               type="button"
               role="tab"
@@ -464,7 +481,8 @@ export function JoinBarcodeModal({
               <Smartphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">Tautkan Perangkat</span>
             </button>
-          </div>
+            </div>
+          )}
 
           {/* Live QR + Linear Barcode Display */}
           {token ? (
@@ -472,7 +490,6 @@ export function JoinBarcodeModal({
               <div className="flex items-center justify-between text-xs text-stone-300">
                 <span>
                   {token.label}
-                  {token.advChallenge ? ` · Challenge ${token.advChallenge}` : ''}
                 </span>
                 <div className="flex items-center gap-2 font-mono tabular-nums">
                   <span className="text-stone-400">Berlaku {secondsLeft} dtk</span>
@@ -498,14 +515,46 @@ export function JoinBarcodeModal({
                   mode === 'invite'
                     ? 'Minta pengguna lain memindai QR ini (atau buka tautannya) dari akun Handrawina mereka untuk terhubung.'
                     : mode === 'pair'
-                    ? 'Pindai dari perangkat companion Anda untuk menautkan perangkat baru (ADV Signed Device List).'
+                    ? 'Pindai di perangkat baru dengan akun yang sama, lalu masukkan kode transfer rahasia.'
                     : 'Pindai untuk bergabung langsung ke panggilan Video Call WebRTC P2P terenkripsi.'
                 }
               />
+              {mode === 'pair' && token.pairingSecret && (
+                <div className="p-3 rounded-lg bg-amber-300/10 border border-amber-300/25 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-amber-100">
+                      Kode transfer perangkat (rahasia)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(token.pairingSecret!).catch(() => {
+                          setRedeemFeedback({
+                            ok: false,
+                            text: 'Gagal menyalin kode transfer. Salin kode yang tampil secara manual.',
+                          });
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] text-amber-200 hover:text-white cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" aria-hidden="true" />
+                      Salin
+                    </button>
+                  </div>
+                  <div className="break-all font-mono text-xs text-stone-100 select-all">
+                    {token.pairingSecret}
+                  </div>
+                  <p className="text-[11px] text-stone-300">
+                    Masukkan kode ini di perangkat baru setelah memindai QR. Kode tidak disertakan dalam QR.
+                  </p>
+                </div>
+              )}
             </div>
           ) : (
             <div className="h-[220px] flex items-center justify-center text-xs text-stone-400">
-              Menerbitkan token kriptografi...
+              {initialCode
+                ? 'Masukkan kode rahasia transfer perangkat untuk memulihkan kunci.'
+                : 'Menerbitkan token kriptografi...'}
             </div>
           )}
 
@@ -562,6 +611,23 @@ export function JoinBarcodeModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              {mode === 'pair' && (
+                <div className="sm:col-span-3">
+                  <label htmlFor="device-transfer-secret" className="block text-xs text-stone-300 mb-1">
+                    Kode transfer dari perangkat lama
+                  </label>
+                  <input
+                    id="device-transfer-secret"
+                    type="password"
+                    autoComplete="off"
+                    maxLength={64}
+                    value={deviceTransferSecret}
+                    onChange={(e) => setDeviceTransferSecret(e.target.value)}
+                    placeholder="Tempel kode rahasia 64 karakter"
+                    className="w-full px-3 py-2 text-xs font-mono bg-stone-900/80 border border-stone-700/80 rounded-md text-stone-100 placeholder:text-stone-500 focus:outline-none focus:border-amber-300/60"
+                  />
+                </div>
+              )}
               <div>
                 <label htmlFor="join-member-name" className="sr-only">
                   Nama Anda atau Perangkat

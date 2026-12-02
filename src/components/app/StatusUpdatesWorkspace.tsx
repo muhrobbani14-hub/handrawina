@@ -195,7 +195,7 @@ export function StatusUpdatesWorkspace({
               Pembaruan &amp; Status
             </h1>
             <p className="text-xs text-stone-400 truncate">
-              Terenkripsi E2EE · Otomatis hilang dalam 24 jam
+              Status baru dienkripsi · data lama pra-E2EE · 24 jam
             </p>
           </div>
           <button
@@ -396,7 +396,7 @@ export function StatusUpdatesWorkspace({
                     Buat Pembaruan Status (24 Jam)
                   </h2>
                   <p className="text-xs text-stone-300">
-                    Status dienkripsi ujung-ke-ujung dengan kunci Sender Keys khusus pemirsa Anda.
+                    Status baru dienkripsi untuk penerima yang termasuk dalam audiens ini.
                   </p>
                 </div>
               </div>
@@ -429,7 +429,7 @@ export function StatusUpdatesWorkspace({
               </p>
               <div className={`flex items-center justify-between text-[11px] font-mono ${activeThemeMeta.mutedTextClass}`}>
                 <span>{account.displayName}</span>
-                <span>Terenkripsi E2EE · 24 Jam</span>
+                <span>Terenkripsi ke penerima · 24 Jam</span>
               </div>
             </div>
 
@@ -685,20 +685,36 @@ export function StatusUpdatesWorkspace({
 
               {/* Editorial Status Body */}
               <div className="px-7 sm:px-10 py-10 sm:py-14 space-y-5">
+                {activeStatus.encryptionState === 'legacy' && (
+                  <div className={`text-xs font-medium ${activeThemeMeta.accentClass}`}>
+                    Status lama · pra-E2EE
+                  </div>
+                )}
+                {activeStatus.encryptionState === 'unavailable' && (
+                  <div className={`text-sm ${activeThemeMeta.mutedTextClass}`}>
+                    Status terenkripsi ini tidak dapat dibuka di perangkat ini.
+                  </div>
+                )}
                 {activeStatus.captionTag && (
                   <div className={`text-xs font-mono font-semibold tracking-wide ${activeThemeMeta.accentClass}`}>
                     {activeStatus.captionTag}
                   </div>
                 )}
-                <p
-                  className={`text-xl sm:text-2xl font-display font-semibold leading-relaxed break-words ${activeThemeMeta.textClass}`}
-                >
-                  {activeStatus.text}
-                </p>
+                {activeStatus.encryptionState !== 'unavailable' && (
+                  <p
+                    className={`text-xl sm:text-2xl font-display font-semibold leading-relaxed break-words ${activeThemeMeta.textClass}`}
+                  >
+                    {activeStatus.text}
+                  </p>
+                )}
                 <div className={`pt-3 flex flex-wrap items-center gap-4 text-xs ${activeThemeMeta.mutedTextClass}`}>
                   <span className="inline-flex items-center gap-1.5 font-medium">
                     <Lock className={`w-3.5 h-3.5 ${activeThemeMeta.accentClass}`} aria-hidden="true" />
-                    Terenkripsi E2EE
+                    {activeStatus.encryptionState === 'legacy'
+                      ? 'Data lama · pra-E2EE'
+                      : activeStatus.encryptionState === 'unavailable'
+                      ? 'Tidak dapat didekripsi'
+                      : 'Terenkripsi untuk penerima'}
                   </span>
                   <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
                     <Clock className="w-3.5 h-3.5 opacity-80" aria-hidden="true" />

@@ -137,9 +137,14 @@ test('Blueprint coverage: every collection in firebase-blueprint.json has a matc
   }
 });
 
-test('Metered call upgrades require the active peer and track actual group joins', () => {
+test('Group call upgrades require the active peer and validate E2EE key envelopes', () => {
   const rules = readRules();
   assert.match(rules, /function isValidGroupCallUpgrade\(data\)[\s\S]*?data\.status == 'connected'/);
+  assert.match(rules, /function isValidLiveKitCallKeyEnvelope\(envelope\)/);
+  assert.match(
+    rules,
+    /incoming\(\)\.keys\(\)\.hasAny\(\['e2eeKeyEnvelope'\]\)[\s\S]*?isValidLiveKitCallKeyEnvelope\(incoming\(\)\.e2eeKeyEnvelope\)/
+  );
   assert.match(
     rules,
     /function isValidGroupCall\(data\)[\s\S]*?'sourceCallRoomCode', 'sourcePeerUid', 'joinedUids'/
@@ -147,6 +152,26 @@ test('Metered call upgrades require the active peer and track actual group joins
   assert.match(
     rules,
     /request\.auth\.uid in existing\(\)\.acceptedUids[\s\S]*?incoming\(\)\.joinedUids\.size\(\) == groupCallJoinedUids\(existing\(\)\)\.size\(\) \+ 1[\s\S]*?hasOnly\(\['joinedUids', 'updatedAt'\]\)/
+  );
+});
+
+test('Direct LiveKit call rooms require and preserve their E2EE key envelope', () => {
+  const rules = readRules();
+  assert.match(
+    rules,
+    /match \/callRooms\/\{roomCode\}[\s\S]*?allow create:[\s\S]*?isValidLiveKitCallKeyEnvelope\(incoming\(\)\.e2eeKeyEnvelope\)/
+  );
+  assert.match(
+    rules,
+    /callRoomE2eeKeyEnvelope\(incoming\(\)\) == callRoomE2eeKeyEnvelope\(existing\(\)\)/
+  );
+});
+
+test('Encrypted messages allow only the validated E2EE envelope fields', () => {
+  const rules = readRules();
+  assert.match(
+    rules,
+    /function isValidMessage\(data\)[\s\S]*?data\.keys\(\)\.hasOnly\(\[[\s\S]*?'encryptionVersion', 'keyEnvelopes'[\s\S]*?\]\)/
   );
 });
 

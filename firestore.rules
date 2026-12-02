@@ -264,13 +264,15 @@ service cloud.firestore {
           'code', 'mode', 'creatorUid', 'creatorName', 'creatorInitials',
           'creatorFingerprint', 'creatorPublicKeyX', 'creatorPublicKeyY',
           'roomCode', 'status', 'redeemedByUid', 'redeemedByName',
-          'conversationId', 'expiresAtMs', 'createdAt', 'updatedAt'
+          'conversationId', 'expiresAtMs', 'createdAt', 'updatedAt',
+          'keyTransferSaltBase64', 'keyTransferIvBase64', 'keyTransferCiphertextBase64'
         ])
         && data.keys().hasOnly([
           'code', 'mode', 'creatorUid', 'creatorName', 'creatorInitials',
           'creatorFingerprint', 'creatorPublicKeyX', 'creatorPublicKeyY',
           'roomCode', 'status', 'redeemedByUid', 'redeemedByName',
-          'conversationId', 'expiresAtMs', 'createdAt', 'updatedAt'
+          'conversationId', 'expiresAtMs', 'createdAt', 'updatedAt',
+          'keyTransferSaltBase64', 'keyTransferIvBase64', 'keyTransferCiphertextBase64'
         ])
         && isValidId(data.code) && data.code.size() >= 8 && data.code.size() <= 32
         && data.mode in ['invite', 'pair', 'call']
@@ -285,6 +287,9 @@ service cloud.firestore {
         && isOptStr(data.redeemedByUid, 128)
         && isOptStr(data.redeemedByName, 80)
         && isOptStr(data.conversationId, 128)
+        && (!('keyTransferSaltBase64' in data) || isOptStr(data.keyTransferSaltBase64, 64))
+        && (!('keyTransferIvBase64' in data) || isOptStr(data.keyTransferIvBase64, 64))
+        && (!('keyTransferCiphertextBase64' in data) || isOptStr(data.keyTransferCiphertextBase64, 8000))
         && data.expiresAtMs is int && data.expiresAtMs > 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -347,7 +352,7 @@ service cloud.firestore {
           'cipherProtocol', 'cipherIvBase64', 'ciphertextBase64', 'cipherAad',
           'ratchetStep', 'encryptionMode', 'voiceDurationSec', 'mediaLabel',
           'mediaSizeKb', 'status', 'timestampLabel', 'clientTimestampMs',
-          'createdAt', 'updatedAt'
+          'createdAt', 'updatedAt', 'encryptionVersion', 'keyEnvelopes'
         ])
         && data.keys().hasOnly([
           'id', 'conversationId', 'senderId', 'senderName', 'senderDeviceId',
@@ -355,7 +360,7 @@ service cloud.firestore {
           'cipherProtocol', 'cipherIvBase64', 'ciphertextBase64', 'cipherAad',
           'ratchetStep', 'encryptionMode', 'voiceDurationSec', 'mediaLabel',
           'mediaSizeKb', 'status', 'timestampLabel', 'clientTimestampMs',
-          'createdAt', 'updatedAt'
+          'createdAt', 'updatedAt', 'encryptionVersion', 'keyEnvelopes'
         ])
         && isValidId(data.id)
         && isValidId(data.conversationId)
@@ -366,9 +371,9 @@ service cloud.firestore {
         && data.kind in ['text', 'voice', 'media', 'product', 'system']
         && isOptStr(data.plaintext, 4000)
         && data.cipherAlgorithm == 'AES-256-GCM'
-        && data.cipherProtocol in ['Signal-DoubleRatchet', 'SenderKeys-O1']
+        && data.cipherProtocol in ['ECDH-ES+A256GCM', 'Signal-DoubleRatchet', 'SenderKeys-O1']
         && isOptStr(data.cipherIvBase64, 128)
-        && isOptStr(data.ciphertextBase64, 8000)
+        && isOptStr(data.ciphertextBase64, 24000)
         && isOptStr(data.cipherAad, 256)
         && data.ratchetStep is int && data.ratchetStep >= 1 && data.ratchetStep <= 1000000
         && data.encryptionMode in ['ecdh-p256', 'room-aes256']
@@ -379,14 +384,26 @@ service cloud.firestore {
         && isNonEmptyStr(data.timestampLabel, 20)
         && data.clientTimestampMs is int && data.clientTimestampMs > 0
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && (
+          (!('encryptionVersion' in data) && data.plaintext is string)
+          || (
+            data.encryptionVersion == 2
+            && data.plaintext == ''
+            && data.cipherProtocol == 'ECDH-ES+A256GCM'
+            && data.keyEnvelopes is list
+            && data.keyEnvelopes.size() >= 1
+            && data.keyEnvelopes.size() <= 10
+          )
+        );
     }
 
     function isValidCallRoom(data) {
       return data.keys().hasAll([
           'roomCode', 'mode', 'status', 'conversationId', 'hostUid', 'hostName',
           'calleeUid', 'calleeName', 'participantIds', 'offerSdp', 'offerType',
-          'answerSdp', 'answerType', 'protectIpViaTurn', 'createdAt', 'updatedAt'
+          'answerSdp', 'answerType', 'protectIpViaTurn', 'createdAt', 'updatedAt',
+          'liveKitRoomName', 'e2eeKeyEnvelope'
         ])
         && data.keys().hasOnly([
           'roomCode', 'mode', 'status', 'conversationId', 'hostUid', 'hostName',
@@ -407,8 +424,25 @@ service cloud.firestore {
         && isOptStr(data.answerSdp, 32000)
         && isOptStr(data.answerType, 16)
         && data.protectIpViaTurn is bool
+        && (!data.keys().hasAny(['liveKitRoomName']) || isOptStr(data.liveKitRoomName, 128))
+        && (
+          !data.keys().hasAny(['e2eeKeyEnvelope'])
+          || isValidLiveKitCallKeyEnvelope(data.e2eeKeyEnvelope)
+        )
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function callRoomLiveKitRoomName(data) {
+      return data.keys().hasAny(['liveKitRoomName'])
+        ? data.liveKitRoomName
+        : '';
+    }
+
+    function callRoomE2eeKeyEnvelope(data) {
+      return data.keys().hasAny(['e2eeKeyEnvelope'])
+        ? data.e2eeKeyEnvelope
+        : null;
     }
 
     function groupCallSourceRoomCode(data) {
@@ -429,6 +463,12 @@ service cloud.firestore {
         : [];
     }
 
+    function groupCallLiveKitRoomName(data) {
+      return data.keys().hasAny(['liveKitRoomName'])
+        ? data.liveKitRoomName
+        : '';
+    }
+
     function isValidGroupCallUpgrade(data) {
       let sourceCallRoomCode = groupCallSourceRoomCode(data);
       let sourcePeerUid = groupCallSourcePeerUid(data);
@@ -445,6 +485,78 @@ service cloud.firestore {
         );
     }
 
+    function isValidWrappedCallKey(envelope) {
+        return envelope is map
+          && envelope.keys().hasAll([
+            'recipientUid', 'ephemeralPublicKeyJwk', 'ivBase64', 'ciphertextBase64'
+          ])
+          && envelope.keys().hasOnly([
+            'recipientUid', 'ephemeralPublicKeyJwk', 'ivBase64', 'ciphertextBase64'
+          ])
+          && isValidId(envelope.recipientUid)
+          && envelope.ephemeralPublicKeyJwk is map
+          && envelope.ephemeralPublicKeyJwk.keys().hasAll(['kty', 'crv', 'x', 'y'])
+          && envelope.ephemeralPublicKeyJwk.keys().hasOnly([
+            'kty', 'crv', 'x', 'y', 'ext', 'key_ops'
+          ])
+          && envelope.ephemeralPublicKeyJwk.kty == 'EC'
+          && envelope.ephemeralPublicKeyJwk.crv == 'P-256'
+          && isNonEmptyStr(envelope.ephemeralPublicKeyJwk.x, 64)
+          && isNonEmptyStr(envelope.ephemeralPublicKeyJwk.y, 64)
+          && isNonEmptyStr(envelope.ivBase64, 32)
+          && isNonEmptyStr(envelope.ciphertextBase64, 256);
+    }
+
+    function isValidLiveKitCallKeyEnvelope(envelope) {
+        return envelope is map
+          && envelope.keys().hasAll([
+            'encryptionVersion', 'cipherAlgorithm', 'cipherProtocol',
+            'cipherIvBase64', 'ciphertextBase64', 'cipherAad', 'keyEnvelopes'
+          ])
+          && envelope.keys().hasOnly([
+            'encryptionVersion', 'cipherAlgorithm', 'cipherProtocol',
+            'cipherIvBase64', 'ciphertextBase64', 'cipherAad', 'keyEnvelopes'
+          ])
+          && envelope.encryptionVersion == 2
+          && envelope.cipherAlgorithm == 'AES-256-GCM'
+          && envelope.cipherProtocol == 'ECDH-ES+A256GCM'
+          && isNonEmptyStr(envelope.cipherIvBase64, 32)
+          && isNonEmptyStr(envelope.ciphertextBase64, 256)
+          && isNonEmptyStr(envelope.cipherAad, 200)
+          && envelope.keyEnvelopes is list
+          && envelope.keyEnvelopes.size() >= 1
+          && envelope.keyEnvelopes.size() <= 8
+          && isValidWrappedCallKey(envelope.keyEnvelopes[0])
+          && (
+            envelope.keyEnvelopes.size() < 2
+            || isValidWrappedCallKey(envelope.keyEnvelopes[1])
+          )
+          && (
+            envelope.keyEnvelopes.size() < 3
+            || isValidWrappedCallKey(envelope.keyEnvelopes[2])
+          )
+          && (
+            envelope.keyEnvelopes.size() < 4
+            || isValidWrappedCallKey(envelope.keyEnvelopes[3])
+          )
+          && (
+            envelope.keyEnvelopes.size() < 5
+            || isValidWrappedCallKey(envelope.keyEnvelopes[4])
+          )
+          && (
+            envelope.keyEnvelopes.size() < 6
+            || isValidWrappedCallKey(envelope.keyEnvelopes[5])
+          )
+          && (
+            envelope.keyEnvelopes.size() < 7
+            || isValidWrappedCallKey(envelope.keyEnvelopes[6])
+          )
+          && (
+            envelope.keyEnvelopes.size() < 8
+            || isValidWrappedCallKey(envelope.keyEnvelopes[7])
+          );
+    }
+
     function isValidGroupCall(data) {
       return data.keys().hasAll([
           'callId', 'hostUid', 'hostName', 'mode', 'status', 'invitedUids',
@@ -453,7 +565,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'callId', 'hostUid', 'hostName', 'mode', 'status', 'invitedUids',
           'acceptedUids', 'declinedUids', 'meteredRoomName', 'createdAt', 'updatedAt',
-          'sourceCallRoomCode', 'sourcePeerUid', 'joinedUids'
+          'sourceCallRoomCode', 'sourcePeerUid', 'joinedUids',
+          'liveKitRoomName', 'e2eeKeyEnvelope'
         ])
         && isValidId(data.callId)
         && isValidId(data.hostUid)
@@ -465,6 +578,11 @@ service cloud.firestore {
         && isBoundedStringList(data.declinedUids, 0, 7)
         && (!data.keys().hasAny(['sourceCallRoomCode']) || isOptStr(data.sourceCallRoomCode, 128))
         && (!data.keys().hasAny(['sourcePeerUid']) || isOptStr(data.sourcePeerUid, 128))
+        && (!data.keys().hasAny(['liveKitRoomName']) || isOptStr(data.liveKitRoomName, 128))
+        && (
+          !data.keys().hasAny(['e2eeKeyEnvelope'])
+          || isValidLiveKitCallKeyEnvelope(data.e2eeKeyEnvelope)
+        )
         && (
           !data.keys().hasAny(['joinedUids'])
           || (
@@ -530,7 +648,9 @@ service cloud.firestore {
       return data.keys().hasAll([
           'id', 'authorId', 'authorName', 'authorInitials', 'text',
           'captionTag', 'theme', 'audience', 'visibleToUids',
-          'viewerUids', 'viewerNames', 'createdAt', 'updatedAt'
+          'viewerUids', 'viewerNames', 'createdAt', 'updatedAt',
+          'encryptionVersion', 'keyEnvelopes', 'cipherAlgorithm',
+          'cipherProtocol', 'cipherIvBase64', 'ciphertextBase64', 'cipherAad'
         ])
         && data.keys().hasOnly([
           'id', 'authorId', 'authorName', 'authorInitials', 'text',
@@ -541,7 +661,7 @@ service cloud.firestore {
         && isValidId(data.authorId)
         && isNonEmptyStr(data.authorName, 80)
         && isNonEmptyStr(data.authorInitials, 4)
-        && isNonEmptyStr(data.text, 500)
+        && isOptStr(data.text, 500)
         && isOptStr(data.captionTag, 48)
         && data.theme in ['navy', 'champagne', 'orange-light', 'bronze']
         && data.audience in ['all-contacts', 'close-circle', 'selected-groups']
@@ -550,7 +670,23 @@ service cloud.firestore {
         && isBoundedStringList(data.viewerNames, 0, 50)
         && data.viewerUids.size() == data.viewerNames.size()
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp
+        && (
+          (!('encryptionVersion' in data) && isNonEmptyStr(data.text, 500))
+          || (
+            data.encryptionVersion == 2
+            && data.text == ''
+            && data.captionTag == ''
+            && data.cipherAlgorithm == 'AES-256-GCM'
+            && data.cipherProtocol == 'ECDH-ES+A256GCM'
+            && isNonEmptyStr(data.cipherIvBase64, 128)
+            && isNonEmptyStr(data.ciphertextBase64, 8000)
+            && isNonEmptyStr(data.cipherAad, 256)
+            && data.keyEnvelopes is list
+            && data.keyEnvelopes.size() >= 1
+            && data.keyEnvelopes.size() <= 50
+          )
+        );
     }
 
     // =========================================================
@@ -700,6 +836,8 @@ service cloud.firestore {
         && incoming().callId == callId
         && incoming().hostUid == request.auth.uid
         && incoming().status == 'creating'
+        && incoming().keys().hasAny(['e2eeKeyEnvelope'])
+        && isValidLiveKitCallKeyEnvelope(incoming().e2eeKeyEnvelope)
         && incoming().acceptedUids == [request.auth.uid]
         && !(request.auth.uid in incoming().invitedUids)
         && incoming().invitedUids.toSet().size() == incoming().invitedUids.size()
@@ -711,6 +849,7 @@ service cloud.firestore {
         && isValidGroupCallUpgrade(incoming())
         && incoming().declinedUids.size() == 0
         && incoming().meteredRoomName == ''
+        && groupCallLiveKitRoomName(incoming()) == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
@@ -731,11 +870,24 @@ service cloud.firestore {
             existing().status == 'creating'
             && existing().hostUid == request.auth.uid
             && incoming().status == 'ringing'
-            && isNonEmptyStr(incoming().meteredRoomName, 128)
+            && incoming().keys().hasAny(['e2eeKeyEnvelope'])
+            && isValidLiveKitCallKeyEnvelope(incoming().e2eeKeyEnvelope)
+            && (!incoming().keys().hasAny(['liveKitRoomName']) || incoming().liveKitRoomName == '')
+            && (
+              (
+                isNonEmptyStr(incoming().meteredRoomName, 128)
+                && groupCallLiveKitRoomName(incoming()) == groupCallLiveKitRoomName(existing())
+              )
+              || (
+                existing().meteredRoomName == ''
+                && isNonEmptyStr(groupCallLiveKitRoomName(incoming()), 128)
+                && incoming().meteredRoomName == ''
+              )
+            )
             && incoming().acceptedUids == existing().acceptedUids
             && incoming().declinedUids == existing().declinedUids
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'meteredRoomName', 'updatedAt'
+              'status', 'meteredRoomName', 'liveKitRoomName', 'updatedAt'
             ])
           )
           ||
@@ -745,6 +897,7 @@ service cloud.firestore {
             && incoming().acceptedUids == existing().acceptedUids
             && incoming().declinedUids == existing().declinedUids
             && incoming().meteredRoomName == existing().meteredRoomName
+            && groupCallLiveKitRoomName(incoming()) == groupCallLiveKitRoomName(existing())
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
           ||
@@ -758,6 +911,7 @@ service cloud.firestore {
             && incoming().acceptedUids.hasAll(existing().acceptedUids)
             && incoming().status == 'active'
             && incoming().meteredRoomName == existing().meteredRoomName
+            && groupCallLiveKitRoomName(incoming()) == groupCallLiveKitRoomName(existing())
             && incoming().declinedUids == existing().declinedUids
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'acceptedUids', 'updatedAt'
@@ -774,6 +928,7 @@ service cloud.firestore {
             && incoming().acceptedUids == existing().acceptedUids
             && incoming().status == existing().status
             && incoming().meteredRoomName == existing().meteredRoomName
+            && groupCallLiveKitRoomName(incoming()) == groupCallLiveKitRoomName(existing())
             && incoming().diff(existing()).affectedKeys().hasOnly(['declinedUids', 'updatedAt'])
           )
           ||
@@ -788,6 +943,7 @@ service cloud.firestore {
             && incoming().declinedUids == existing().declinedUids
             && incoming().status == existing().status
             && incoming().meteredRoomName == existing().meteredRoomName
+            && groupCallLiveKitRoomName(incoming()) == groupCallLiveKitRoomName(existing())
             && incoming().diff(existing()).affectedKeys().hasOnly(['joinedUids', 'updatedAt'])
           )
         );
@@ -897,6 +1053,14 @@ service cloud.firestore {
         && incoming().redeemedByUid == ''
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
+        && (
+          incoming().mode != 'pair'
+          || (
+            isNonEmptyStr(incoming().keyTransferSaltBase64, 64)
+            && isNonEmptyStr(incoming().keyTransferIvBase64, 64)
+            && isNonEmptyStr(incoming().keyTransferCiphertextBase64, 8000)
+          )
+        )
         && exists(/databases/$(database)/documents/publicProfiles/$(request.auth.uid));
       allow update: if isVerifiedUser()
         && isValidId(tokenCode)
@@ -912,6 +1076,15 @@ service cloud.firestore {
           (
             incoming().status == 'redeemed'
             && incoming().redeemedByUid == request.auth.uid
+            && (
+              existing().mode != 'pair'
+              || (
+                request.auth.uid == existing().creatorUid
+                && isNonEmptyStr(existing().keyTransferSaltBase64, 64)
+                && isNonEmptyStr(existing().keyTransferIvBase64, 64)
+                && isNonEmptyStr(existing().keyTransferCiphertextBase64, 8000)
+              )
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'redeemedByUid', 'redeemedByName', 'conversationId', 'updatedAt'
             ])
@@ -969,6 +1142,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'lastMessageText', 'lastMessageSenderUid', 'lastActiveText', 'updatedAt'
             ])
+            && incoming().lastMessageText == 'Pesan terenkripsi'
           )
           ||
           // Action 2: Update typing indicator
@@ -978,16 +1152,7 @@ service cloud.firestore {
             ])
           )
           ||
-          // Action 3: Rotate group Sender Key epoch
-          (
-            existing().kind == 'group'
-            && incoming().senderKeyEpoch == existing().senderKeyEpoch + 1
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'senderKeyEpoch', 'updatedAt'
-            ])
-          )
-          ||
-          // Action 4: Refresh peer key/profile/phone metadata in direct chat
+          // Action 3: Refresh peer key/profile/phone metadata in direct chat
           (
             incoming().diff(existing()).affectedKeys().hasOnly([
               'userAName', 'userAInitials', 'userAPhone', 'userAFingerprint', 'userAPublicKeyX', 'userAPublicKeyY',
@@ -1014,6 +1179,9 @@ service cloud.firestore {
           && incoming().id == messageId
           && incoming().conversationId == convId
           && incoming().senderId == request.auth.uid
+          && incoming().encryptionVersion == 2
+          && incoming().plaintext == ''
+          && incoming().keyEnvelopes.size() == incoming().participantIds.size()
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/conversations/$(convId))
@@ -1050,6 +1218,8 @@ service cloud.firestore {
         && incoming().roomCode == roomCode
         && incoming().hostUid == request.auth.uid
         && incoming().status == 'ringing'
+        && incoming().keys().hasAny(['e2eeKeyEnvelope'])
+        && isValidLiveKitCallKeyEnvelope(incoming().e2eeKeyEnvelope)
         && request.auth.uid in incoming().participantIds
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
@@ -1062,6 +1232,9 @@ service cloud.firestore {
         && incoming().hostUid == existing().hostUid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
+        && incoming().participantIds == existing().participantIds
+        && callRoomLiveKitRoomName(incoming()) == callRoomLiveKitRoomName(existing())
+        && callRoomE2eeKeyEnvelope(incoming()) == callRoomE2eeKeyEnvelope(existing())
         && (
           // Action 1: Callee answers ringing call with SDP answer
           (
@@ -1148,6 +1321,8 @@ service cloud.firestore {
         && isValidStatusUpdate(incoming())
         && incoming().id == statusId
         && incoming().authorId == request.auth.uid
+        && incoming().encryptionVersion == 2
+        && incoming().keyEnvelopes.size() == incoming().visibleToUids.size()
         && request.auth.uid in incoming().visibleToUids
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;

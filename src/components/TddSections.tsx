@@ -12,12 +12,16 @@ import { DatabaseSchemaExplorer } from './DatabaseSchemaExplorer';
 function OverviewSection() {
   return (
     <div className="space-y-8">
+      <div className="p-4 rounded-lg border border-amber-300/50 bg-amber-50 text-sm text-amber-950 leading-relaxed">
+        Halaman ini memuat rancangan arsitektur, bukan bukti bahwa seluruh rancangan sudah berjalan di aplikasi.
+        Implementasi saat ini mengenkripsi pesan dan status baru di perangkat; panggilan grup Metered belum E2EE.
+      </div>
       <div className="prose-block space-y-4 text-[15px] leading-relaxed text-slate-700 max-w-3xl">
         <p>
-          Dokumen ini menjabarkan rancangan arsitektur teknis untuk <strong className="text-slate-900">Handrawina</strong>, platform perpesanan instan dan panggilan suara/video lintas platform (iOS, Android, Desktop, Web) yang dibangun di atas prinsip <strong className="text-slate-900">Zero-Knowledge Server</strong> dan ketersediaan tinggi lintas wilayah.
+          Dokumen ini menjabarkan rancangan arsitektur teknis target untuk <strong className="text-slate-900">Handrawina</strong>, bukan deskripsi lengkap sistem produksi yang aktif.
         </p>
         <p>
-          Seluruh payload komunikasi—meliputi pesan teks, pesan suara, lampiran media, aliran audio/video WebRTC, hingga cadangan cloud—dienkripsi dan didekripsi sepenuhnya di perangkat pengguna. Infrastruktur server bertindak semata sebagai perute paket berlatensi rendah, direktori kunci publik terverifikasi, dan antrean <em>store-and-forward</em> sementara yang menghapus ciphertext segera setelah menerima tanda terima pengiriman (ACK).
+          Server Firebase masih menyimpan metadata komunikasi. Isi pesan dan status baru dienkripsi oleh aplikasi sebelum ditulis; riwayat pra-E2EE dipertahankan. Verifikasi identitas, pemindahan kunci antarperangkat, dan enkripsi media panggilan grup masih memiliki batasan yang dijelaskan di bagian keamanan.
         </p>
       </div>
 
@@ -92,85 +96,67 @@ function E2eeSection() {
     <div className="space-y-8">
       <div className="space-y-4 text-[15px] leading-relaxed text-slate-700 max-w-3xl">
         <p>
-          Lapisan kriptografi inti mengadopsi <strong className="text-slate-900">Signal Protocol</strong> dengan kurva eliptik <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded text-slate-900">X25519</code> untuk pertukaran kunci Diffie-Hellman, <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded text-slate-900">Ed25519</code> untuk tanda tangan digital, <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded text-slate-900">HKDF-SHA256</code> untuk derivasi kunci, dan <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded text-slate-900">AES-256-GCM / CBC+HMAC-SHA256</code> untuk enkripsi terautentikasi.
+          Implementasi pesan dan status baru menggunakan Web Crypto: ECDH P-256 ephemeral per penerima, HKDF-SHA256, dan AES-256-GCM. Kunci konten acak dibungkus untuk tiap anggota; payload teks tidak disimpan sebagai plaintext.
         </p>
       </div>
 
-      {/* 3 pillars of Signal Protocol */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         <div className="p-5 bg-white border border-slate-200 rounded-lg space-y-2.5">
-          <div className="text-xs font-mono text-teal-800 font-medium">Komponen 01 · Prekey Hierarchy</div>
-          <h3 className="text-base font-semibold text-slate-900">X3DH & Kolam Prekeys</h3>
+          <div className="text-xs font-mono text-teal-800 font-medium">Pesan baru</div>
+          <h3 className="text-base font-semibold text-slate-900">Enkripsi per penerima</h3>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Memungkinkan inisiasi sesi terenkripsi secara asinkron meski penerima sedang offline. Perangkat mengunggah <strong>Identity Key (IK)</strong>, <strong>Signed Prekey (SPK)</strong> yang dirotasi mingguan, serta kolam 100 <strong>One-Time Prekeys (OPK)</strong> yang dihapus atomik begitu dipakai sekali.
+            Isi pesan dan metadata seperti label media dibungkus dalam ciphertext. Pratinjau percakapan disamarkan menjadi teks generik.
           </p>
         </div>
 
         <div className="p-5 bg-white border border-slate-200 rounded-lg space-y-2.5">
-          <div className="text-xs font-mono text-teal-800 font-medium">Komponen 02 · Per-Message Evolution</div>
-          <h3 className="text-base font-semibold text-slate-900">Double Ratchet Algorithm</h3>
+          <div className="text-xs font-mono text-teal-800 font-medium">Riwayat lama</div>
+          <h3 className="text-base font-semibold text-slate-900">Dipertahankan</h3>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Menggabungkan <em>Symmetric-Key KDF Ratchet</em> (menghasilkan Message Key unik untuk setiap pesan lalu memusnahkannya) dengan <em>Diffie-Hellman Ratchet</em> di setiap pergantian balasan. Memberikan jaminan <strong>Forward Secrecy</strong> dan <strong>Post-Compromise Security</strong>.
+            Pesan dan status pra-E2EE tidak dihapus; antarmuka menandainya. Sebagian konten lama masih tersimpan sebagai plaintext di Firestore.
           </p>
         </div>
 
         <div className="p-5 bg-white border border-slate-200 rounded-lg space-y-2.5">
-          <div className="text-xs font-mono text-teal-800 font-medium">Komponen 03 · Media & Panggilan</div>
-          <h3 className="text-base font-semibold text-slate-900">Enkripsi Media & SRTP Key Exchange</h3>
+          <div className="text-xs font-mono text-teal-800 font-medium">Batasan penting</div>
+          <h3 className="text-base font-semibold text-slate-900">Belum Signal Protocol</h3>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Foto, video, dan pesan suara dienkripsi lokal memakai 32-byte <code className="text-xs">MediaKey</code> acak (<code className="text-xs">AES-256-GCM</code>) sebelum diunggah ke CDN. Hanya pointer URL, <code className="text-xs">MediaKey</code>, dan hash <code className="text-xs">SHA-256</code> yang dikirim dalam amplop Signal E2EE.
+            Tidak ada Double Ratchet atau jaminan forward secrecy; pemindahan kunci antarperangkat melalui QR juga belum tersedia.
           </p>
         </div>
       </div>
 
-      <MermaidDiagram
-        diagramKey="x3dh-handshake"
-        title="Diagram 2 — Alur Pertukaran Kunci Enkripsi (X3DH Handshake & Double Ratchet)"
-        caption="Alur kriptografi lengkap mulai dari unggah Prekey Bundle, kalkulasi 4x DH asinkron, penghapusan atomik OPK, hingga pemulihan kunci otomatis (Ratchet Step)."
-        code={MERMAID_DIAGRAMS.x3dhHandshake}
-      />
-
-      <HandshakeSimulator defaultScenario="x3dh-ratchet" />
-
-      {/* Media & Call E2EE specification table */}
       <div className="pt-4 border-t border-slate-200">
-        <h3 className="text-lg font-semibold text-slate-900 mb-3">
-          Spesifikasi Enkripsi Lintas Tipe Konten
-        </h3>
+        <h3 className="text-lg font-semibold text-slate-900 mb-3">Cakupan enkripsi yang aktif</h3>
         <div className="overflow-x-auto bg-white border border-slate-200 rounded-lg">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-600">
-                <th className="py-3 px-4 font-semibold">Tipe Konten</th>
-                <th className="py-3 px-4 font-semibold">Algoritma Enkripsi</th>
-                <th className="py-3 px-4 font-semibold">Distribusi Kunci</th>
-                <th className="py-3 px-4 font-semibold">Jalur Transportasi</th>
+                <th className="py-3 px-4 font-semibold">Fitur</th>
+                <th className="py-3 px-4 font-semibold">Status</th>
+                <th className="py-3 px-4 font-semibold">Catatan</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               <tr>
-                <td className="py-3 px-4 font-medium text-slate-900">Pesan Teks 1-on-1</td>
-                <td className="py-3 px-4 font-mono text-slate-700">AES-256-CBC + HMAC-SHA256</td>
-                <td className="py-3 px-4 text-slate-700">X3DH + Double Ratchet (unik per pesan)</td>
-                <td className="py-3 px-4 text-slate-600">Binary XMPP / Noise_XX over WebSocket</td>
+                <td className="py-3 px-4 font-medium text-slate-900">Pesan langsung & grup baru</td>
+                <td className="py-3 px-4 font-mono text-slate-700">Dienkripsi di klien</td>
+                <td className="py-3 px-4 text-slate-600">Kunci ECDH per penerima; metadata komunikasi tetap terlihat.</td>
               </tr>
               <tr>
-                <td className="py-3 px-4 font-medium text-slate-900">Media & Pesan Suara</td>
-                <td className="py-3 px-4 font-mono text-slate-700">AES-256-GCM (Streaming Chunk 64KB)</td>
-                <td className="py-3 px-4 text-slate-700">Ephemeral MediaKey 32B di dalam pesan Signal</td>
-                <td className="py-3 px-4 text-slate-600">HTTPS Pre-Signed URL ke S3 + Edge CDN</td>
+                <td className="py-3 px-4 font-medium text-slate-900">Status baru</td>
+                <td className="py-3 px-4 font-mono text-slate-700">Dienkripsi ke penerima</td>
+                <td className="py-3 px-4 text-slate-600">Visibilitas ditentukan oleh audiens status.</td>
               </tr>
               <tr>
                 <td className="py-3 px-4 font-medium text-slate-900">Panggilan 1-on-1</td>
-                <td className="py-3 px-4 font-mono text-slate-700">SRTP (AES-256-CM / AEAD_AES_256_GCM)</td>
-                <td className="py-3 px-4 text-slate-700">Master Key dinegosiasikan di dalam Signal Offer/Answer</td>
-                <td className="py-3 px-4 text-slate-600">WebRTC P2P (ICE/STUN) atau TURN Relay</td>
+                <td className="py-3 px-4 font-mono text-slate-700">DTLS-SRTP transport</td>
+                <td className="py-3 px-4 text-slate-600">Media terlindungi saat transit; signaling dan metadata tidak E2EE.</td>
               </tr>
               <tr>
                 <td className="py-3 px-4 font-medium text-slate-900">Panggilan Grup</td>
-                <td className="py-3 px-4 font-mono text-slate-700">DTLS-SRTP (Hop) + SFrame E2EE (Frame)</td>
-                <td className="py-3 px-4 text-slate-700">Per-Participant SFrame Sender Key via Signal Pairwise</td>
-                <td className="py-3 px-4 text-slate-600">WebRTC SFU Simulcast (Zero-Access Media)</td>
+                <td className="py-3 px-4 font-mono text-slate-700">Belum E2EE</td>
+                <td className="py-3 px-4 text-slate-600">SDK Metered yang digunakan tidak mendokumentasikan API enkripsi frame E2EE.</td>
               </tr>
             </tbody>
           </table>
@@ -274,20 +260,20 @@ function RealtimeWebrtcSection() {
 
         <div className="p-5 bg-white border border-slate-200 rounded-lg space-y-3">
           <div className="text-xs font-mono text-teal-800 font-medium">
-            Suara & Video · WebRTC + STUN/TURN + SFrame SFU
+            Status aktual · WebRTC P2P & Metered SFU
           </div>
           <h3 className="text-base font-semibold text-slate-900">
-            Topologi Panggilan P2P (1-on-1) & SFU Terenkripsi (Grup)
+            Panggilan grup belum E2EE
           </h3>
           <p className="text-sm text-slate-700 leading-relaxed">
-            Signaling panggilan (Offer, Answer, Trickle ICE, Ringing, Hangup) melintasi koneksi messaging BEAM yang sama, sementara paket media RTP/SRTP mengalir pada jalur UDP berprioritas rendah-latensi.
+            Panggilan 1-on-1 menggunakan WebRTC DTLS-SRTP. Panggilan grup memakai Metered SFU; dokumentasi SDK yang tersedia tidak menunjukkan API untuk enkripsi frame E2EE.
           </p>
           <ul className="space-y-2 text-sm text-slate-700 list-disc pl-5">
             <li>
-              <strong>STUN / TURN Anycast (Coturn):</strong> Klien mengumpulkan kandidat ICE melalui server STUN global. Pada NAT simetris atau firewall korporat, trafik dialihkan melalui klaster TURN dengan kredensial ephemeral berbasis HMAC (TTL 10 menit). Mode <em>Protect IP Address</em> memaksa semua panggilan melewati TURN agar alamat IP lawan bicara tersembunyi.
+              <strong>Signaling P2P:</strong> Offer, answer, dan ICE disimpan di Firestore; metadata ini bukan E2EE.
             </li>
             <li>
-              <strong>Panggilan Grup via SFU + SFrame E2EE:</strong> Topologi P2P mesh kolaps di atas 4 peserta. SFU meneruskan aliran Simulcast (720p/360p/180p) secara adaptif sesuai bandwidth penerima, namun payload frame video/audio tetap terenkripsi ganda dengan <strong>SFrame</strong> (kunci ditukar via Signal Protocol) sehingga SFU tidak pernah mampu melihat atau mendengar isi panggilan.
+              <strong>Panggilan grup:</strong> Jangan menganggap media terlindungi E2EE dari penyedia SFU; diperlukan dukungan frame encryption atau penggantian provider.
             </li>
           </ul>
         </div>
@@ -295,8 +281,8 @@ function RealtimeWebrtcSection() {
 
       <MermaidDiagram
         diagramKey="realtime-webrtc"
-        title="Diagram 4 — Alur Signaling Messaging, STUN/TURN, dan Panggilan Grup WebRTC SFU + SFrame"
-        caption="Memperlihatkan isolasi antara jalur signaling terenkripsi, relai P2P 1-on-1, serta enkripsi ganda DTLS-SRTP + SFrame pada panggilan grup SFU."
+        title="Diagram 4 — Rancangan Signaling Panggilan dan Batasan Enkripsi Grup"
+        caption="Diagram ini merupakan rancangan; panggilan grup Metered saat ini belum menerapkan SFrame E2EE."
         code={MERMAID_DIAGRAMS.realtimeWebrtc}
       />
 

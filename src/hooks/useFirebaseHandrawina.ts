@@ -49,7 +49,6 @@ import {
   mintFirestoreQrToken,
   redeemFirestoreQrToken,
   removeUserDevice,
-  rotateFirestoreGroupEpoch,
   saveContactAndStartDirectChat,
   saveUserContactOnly,
   sendFirestoreEncryptedMessage,
@@ -165,7 +164,6 @@ export interface FirebaseHandrawinaState {
     kind: ConversationKind;
     memberUids?: string[];
   }) => Promise<string | null>;
-  rotateGroupEpoch: (conversationId: string) => Promise<void>;
   setTyping: (conversationId: string, isTyping: boolean) => void;
   markConversationRead: (conversationId: string) => void;
   createStatus: (params: {
@@ -269,11 +267,6 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
           })
         );
         unsubscribers.push(
-          subscribeUserStatuses(user.uid, (list) => {
-            if (!cancelled) setStatuses(list);
-          })
-        );
-        unsubscribers.push(
           subscribeUserCallLogs(user.uid, (list) => {
             if (!cancelled) setCalls(list);
           })
@@ -306,6 +299,11 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       for (const u of unsubscribers) u();
     };
   }, [authReady, firebaseUser]);
+
+  useEffect(() => {
+    if (!firebaseUser || !identityKey) return;
+    return subscribeUserStatuses(firebaseUser.uid, identityKey, setStatuses);
+  }, [firebaseUser, identityKey]);
 
   // Subscribe to real-time messages for the active conversation
   const activeCloudConv = useMemo(
@@ -646,18 +644,33 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
   );
 
   const redeemQrCode = useCallback(
-    async (params: { code: string; memberName?: string }) => {
+    async (params: {
+      code: string;
+      memberName?: string;
+      deviceTransferSecret?: string;
+    }) => {
       if (!firebaseUser || !identityKey) {
         return { ok: false, message: 'Silakan masuk dengan nomor telepon terlebih dahulu.' };
       }
-      return redeemFirestoreQrToken({
+      const result = await redeemFirestoreQrToken({
         code: params.code,
         redeemerUid: firebaseUser.uid,
         redeemerName: displayName || firebaseUser.displayName || 'Pengguna Handrawina',
         redeemerIdentityKey: identityKey,
         existingConversationIds: rawConversations.map((c) => c.id),
         deviceLabel: params.memberName,
+        deviceTransferSecret: params.deviceTransferSecret,
       });
+      if (result.transferredIdentityKey) {
+        try {
+          await bootstrapAuthenticatedUser(firebaseUser, result.transferredIdentityKey);
+        } finally {
+          setIdentityKey(result.transferredIdentityKey);
+        }
+        const { transferredIdentityKey: _transferredIdentityKey, ...publicResult } = result;
+        return publicResult;
+      }
+      return result;
     },
     [firebaseUser, identityKey, displayName, rawConversations]
   );
@@ -706,15 +719,6 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     [firebaseUser, identityKey, displayName]
   );
 
-  const rotateGroupEpoch = useCallback(
-    async (conversationId: string) => {
-      const conv = rawConversations.find((c) => c.id === conversationId);
-      if (!conv) return;
-      await rotateFirestoreGroupEpoch(conv.id, (conv.senderKeyEpoch || 1) + 1);
-    },
-    [rawConversations]
-  );
-
   const setTyping = useCallback(
     (conversationId: string, isTyping: boolean) => {
       if (!firebaseUser || !settings.typingIndicatorsEnabled) return;
@@ -745,10 +749,12 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       captionTag?: string;
     }) => {
       if (!firebaseUser) return { ok: false, error: 'Belum masuk akun.' };
+      if (!identityKey) return { ok: false, error: 'Kunci E2EE perangkat belum siap.' };
       try {
         const createdId = await createFirestoreStatus({
           authorUid: firebaseUser.uid,
           authorName: displayName || firebaseUser.displayName || 'Pengguna Handrawina',
+          identityKey,
           text: params.text,
           theme: params.theme,
           audience: params.audience,
@@ -764,7 +770,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         };
       }
     },
-    [firebaseUser, displayName, rawConversations, contacts]
+    [firebaseUser, identityKey, displayName, rawConversations, contacts]
   );
 
   const markStatusViewed = useCallback(
@@ -896,7 +902,6 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     redeemQrCode,
     sendMessage,
     createConversation,
-    rotateGroupEpoch,
     setTyping,
     markConversationRead,
     createStatus,

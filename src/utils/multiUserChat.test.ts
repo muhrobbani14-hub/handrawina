@@ -162,8 +162,7 @@ test('appendIceCandidateBounded deduplicates and enforces maxIceCandidates bound
 });
 
 test('buildVisibleUidsForStatus gathers author and connected peer UIDs without duplicates', () => {
-  const uids = buildVisibleUidsForStatus('uidA', [
-    {
+  const directConversation: FirestoreConversationRecord = {
       id: 'dm_uidA_uidB',
       kind: 'direct',
       name: 'B',
@@ -189,8 +188,21 @@ test('buildVisibleUidsForStatus gathers author and connected peer UIDs without d
       lastActiveText: '',
       typingUid: '',
       typingName: '',
-    },
-  ]);
+    };
+  const uids = buildVisibleUidsForStatus('uidA', [directConversation]);
   assert.deepEqual(uids, ['uidA', 'uidB']);
+  assert.deepEqual(
+    buildVisibleUidsForStatus('uidA', [directConversation], ['uidC'], 'close-circle'),
+    ['uidA', 'uidC']
+  );
+  assert.deepEqual(
+    buildVisibleUidsForStatus(
+      'uidA',
+      [{ ...directConversation, id: 'group', kind: 'group', participantIds: ['uidA', 'uidG'] }],
+      ['uidC'],
+      'selected-groups'
+    ),
+    ['uidA', 'uidG']
+  );
   assert.equal(deriveInitials('Achmad Khotibul Umam'), 'AK');
 });

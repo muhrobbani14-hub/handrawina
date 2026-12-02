@@ -4,12 +4,111 @@ import {
   computeSafetyNumber,
   decryptCloudBackup,
   decryptE2eePayload,
+  decryptE2eePayloadForRecipient,
   deriveSessionAesKey,
   encryptCloudBackup,
+  encryptE2eePayloadForRecipients,
   encryptE2eePayload,
   generate64DigitRecoveryKey,
   generateEcdhKeyBundle,
 } from './e2eeEngine';
+import {
+  createLiveKitCallKeyEnvelope,
+  decryptLiveKitCallKeyEnvelope,
+} from './liveKitCallKey';
+
+test('per-recipient E2EE envelopes decrypt only for addressed recipients', async () => {
+  const alice = await generateEcdhKeyBundle();
+  const bob = await generateEcdhKeyBundle();
+  const carol = await generateEcdhKeyBundle();
+  const payload = await encryptE2eePayloadForRecipients({
+    plaintext: JSON.stringify({ text: 'Pesan rahasia', captionTag: 'pribadi' }),
+    aad: 'conversation:message:123:v2',
+    recipients: [
+      { uid: 'alice', publicKeyJwk: alice.publicKeyJwk },
+      { uid: 'bob', publicKeyJwk: bob.publicKeyJwk },
+    ],
+  });
+
+  test('LiveKit call key envelopes bind the media key to this call and only its recipients', async () => {
+    const alice = await generateEcdhKeyBundle();
+    const bob = await generateEcdhKeyBundle();
+    const mallory = await generateEcdhKeyBundle();
+    const { envelope, key } = await createLiveKitCallKeyEnvelope('call-room-123', [
+      { uid: 'alice', publicKeyJwk: alice.publicKeyJwk },
+      { uid: 'bob', publicKeyJwk: bob.publicKeyJwk },
+    ]);
+
+    assert.equal(
+      await decryptLiveKitCallKeyEnvelope({
+        callId: 'call-room-123',
+        envelope,
+        recipientUid: 'bob',
+        identityPrivateKey: bob.keyPair.privateKey,
+      }),
+      key
+    );
+    await assert.rejects(() =>
+      decryptLiveKitCallKeyEnvelope({
+        callId: 'different-call',
+        envelope,
+        recipientUid: 'bob',
+        identityPrivateKey: bob.keyPair.privateKey,
+      })
+    );
+    await assert.rejects(() =>
+      decryptLiveKitCallKeyEnvelope({
+        callId: 'call-room-123',
+        envelope,
+        recipientUid: 'mallory',
+        identityPrivateKey: mallory.keyPair.privateKey,
+      })
+    );
+  });
+
+  assert.equal(payload.encryptionVersion, 2);
+  assert.equal(payload.keyEnvelopes.length, 2);
+  assert.equal(payload.ciphertextBase64.includes('Pesan rahasia'), false);
+  assert.equal(
+    await decryptE2eePayloadForRecipient({
+      payload,
+      recipientUid: 'bob',
+      identityPrivateKey: bob.keyPair.privateKey,
+    }),
+    JSON.stringify({ text: 'Pesan rahasia', captionTag: 'pribadi' })
+  );
+  await assert.rejects(() =>
+    decryptE2eePayloadForRecipient({
+      payload,
+      recipientUid: 'carol',
+      identityPrivateKey: carol.keyPair.privateKey,
+    })
+  );
+});
+
+test('device key transfer payload stays encrypted unless its separate transfer secret is supplied', async () => {
+  const identity = await generateEcdhKeyBundle();
+  const privateJwk = await globalThis.crypto.subtle.exportKey(
+    'jwk',
+    identity.keyPair.privateKey
+  );
+  const transferSecret = generate64DigitRecoveryKey();
+  const encrypted = await encryptCloudBackup(
+    JSON.stringify({
+      privateJwk,
+      publicJwk: identity.publicKeyJwk,
+      fingerprintHex: identity.fingerprintHex,
+    }),
+    transferSecret
+  );
+
+  assert.equal(encrypted.ciphertextBase64.includes(privateJwk.d ?? ''), false);
+  const restored = JSON.parse(await decryptCloudBackup(encrypted, transferSecret)) as {
+    fingerprintHex: string;
+  };
+  assert.equal(restored.fingerprintHex, identity.fingerprintHex);
+  await assert.rejects(() => decryptCloudBackup(encrypted, generate64DigitRecoveryKey()));
+});
 
 test('ECDH + HKDF + AES-256-GCM round-trip encrypts, decrypts, and rejects tampered ciphertext', async () => {
   const alice = await generateEcdhKeyBundle();

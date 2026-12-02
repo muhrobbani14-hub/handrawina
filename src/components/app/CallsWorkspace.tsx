@@ -83,6 +83,14 @@ export function CallsWorkspace({
   const [screenSharing, setScreenSharing] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [remoteAudioBlocked, setRemoteAudioBlocked] = useState(false);
+  const [remoteAudioPlaybackState, setRemoteAudioPlaybackState] = useState<
+    'no-track' | 'waiting' | 'playing' | 'blocked' | 'error'
+  >('no-track');
+  const [remoteAudioTrackInfo, setRemoteAudioTrackInfo] = useState<{
+    enabled: boolean;
+    muted: boolean;
+    readyState: MediaStreamTrackState;
+  } | null>(null);
   const oneToOneCallContext = useMemo(
     () =>
       activeCall && callConnected && activeCall.peerUid
@@ -123,6 +131,7 @@ export function CallsWorkspace({
     try {
       await audioElement.play();
       setRemoteAudioBlocked(false);
+      setRemoteAudioPlaybackState('playing');
     } catch (error) {
       if (
         error &&
@@ -131,9 +140,11 @@ export function CallsWorkspace({
         error.name === 'NotAllowedError'
       ) {
         setRemoteAudioBlocked(true);
+        setRemoteAudioPlaybackState('blocked');
         return;
       }
       console.error('Failed to play remote call audio:', error);
+      setRemoteAudioPlaybackState('error');
       setMediaNotice(
         error instanceof Error
           ? `Audio peserta gagal diputar: ${error.message}`
@@ -263,13 +274,57 @@ export function CallsWorkspace({
 
     audioElement.srcObject = remoteAudioStream;
     setRemoteAudioBlocked(false);
-    if (remoteAudioStream) void playRemoteAudio();
+    if (!remoteAudioStream) {
+      setRemoteAudioPlaybackState('no-track');
+      return;
+    }
+
+    setRemoteAudioPlaybackState('waiting');
+    const handlePlaying = () => {
+      setRemoteAudioPlaybackState('playing');
+      setRemoteAudioBlocked(false);
+    };
+    const handleWaiting = () => setRemoteAudioPlaybackState('waiting');
+    const handleError = () => setRemoteAudioPlaybackState('error');
+    audioElement.addEventListener('playing', handlePlaying);
+    audioElement.addEventListener('waiting', handleWaiting);
+    audioElement.addEventListener('error', handleError);
+    void playRemoteAudio();
 
     return () => {
+      audioElement.removeEventListener('playing', handlePlaying);
+      audioElement.removeEventListener('waiting', handleWaiting);
+      audioElement.removeEventListener('error', handleError);
       audioElement.pause();
       audioElement.srcObject = null;
     };
   }, [playRemoteAudio, remoteAudioStream]);
+
+  useEffect(() => {
+    const track = remoteAudioStream?.getAudioTracks()[0] ?? null;
+    if (!track) {
+      setRemoteAudioTrackInfo(null);
+      return;
+    }
+
+    const updateTrackInfo = () => {
+      setRemoteAudioTrackInfo({
+        enabled: track.enabled,
+        muted: track.muted,
+        readyState: track.readyState,
+      });
+    };
+    updateTrackInfo();
+    track.addEventListener('mute', updateTrackInfo);
+    track.addEventListener('unmute', updateTrackInfo);
+    track.addEventListener('ended', updateTrackInfo);
+
+    return () => {
+      track.removeEventListener('mute', updateTrackInfo);
+      track.removeEventListener('unmute', updateTrackInfo);
+      track.removeEventListener('ended', updateTrackInfo);
+    };
+  }, [remoteAudioStream]);
 
   // Attach active stream to <video> element whenever cameraOn / screenSharing flips
   useEffect(() => {
@@ -416,6 +471,26 @@ export function CallsWorkspace({
                 <span>{mediaNotice}</span>
               </div>
             )}
+
+            <details className="mx-5 mt-3 rounded-md border border-amber-200/15 bg-stone-950/60 px-3 py-2 text-xs text-stone-300">
+              <summary className="cursor-pointer font-medium text-amber-100">
+                Diagnostik audio masuk
+              </summary>
+              <div className="mt-2 space-y-1 font-mono">
+                <p>
+                  Track:{' '}
+                  {remoteAudioTrackInfo
+                    ? `readyState=${remoteAudioTrackInfo.readyState}, enabled=${remoteAudioTrackInfo.enabled}, muted=${remoteAudioTrackInfo.muted}`
+                    : 'belum diterima'}
+                </p>
+                <p>
+                  Pemutaran:{' '}
+                  {remoteAudioPlaybackState === 'no-track'
+                    ? 'belum ada track audio'
+                    : remoteAudioPlaybackState}
+                </p>
+              </div>
+            </details>
 
             {/* Video / Participant Grid */}
             <div className="p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

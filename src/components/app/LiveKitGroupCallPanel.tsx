@@ -579,9 +579,11 @@ export function LiveKitGroupCallPanel({
     onActiveChange(true);
     setError(null);
     let createdCallRef: ReturnType<typeof doc> | null = null;
+    let failureStage = 'prepare';
     try {
       const callRef = doc(collection(db, 'groupCallRooms'));
       const cleanName = (displayName || firebaseUser.displayName || 'Pengguna').slice(0, 80);
+      failureStage = 'load_identity';
       const identity = await loadOrCreateUserIdentityKey(firebaseUser.uid);
       const recipients = [
         { uid: firebaseUser.uid, publicKeyJwk: identity.publicKeyJwk },
@@ -621,6 +623,7 @@ export function LiveKitGroupCallPanel({
         sourcePeerUid: oneToOneCall?.peerUid ?? '',
         joinedUids: [],
       };
+      failureStage = 'create_group_call_document';
       await setDoc(callRef, {
         ...call,
         createdAt: serverTimestamp(),
@@ -628,6 +631,7 @@ export function LiveKitGroupCallPanel({
       });
       createdCallRef = callRef;
 
+      failureStage = 'request_livekit_token';
       const access = {
         ...(await requestLiveKitAccessToken({
           user: firebaseUser,
@@ -637,17 +641,20 @@ export function LiveKitGroupCallPanel({
         })),
         mediaKey: key,
       };
+      failureStage = 'update_group_call_to_ringing';
       await updateDoc(callRef, {
         liveKitRoomName: access.roomName,
         status: 'ringing',
         updatedAt: serverTimestamp(),
       });
+      failureStage = 'join_livekit_room';
       await joinLiveKitRoom(
         { ...call, status: 'ringing', liveKitRoomName: access.roomName },
         access
       );
       setSelectedUids([]);
     } catch (error) {
+      console.error('LiveKit group call failed at stage:', failureStage);
       const message = getErrorMessage(error, 'Gagal memulai panggilan grup.');
       if (createdCallRef) {
         try {

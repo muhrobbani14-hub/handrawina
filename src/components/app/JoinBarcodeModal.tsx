@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Check,
@@ -28,6 +28,7 @@ interface JoinBarcodeModalProps {
   open: boolean;
   initialMode?: JoinBarcodeMode;
   initialCode?: string;
+  pairingRole?: 'offer' | 'receive';
   onMintToken: (mode: JoinBarcodeMode) => Promise<MintedJoinToken>;
   onRedeemCode: (params: {
     code: string;
@@ -203,6 +204,7 @@ export function JoinBarcodeModal({
   open,
   initialMode = 'invite',
   initialCode,
+  pairingRole = 'offer',
   onMintToken,
   onRedeemCode,
   onClose,
@@ -224,10 +226,12 @@ export function JoinBarcodeModal({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannerStatus, setScannerStatus] = useState<string | null>(null);
   const [videoEl, setVideoEl] = useState<HTMLVideoElement | null>(null);
+  const tokenRequestIdRef = useRef(0);
 
   useEffect(() => {
     if (open) {
       setMode(initialMode);
+      setToken(null);
       setRedeemInput(initialCode ?? '');
       setRedeemFeedback(null);
       setScannerOpen(false);
@@ -248,25 +252,33 @@ export function JoinBarcodeModal({
   }, [open, onClose]);
 
   const fetchToken = async (targetMode: JoinBarcodeMode) => {
+    const requestId = ++tokenRequestIdRef.current;
+    setToken(null);
+    if (targetMode === 'pair' && pairingRole === 'receive') {
+      setLoadingToken(false);
+      return;
+    }
     setLoadingToken(true);
     try {
       const minted = await onMintToken(targetMode);
+      if (requestId !== tokenRequestIdRef.current) return;
       setToken(minted);
       setSecondsLeft(minted.expiresInSec);
     } catch (error) {
+      if (requestId !== tokenRequestIdRef.current) return;
       setRedeemFeedback({
         ok: false,
         text: error instanceof Error ? error.message : 'Gagal menerbitkan token QR.',
       });
     } finally {
-      setLoadingToken(false);
+      if (requestId === tokenRequestIdRef.current) setLoadingToken(false);
     }
   };
 
   useEffect(() => {
     if (!open || initialCode) return;
     void fetchToken(mode);
-  }, [open, mode, initialCode]);
+  }, [open, mode, initialCode, pairingRole]);
 
   useEffect(() => {
     if (!open || !token) return;
@@ -484,6 +496,13 @@ export function JoinBarcodeModal({
             </div>
           )}
 
+          {mode === 'pair' && pairingRole === 'receive' && (
+            <p className="rounded-md border border-amber-300/25 bg-amber-300/10 px-3 py-2 text-xs leading-relaxed text-amber-100">
+              Buka QR Pairing di perangkat lama yang masih tertaut. Pindai QR perangkat lama
+              menggunakan kamera perangkat ini, lalu masukkan kode transfer rahasia dari perangkat lama.
+            </p>
+          )}
+
           {/* Live QR + Linear Barcode Display */}
           {token ? (
             <div className="space-y-2">
@@ -552,7 +571,9 @@ export function JoinBarcodeModal({
             </div>
           ) : (
             <div className="h-[220px] flex items-center justify-center text-xs text-stone-400">
-              {initialCode
+              {mode === 'pair' && pairingRole === 'receive'
+                ? 'Siap memindai QR Pairing perangkat lama atau menempel kodenya di bawah.'
+                : initialCode
                 ? 'Masukkan kode rahasia transfer perangkat untuk memulihkan kunci.'
                 : 'Menerbitkan token kriptografi...'}
             </div>

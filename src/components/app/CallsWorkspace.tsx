@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { CallRecord, Conversation } from '../../types/handrawina';
 import type { SavedContactRecord } from '../../utils/phoneAuthAndContacts';
+import type { RemoteTrack } from 'livekit-client';
 import { formatDuration } from '../../utils/handrawinaState';
 import { parseHandrawinaJoinInput } from '../../utils/barcodeGenerator';
 import { LiveKitGroupCallPanel } from './LiveKitGroupCallPanel';
@@ -46,9 +47,13 @@ interface CallsWorkspaceProps {
   onOpenOutgoingCallModal: () => void;
   callConnected: boolean;
   remoteStream?: MediaStream | null;
+  remoteAudioTrack?: RemoteTrack | null;
+  audioPlaybackBlocked?: boolean;
   webrtcStatus?: string | null;
+  identityKeyLinked: boolean;
   onLocalStreamReady: (stream: MediaStream) => void;
   onCallSetupError: (message: string) => void;
+  onEnableAudioPlayback: () => Promise<void>;
   onReplaceVideoTrack?: (track: MediaStreamTrack | null) => void;
   onOneToOneCallUpgradeComplete: () => Promise<void>;
   contacts: SavedContactRecord[];
@@ -68,9 +73,13 @@ export function CallsWorkspace({
   onOpenOutgoingCallModal,
   callConnected,
   remoteStream = null,
+  remoteAudioTrack = null,
+  audioPlaybackBlocked = false,
   webrtcStatus = null,
+  identityKeyLinked,
   onLocalStreamReady,
   onCallSetupError,
+  onEnableAudioPlayback,
   onReplaceVideoTrack,
   onOneToOneCallUpgradeComplete,
   contacts,
@@ -116,20 +125,21 @@ export function CallsWorkspace({
   const onCallSetupErrorRef = useRef(onCallSetupError);
   onCallSetupErrorRef.current = onCallSetupError;
   const remoteAudioStream = useMemo(() => {
-    const tracks = remoteStream?.getAudioTracks() ?? [];
-    return tracks.length > 0 ? new MediaStream(tracks) : null;
-  }, [remoteStream]);
+    return remoteAudioTrack ? new MediaStream([remoteAudioTrack.mediaStreamTrack]) : null;
+  }, [remoteAudioTrack]);
   const remoteVideoStream = useMemo(() => {
     const tracks = remoteStream?.getVideoTracks() ?? [];
     return tracks.length > 0 ? new MediaStream(tracks) : null;
   }, [remoteStream]);
 
-  const playRemoteAudio = useCallback(async () => {
+  const playRemoteAudio = useCallback(async (unlockRoomAudio = false) => {
     const audioElement = remoteAudioRef.current;
     if (!audioElement) return;
 
     try {
-      await audioElement.play();
+      const startRoomAudio = unlockRoomAudio ? onEnableAudioPlayback() : Promise.resolve();
+      const playElement = audioElement.play();
+      await Promise.all([startRoomAudio, playElement]);
       setRemoteAudioBlocked(false);
       setRemoteAudioPlaybackState('playing');
     } catch (error) {
@@ -151,7 +161,7 @@ export function CallsWorkspace({
           : 'Audio peserta gagal diputar oleh browser.'
       );
     }
-  }, []);
+  }, [onEnableAudioPlayback]);
 
   // Join call room by code form
   const [joinRoomInput, setJoinRoomInput] = useState('');
@@ -272,7 +282,6 @@ export function CallsWorkspace({
     const audioElement = remoteAudioRef.current;
     if (!audioElement) return;
 
-    audioElement.srcObject = remoteAudioStream;
     setRemoteAudioBlocked(false);
     if (!remoteAudioStream) {
       setRemoteAudioPlaybackState('no-track');
@@ -280,6 +289,7 @@ export function CallsWorkspace({
     }
 
     setRemoteAudioPlaybackState('waiting');
+    remoteAudioTrack?.attach(audioElement);
     const handlePlaying = () => {
       setRemoteAudioPlaybackState('playing');
       setRemoteAudioBlocked(false);
@@ -295,10 +305,10 @@ export function CallsWorkspace({
       audioElement.removeEventListener('playing', handlePlaying);
       audioElement.removeEventListener('waiting', handleWaiting);
       audioElement.removeEventListener('error', handleError);
+      remoteAudioTrack?.detach(audioElement);
       audioElement.pause();
-      audioElement.srcObject = null;
     };
-  }, [playRemoteAudio, remoteAudioStream]);
+  }, [playRemoteAudio, remoteAudioStream, remoteAudioTrack]);
 
   useEffect(() => {
     const track = remoteAudioStream?.getAudioTracks()[0] ?? null;
@@ -422,6 +432,7 @@ export function CallsWorkspace({
           contacts={contacts}
           firebaseUser={firebaseUser}
           displayName={displayName}
+          identityKeyLinked={identityKeyLinked}
           oneToOneCallActive={Boolean(activeCall)}
           oneToOneCall={oneToOneCallContext}
           onActiveChange={onGroupCallActiveChange}
@@ -570,10 +581,10 @@ export function CallsWorkspace({
             {/* Call Control Bar */}
             <div className="px-5 py-4 border-t border-amber-200/15 bg-stone-900/75 flex flex-wrap items-center justify-end gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                {remoteAudioBlocked && (
+                {(remoteAudioBlocked || audioPlaybackBlocked) && (
                   <button
                     type="button"
-                    onClick={() => void playRemoteAudio()}
+                    onClick={() => void playRemoteAudio(true)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border border-amber-400 bg-amber-400 text-stone-950 cursor-pointer whitespace-nowrap"
                   >
                     <Volume2 className="w-4 h-4" aria-hidden="true" />

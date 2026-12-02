@@ -8,7 +8,7 @@ import {
   updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { RoomEvent, Track, type Room } from 'livekit-client';
+import { RoomEvent, Track, type RemoteTrack, type Room } from 'livekit-client';
 import { db, refreshVerifiedCallIdentity } from '../firebase';
 import {
   createLiveKitCallKeyEnvelope,
@@ -16,6 +16,7 @@ import {
   isLiveKitCallKeyEnvelope,
 } from '../crypto/liveKitCallKey';
 import type { SavedContactRecord } from '../utils/phoneAuthAndContacts';
+import { loadVerifiedCallPublicKey } from './liveKitCallIdentity';
 import { loadOrCreateUserIdentityKey, type PersistentIdentityKey } from './handrawinaFirestore';
 import {
   createE2EELiveKitRoom,
@@ -36,6 +37,8 @@ export interface LiveKitDirectCallParams {
   localStream: MediaStream;
   onCallRoomReady: () => void;
   onRemoteStream: (stream: MediaStream | null) => void;
+  onRemoteAudioTrack: (track: RemoteTrack | null) => void;
+  onAudioPlaybackStatus: (canPlay: boolean) => void;
   onPeerConnected: (peerName: string, peerUid: string) => void;
   onCallEndedRemotely: () => void;
   onE2eeFailure: (message: string) => void;
@@ -74,25 +77,6 @@ function getErrorMessage(error: unknown): string | null {
   return error instanceof Error ? error.message : null;
 }
 
-async function loadPeerPublicKey(
-  peerUid: string,
-  contacts: SavedContactRecord[]
-): Promise<JsonWebKey> {
-  const savedContact = contacts.find((contact) => contact.contactUid === peerUid);
-  let x = savedContact?.publicKeyJwkX ?? '';
-  let y = savedContact?.publicKeyJwkY ?? '';
-  if (!x || !y) {
-    const snapshot = await getDoc(doc(db, 'publicProfiles', peerUid));
-    const profile = snapshot.data();
-    x = typeof profile?.publicKeyJwkX === 'string' ? profile.publicKeyJwkX : '';
-    y = typeof profile?.publicKeyJwkY === 'string' ? profile.publicKeyJwkY : '';
-  }
-  if (!x || !y) {
-    throw new Error('Kunci publik E2EE kontak belum tersedia; panggilan non-E2EE ditolak.');
-  }
-  return { kty: 'EC', crv: 'P-256', x, y, ext: true };
-}
-
 export async function connectLiveKitDirectCall(
   params: LiveKitDirectCallParams
 ): Promise<LiveKitDirectCallConnection> {
@@ -115,7 +99,7 @@ export async function connectLiveKitDirectCall(
       const identity =
         params.identityKey ?? (await loadOrCreateUserIdentityKey(params.user.uid));
       failureStage = 'load_peer_public_key';
-      const peerPublicKey = await loadPeerPublicKey(params.peerUid, params.contacts);
+      const peerPublicKey = await loadVerifiedCallPublicKey(params.peerUid, params.contacts);
       failureStage = 'create_call_key_envelope';
       const { envelope, key } = await createLiveKitCallKeyEnvelope(params.roomCode, [
         { uid: params.user.uid, publicKeyJwk: identity.publicKeyJwk },
@@ -196,6 +180,10 @@ export async function connectLiveKitDirectCall(
     room = await createE2EELiveKitRoom(mediaKey);
     let remoteStream: MediaStream | null = null;
     room.on(RoomEvent.TrackSubscribed, (track) => {
+      if (track.kind === Track.Kind.Audio) {
+        params.onRemoteAudioTrack(track);
+        return;
+      }
       const tracks = remoteStream?.getTracks() ?? [];
       if (!tracks.some((existing) => existing.id === track.mediaStreamTrack.id)) {
         remoteStream = new MediaStream([...tracks, track.mediaStreamTrack]);
@@ -203,11 +191,18 @@ export async function connectLiveKitDirectCall(
       }
     });
     room.on(RoomEvent.TrackUnsubscribed, (track) => {
+      if (track.kind === Track.Kind.Audio) {
+        params.onRemoteAudioTrack(null);
+        return;
+      }
       const tracks = remoteStream
         ?.getTracks()
         .filter((item) => item.id !== track.mediaStreamTrack.id) ?? [];
       remoteStream = tracks.length ? new MediaStream(tracks) : null;
       params.onRemoteStream(remoteStream);
+    });
+    room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+      params.onAudioPlaybackStatus(room?.canPlaybackAudio ?? false);
     });
     room.on(RoomEvent.ParticipantConnected, (participant) => {
       params.onPeerConnected(participant.name || 'Peserta', participant.identity);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type Unsubscribe,
 } from 'firebase/firestore';
-import { RoomEvent, Track, type Room } from 'livekit-client';
+import { RoomEvent, Track, type RemoteTrack, type Room } from 'livekit-client';
 import {
   Camera,
   CircleDashed,
@@ -128,6 +128,8 @@ export default function App() {
   const intentionalDirectDisconnectRef = useRef(false);
   const connectedAtRef = useRef<number | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [remoteAudioTrack, setRemoteAudioTrack] = useState<RemoteTrack | null>(null);
+  const [remoteAudioPlaybackBlocked, setRemoteAudioPlaybackBlocked] = useState(false);
   const [webrtcStatus, setWebrtcStatus] = useState<string | null>(null);
   const [callConnected, setCallConnected] = useState(false);
   const [runtimeIceConfig, setRuntimeIceConfig] = useState(DEFAULT_ICE_CONFIG);
@@ -187,9 +189,18 @@ export default function App() {
     setActiveCall(null);
     setCallConnected(false);
     setRemoteStream(null);
+    setRemoteAudioTrack(null);
+    setRemoteAudioPlaybackBlocked(false);
     setWebrtcStatus(null);
     setCloudBannerNotice(message);
     window.setTimeout(() => setCloudBannerNotice(null), 8000);
+  }, []);
+
+  const handleEnableAudioPlayback = useCallback(async () => {
+    const room = liveKitDirectRoomRef.current;
+    if (!room) throw new Error('Koneksi audio panggilan belum tersedia.');
+    await room.startAudio();
+    setRemoteAudioPlaybackBlocked(false);
   }, []);
 
   // Synchronize activeConvId with real Firestore conversations when logged in
@@ -301,6 +312,14 @@ export default function App() {
 
   const handleLaunchOutgoingCall = useCallback(
     (params: OutgoingCallLaunchParams) => {
+      if (!cloud.identityKeyLinked) {
+        setCloudBannerNotice(
+          'Tautkan perangkat ini melalui QR Pairing dari perangkat lama sebelum melakukan panggilan E2EE.'
+        );
+        setJoinModalMode('pair');
+        setJoinModalOpen(true);
+        return;
+      }
       const roomSuffix = Math.random().toString(16).slice(2, 8).toUpperCase();
       const roomCode = `HND-VID-${roomSuffix}`;
       const targetConv = params.conversation;
@@ -331,7 +350,12 @@ export default function App() {
       });
       setActiveTab('calls');
     },
-    [cloud.getPeerUidForConversation, effectiveSnapshot?.account.displayName, groupCallActive]
+    [
+      cloud.getPeerUidForConversation,
+      cloud.identityKeyLinked,
+      effectiveSnapshot?.account.displayName,
+      groupCallActive,
+    ]
   );
 
   const handleStartCall = (conversation: Conversation, mode: 'audio' | 'video') => {
@@ -348,6 +372,14 @@ export default function App() {
       hostName = 'Host Handrawina',
       peerUid = ''
     ) => {
+      if (!cloud.identityKeyLinked) {
+        setCloudBannerNotice(
+          'Tautkan perangkat ini melalui QR Pairing dari perangkat lama sebelum bergabung ke panggilan E2EE.'
+        );
+        setJoinModalMode('pair');
+        setJoinModalOpen(true);
+        return;
+      }
       const normalized = roomCode.trim().toUpperCase();
       if (activeCallRef.current || groupCallActive) {
         setCloudBannerNotice('Akhiri panggilan yang sedang berlangsung sebelum bergabung ke panggilan lain.');
@@ -384,13 +416,19 @@ export default function App() {
       });
       setActiveTab('calls');
     },
-    [effectiveSnapshot?.account.displayName, groupCallActive]
+    [cloud.identityKeyLinked, effectiveSnapshot?.account.displayName, groupCallActive]
   );
 
   const handleLocalStreamReady = useCallback(
     async (localStream: MediaStream) => {
       const call = activeCallRef.current;
       if (!isCloudMultiUser || !cloud.firebaseUser || !call) return;
+      if (!cloud.identityKeyLinked) {
+        handleCallFailure(
+          'Perangkat ini belum ditautkan ke identitas E2EE akun. Tautkan lewat QR Pairing sebelum menelepon.'
+        );
+        return;
+      }
       const user = cloud.firebaseUser;
       const myName = cloud.account?.displayName ?? user.displayName ?? 'Pengguna Handrawina';
       const peerUid =
@@ -409,6 +447,8 @@ export default function App() {
         relayRegion: 'LiveKit SFU',
       });
       setRemoteStream(null);
+      setRemoteAudioTrack(null);
+      setRemoteAudioPlaybackBlocked(false);
       directCallRoomUnsubscribeRef.current?.();
       directCallRoomUnsubscribeRef.current = null;
 
@@ -435,6 +475,8 @@ export default function App() {
           console.error('Failed to close remotely ended LiveKit call:', error);
         });
         setRemoteStream(null);
+        setRemoteAudioTrack(null);
+        setRemoteAudioPlaybackBlocked(false);
         setWebrtcStatus(null);
         setCallConnected(false);
         setActiveCall(null);
@@ -472,6 +514,9 @@ export default function App() {
             directCallRoomCreatedRef.current = call.roomCode;
           },
           onRemoteStream: setRemoteStream,
+          onRemoteAudioTrack: setRemoteAudioTrack,
+          onAudioPlaybackStatus: (canPlay) =>
+            setRemoteAudioPlaybackBlocked(!canPlay),
           onPeerConnected: (peerName, connectedPeerUid) => {
             if (directCallRingTimerRef.current !== null) {
               window.clearTimeout(directCallRingTimerRef.current);
@@ -532,6 +577,7 @@ export default function App() {
       cloud.getPeerUidForConversation,
       cloud.contacts,
       cloud.identityKey,
+      cloud.identityKeyLinked,
       handleCallFailure,
     ]
   );
@@ -576,6 +622,8 @@ export default function App() {
       activeCallRef.current = null;
       setActiveCall(null);
       setRemoteStream(null);
+      setRemoteAudioTrack(null);
+      setRemoteAudioPlaybackBlocked(false);
       setWebrtcStatus(null);
       setCallConnected(false);
       connectedAtRef.current = null;
@@ -1057,6 +1105,24 @@ export default function App() {
           </button>
         </div>
       )}
+      {cloud.firebaseUser && !cloud.identityKeyLinked && (
+        <div
+          role="alert"
+          className="relative z-30 bg-amber-950/95 border-b border-amber-300/35 px-4 sm:px-6 py-2 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-3"
+        >
+          <span>
+            Kunci E2EE perangkat ini berbeda dari identitas akun. Tautkan dari perangkat lama
+            sebelum memakai panggilan terenkripsi.
+          </span>
+          <button
+            type="button"
+            onClick={() => handleOpenJoinBarcode('pair')}
+            className="font-semibold text-amber-200 hover:text-white underline cursor-pointer whitespace-nowrap"
+          >
+            Buka QR Pairing
+          </button>
+        </div>
+      )}
 
       {/* Main Workspace Area: Architectural Glass Shell Framed Over Cinematic Backdrop */}
       <main className="relative z-10 flex-1 min-h-0 flex flex-col max-w-[1440px] w-full mx-auto overflow-hidden pb-16 md:pb-4 md:px-5 md:pt-4">
@@ -1093,6 +1159,8 @@ export default function App() {
               cloud.saveUnsavedPeerFromConv({ conversationId, contactName })
             }
             onDeleteContact={cloud.deleteContact}
+            onGetContactKeyFingerprint={cloud.getContactKeyFingerprint}
+            onRefreshContactKey={cloud.refreshContactKey}
             akuAiOpen={akuAiOpen}
             akuAiInitialPrompt={akuAiInitialPrompt}
             onOpenAkuAi={handleOpenAkuAi}
@@ -1113,9 +1181,13 @@ export default function App() {
             activeCall={activeCall}
             callConnected={callConnected}
             remoteStream={remoteStream}
+            remoteAudioTrack={remoteAudioTrack}
+            audioPlaybackBlocked={remoteAudioPlaybackBlocked}
             webrtcStatus={webrtcStatus}
+            identityKeyLinked={cloud.identityKeyLinked}
             onLocalStreamReady={handleLocalStreamReady}
             onCallSetupError={handleCallFailure}
+            onEnableAudioPlayback={handleEnableAudioPlayback}
             onReplaceVideoTrack={(track) => {
               const room = liveKitDirectRoomRef.current;
               if (!room || !track) return;
@@ -1270,6 +1342,7 @@ export default function App() {
         open={joinModalOpen}
         initialMode={joinModalMode}
         initialCode={joinModalCode}
+        pairingRole={cloud.identityKeyLinked ? 'offer' : 'receive'}
         onMintToken={(mode) => cloud.mintQrToken(mode, activeCall?.roomCode ?? null)}
         onRedeemCode={cloud.redeemQrCode}
         onClose={() => {

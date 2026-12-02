@@ -6,6 +6,7 @@ import {
   MessageSquare,
   Phone,
   QrCode,
+  RefreshCw,
   Search,
   ShieldCheck,
   Trash2,
@@ -62,6 +63,8 @@ interface WhatsAppContactModalProps {
     contact: SavedContactRecord
   ) => Promise<{ ok: boolean; conversationId?: string; message: string }>;
   onDeleteContact?: (contactUid: string) => Promise<void>;
+  onGetContactKeyFingerprint: (contactUid: string) => Promise<string>;
+  onRefreshContactKey: (contactUid: string, expectedFingerprint: string) => Promise<void>;
   onCreateConversation: (params: {
     name: string;
     kind: ConversationKind;
@@ -86,6 +89,8 @@ export function WhatsAppContactModal({
   onSaveContactAndChat,
   onOpenChatWithContact,
   onDeleteContact,
+  onGetContactKeyFingerprint,
+  onRefreshContactKey,
   onCreateConversation,
   onSelectConversation,
 }: WhatsAppContactModalProps) {
@@ -111,6 +116,9 @@ export function WhatsAppContactModal({
   const [directoryVisibilityBusy, setDirectoryVisibilityBusy] = useState(false);
   const [addingDirectoryUid, setAddingDirectoryUid] = useState<string | null>(null);
   const [addedDirectoryUids, setAddedDirectoryUids] = useState<string[]>([]);
+  const [refreshingContactUid, setRefreshingContactUid] = useState<string | null>(null);
+  const [contactKeyNotice, setContactKeyNotice] = useState<string | null>(null);
+  const [contactKeyError, setContactKeyError] = useState<string | null>(null);
   const directoryRequestIdRef = useRef(0);
 
   // New Group form state
@@ -286,6 +294,34 @@ export function WhatsAppContactModal({
     if (res.ok && res.conversationId) {
       onSelectConversation?.(res.conversationId);
       onClose();
+    }
+  };
+
+  const handleRefreshContactKey = async (contact: SavedContactRecord) => {
+    setRefreshingContactUid(contact.contactUid);
+    setContactKeyNotice(null);
+    setContactKeyError(null);
+    try {
+      const currentFingerprint = await onGetContactKeyFingerprint(contact.contactUid);
+      if (currentFingerprint === contact.fingerprintHex) {
+        setContactKeyNotice(`Kunci E2EE ${contact.contactName} sudah terbaru.`);
+        return;
+      }
+
+      const previousFingerprint = contact.fingerprintHex || 'belum tercatat';
+      const confirmed = window.confirm(
+        `Sidik jari kunci E2EE ${contact.contactName} berubah.\n\nLama: ${previousFingerprint}\nBaru: ${currentFingerprint}\n\nLanjutkan hanya setelah mencocokkan sidik jari baru dengan pemilik akun melalui kanal tepercaya.`
+      );
+      if (!confirmed) return;
+
+      await onRefreshContactKey(contact.contactUid, currentFingerprint);
+      setContactKeyNotice(`Kunci E2EE ${contact.contactName} diperbarui setelah verifikasi.`);
+    } catch (error) {
+      setContactKeyError(
+        error instanceof Error ? error.message : 'Gagal memperbarui kunci kontak.'
+      );
+    } finally {
+      setRefreshingContactUid(null);
     }
   };
 
@@ -572,6 +608,20 @@ export function WhatsAppContactModal({
                         <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
+                            disabled={refreshingContactUid === contact.contactUid}
+                            onClick={() => void handleRefreshContactKey(contact)}
+                            aria-label={`Perbarui kunci E2EE ${contact.contactName}`}
+                            title="Perbarui kunci setelah mencocokkan sidik jarinya"
+                            className="p-2 text-stone-400 hover:text-amber-200 hover:bg-amber-300/10 disabled:opacity-50 rounded-lg cursor-pointer"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 ${
+                                refreshingContactUid === contact.contactUid ? 'animate-spin' : ''
+                              }`}
+                            />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => void handlePickSavedContact(contact)}
                             aria-label={`Chat dengan ${contact.contactName}`}
                             className="p-2 text-[#FDBA74] hover:bg-[#FDBA74]/15 rounded-lg cursor-pointer"
@@ -592,6 +642,16 @@ export function WhatsAppContactModal({
                       </div>
                     ))}
                   </div>
+                )}
+                {contactKeyError && (
+                  <p role="alert" className="text-xs text-red-300">
+                    {contactKeyError}
+                  </p>
+                )}
+                {contactKeyNotice && (
+                  <p role="status" className="text-xs text-emerald-300">
+                    {contactKeyNotice}
+                  </p>
                 )}
               </div>
 

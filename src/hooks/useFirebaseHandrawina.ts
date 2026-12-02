@@ -41,6 +41,7 @@ import {
   createFirestoreStatus,
   deleteFirestoreStatus,
   deleteUserContact,
+  getCurrentContactKeyFingerprint,
   loadOrCreateUserIdentityKey,
   logFirestoreCall,
   lookupPhoneDirectory,
@@ -49,6 +50,7 @@ import {
   mintFirestoreQrToken,
   redeemFirestoreQrToken,
   removeUserDevice,
+  refreshSavedContactPublicKey,
   saveContactAndStartDirectChat,
   saveUserContactOnly,
   sendFirestoreEncryptedMessage,
@@ -88,6 +90,7 @@ export interface FirebaseHandrawinaState {
   clearAuthError: () => void;
   cloudBootstrapping: boolean;
   identityKey: PersistentIdentityKey | null;
+  identityKeyLinked: boolean;
   account: AccountProfile | null;
   settings: AppSettings;
   rawConversations: FirestoreConversationRecord[];
@@ -140,6 +143,8 @@ export interface FirebaseHandrawinaState {
     contactName: string;
   }) => Promise<{ ok: boolean; message: string }>;
   deleteContact: (contactUid: string) => Promise<void>;
+  getContactKeyFingerprint: (contactUid: string) => Promise<string>;
+  refreshContactKey: (contactUid: string, expectedFingerprint: string) => Promise<void>;
   mintQrToken: (mode: JoinBarcodeMode, existingCallRoomCode?: string | null) => Promise<MintedJoinToken>;
   redeemQrCode: (params: {
     code: string;
@@ -191,6 +196,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
   const [cloudBootstrapping, setCloudBootstrapping] = useState(false);
 
   const [identityKey, setIdentityKey] = useState<PersistentIdentityKey | null>(null);
+  const [identityKeyLinked, setIdentityKeyLinked] = useState(true);
   const [displayName, setDisplayName] = useState<string>('');
   const [phoneNumber, setPhoneNumber] = useState<string>('+62 812-0000-0000');
   const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_APP_SETTINGS });
@@ -217,6 +223,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       setAuthReady(true);
       if (!user) {
         setIdentityKey(null);
+        setIdentityKeyLinked(true);
         setDirectoryVisibleState(true);
         setRawConversations([]);
         setContacts([]);
@@ -239,6 +246,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     async function initCloudSession(user: User) {
       setCloudBootstrapping(true);
       setAuthError(null);
+      setIdentityKeyLinked(false);
       try {
         const key = await loadOrCreateUserIdentityKey(user.uid);
         if (cancelled) return;
@@ -250,6 +258,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         setPhoneNumber(hydrated.phoneNumber);
         setSettings(hydrated.settings);
         setDirectoryVisibleState(hydrated.directoryVisible);
+        setIdentityKeyLinked(hydrated.identityKeyLinked);
 
         unsubscribers.push(
           subscribeUserConversations(user.uid, (list) => {
@@ -627,6 +636,19 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     [firebaseUser]
   );
 
+  const getContactKeyFingerprint = useCallback(
+    (contactUid: string) => getCurrentContactKeyFingerprint(contactUid),
+    []
+  );
+
+  const refreshContactKey = useCallback(
+    async (contactUid: string, expectedFingerprint: string) => {
+      if (!firebaseUser) throw new Error('Silakan masuk terlebih dahulu.');
+      await refreshSavedContactPublicKey(firebaseUser.uid, contactUid, expectedFingerprint);
+    },
+    [firebaseUser]
+  );
+
   const mintQrToken = useCallback(
     async (mode: JoinBarcodeMode, existingCallRoomCode?: string | null) => {
       if (!firebaseUser || !identityKey) {
@@ -663,7 +685,8 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       });
       if (result.transferredIdentityKey) {
         try {
-          await bootstrapAuthenticatedUser(firebaseUser, result.transferredIdentityKey);
+          const hydrated = await bootstrapAuthenticatedUser(firebaseUser, result.transferredIdentityKey);
+          setIdentityKeyLinked(hydrated.identityKeyLinked);
         } finally {
           setIdentityKey(result.transferredIdentityKey);
         }
@@ -871,6 +894,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     clearAuthError,
     cloudBootstrapping,
     identityKey,
+    identityKeyLinked,
     account,
     settings,
     rawConversations,
@@ -898,6 +922,8 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     openChatWithSavedContact,
     saveUnsavedPeerFromConv,
     deleteContact,
+    getContactKeyFingerprint,
+    refreshContactKey,
     mintQrToken,
     redeemQrCode,
     sendMessage,

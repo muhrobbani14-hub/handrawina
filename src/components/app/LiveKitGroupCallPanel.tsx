@@ -22,6 +22,7 @@ import {
 import {
   RoomEvent,
   Track,
+  type RemoteTrack,
   type Room,
 } from 'livekit-client';
 import { db, refreshVerifiedCallIdentity } from '../../firebase';
@@ -32,6 +33,7 @@ import {
   isLiveKitCallKeyEnvelope,
 } from '../../crypto/liveKitCallKey';
 import { loadOrCreateUserIdentityKey } from '../../services/handrawinaFirestore';
+import { loadVerifiedCallPublicKey } from '../../services/liveKitCallIdentity';
 import {
   createE2EELiveKitRoom,
   enableLiveKitE2EE,
@@ -80,7 +82,7 @@ interface ParticipantMedia {
   id: string;
   name: string;
   videoStream: MediaStream | null;
-  audioStream: MediaStream | null;
+  audioTrack: RemoteTrack | null;
 }
 
 function isStringList(value: unknown): value is string[] {
@@ -170,7 +172,7 @@ function getParticipantStreams(
   participants: Record<string, ParticipantMedia>,
   id: string,
   name: string,
-  track: MediaStreamTrack,
+  track: RemoteTrack,
   stopped = false
 ): Record<string, ParticipantMedia> {
   if (!id) return participants;
@@ -178,16 +180,16 @@ function getParticipantStreams(
     id,
     name: name || 'Peserta',
     videoStream: null,
-    audioStream: null,
+    audioTrack: null,
   };
   const updated: ParticipantMedia = {
     ...existing,
     name: name || existing.name,
     ...(track.kind === 'video'
-      ? { videoStream: stopped ? null : new MediaStream([track]) }
-      : { audioStream: stopped ? null : new MediaStream([track]) }),
+      ? { videoStream: stopped ? null : new MediaStream([track.mediaStreamTrack]) }
+      : { audioTrack: stopped ? null : track }),
   };
-  if (stopped && !updated.videoStream && !updated.audioStream) {
+  if (stopped && !updated.videoStream && !updated.audioTrack) {
     const { [id]: _removed, ...remaining } = participants;
     return remaining;
   }
@@ -197,12 +199,12 @@ function getParticipantStreams(
 function ParticipantTile({
   name,
   videoStream,
-  audioStream,
+  audioTrack,
   local = false,
 }: {
   name: string;
   videoStream: MediaStream | null;
-  audioStream: MediaStream | null;
+  audioTrack: RemoteTrack | null;
   local?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -213,8 +215,13 @@ function ParticipantTile({
   }, [videoStream]);
 
   useEffect(() => {
-    if (audioRef.current) audioRef.current.srcObject = audioStream;
-  }, [audioStream]);
+    const audioElement = audioRef.current;
+    if (!audioElement || !audioTrack) return;
+    audioTrack.attach(audioElement);
+    return () => {
+      audioTrack.detach(audioElement);
+    };
+  }, [audioTrack]);
 
   return (
     <div className="relative aspect-video min-h-32 overflow-hidden rounded-md border border-amber-200/20 bg-stone-900">
@@ -227,7 +234,7 @@ function ParticipantTile({
           className="absolute inset-0 h-full w-full object-cover"
         />
       )}
-      {!local && audioStream && <audio ref={audioRef} autoPlay />}
+      {!local && audioTrack && <audio ref={audioRef} autoPlay playsInline />}
       {!videoStream && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-amber-400/20 font-semibold text-amber-100">
@@ -251,6 +258,7 @@ export function LiveKitGroupCallPanel({
   contacts,
   firebaseUser,
   displayName,
+  identityKeyLinked,
   oneToOneCallActive,
   oneToOneCall,
   onActiveChange,
@@ -259,6 +267,7 @@ export function LiveKitGroupCallPanel({
   contacts: SavedContactRecord[];
   firebaseUser: User | null;
   displayName: string;
+  identityKeyLinked: boolean;
   oneToOneCallActive: boolean;
   oneToOneCall: OneToOneCallContext | null;
   onActiveChange: (active: boolean) => void;
@@ -282,6 +291,7 @@ export function LiveKitGroupCallPanel({
   const [cameraOn, setCameraOn] = useState(true);
   const [cameraSwitching, setCameraSwitching] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [meetingState, setMeetingState] = useState('Menyiapkan panggilan');
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -393,6 +403,7 @@ export function LiveKitGroupCallPanel({
         setParticipants({});
         setLocalVideoStream(null);
         setConnected(false);
+        setAudioPlaybackBlocked(false);
         setElapsedSeconds(0);
         setMicrophoneOn(true);
         setCameraOn(currentCall?.mode === 'video');
@@ -482,7 +493,7 @@ export function LiveKitGroupCallPanel({
       setLocalParticipantId(firebaseUser.uid);
 
       const updateRemoteTrack = (
-        track: { kind: string; mediaStreamTrack: MediaStreamTrack },
+        track: RemoteTrack,
         participant: { identity: string; name?: string },
         stopped = false
       ) => {
@@ -491,7 +502,7 @@ export function LiveKitGroupCallPanel({
             current,
             participant.identity,
             participant.name || 'Peserta',
-            track.mediaStreamTrack,
+            track,
             stopped
           )
         );
@@ -501,6 +512,9 @@ export function LiveKitGroupCallPanel({
       });
       room.on(RoomEvent.TrackUnsubscribed, (track, _publication, participant) => {
         updateRemoteTrack(track, participant, true);
+      });
+      room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+        setAudioPlaybackBlocked(!room.canPlaybackAudio);
       });
       room.on(RoomEvent.ParticipantEncryptionStatusChanged, (encrypted, participant) => {
         if (
@@ -558,7 +572,7 @@ export function LiveKitGroupCallPanel({
               cameraTrack.mediaStreamTrack.getSettings().deviceId || null;
           }
         }
-        await room.startAudio();
+        setAudioPlaybackBlocked(!room.canPlaybackAudio);
         setConnected(true);
         setMeetingState('Terhubung · media E2EE aktif');
         onActiveChange(true);
@@ -578,6 +592,10 @@ export function LiveKitGroupCallPanel({
   );
 
   const startGroupCall = async (callMode: GroupCallMode) => {
+    if (!identityKeyLinked) {
+      setError('Tautkan perangkat lewat QR Pairing sebelum memulai panggilan E2EE.');
+      return;
+    }
     if (
       !firebaseUser ||
       (oneToOneCallActive && !oneToOneCall) ||
@@ -611,26 +629,16 @@ export function LiveKitGroupCallPanel({
       await refreshVerifiedCallIdentity(firebaseUser);
       failureStage = 'load_identity';
       const identity = await loadOrCreateUserIdentityKey(firebaseUser.uid);
+      failureStage = 'load_peer_public_keys';
+      const peerRecipients = await Promise.all(
+        invitedUids.map(async (uid) => ({
+          uid,
+          publicKeyJwk: await loadVerifiedCallPublicKey(uid, contacts),
+        }))
+      );
       const recipients = [
         { uid: firebaseUser.uid, publicKeyJwk: identity.publicKeyJwk },
-        ...invitedUids.map((uid) => {
-          const contact = contacts.find((item) => item.contactUid === uid);
-          if (!contact?.publicKeyJwkX || !contact.publicKeyJwkY) {
-            throw new Error(
-              `Kunci E2EE kontak ${contact?.contactName || uid} belum tersedia. Simpan ulang kontak sebelum mengundang.`
-            );
-          }
-          return {
-            uid,
-            publicKeyJwk: {
-              kty: 'EC',
-              crv: 'P-256',
-              x: contact.publicKeyJwkX,
-              y: contact.publicKeyJwkY,
-              ext: true,
-            } satisfies JsonWebKey,
-          };
-        }),
+        ...peerRecipients,
       ];
       const { envelope, key } = await createLiveKitCallKeyEnvelope(callRef.id, recipients);
       const call: GroupCallRecord = {
@@ -706,6 +714,10 @@ export function LiveKitGroupCallPanel({
   };
 
   const acceptGroupCall = async (call: GroupCallRecord) => {
+    if (!identityKeyLinked) {
+      setError('Tautkan perangkat lewat QR Pairing sebelum menerima panggilan E2EE.');
+      return;
+    }
     if (
       !firebaseUser ||
       (oneToOneCallActive && !isMatchingUpgradeInvitation(call)) ||
@@ -974,7 +986,7 @@ export function LiveKitGroupCallPanel({
                 <ParticipantTile
                   name={displayName || firebaseUser?.displayName || 'Anda'}
                   videoStream={cameraOn ? localVideoStream : null}
-                  audioStream={null}
+                  audioTrack={null}
                   local
                 />
                 {displayedParticipants.map((participant) => (
@@ -982,12 +994,36 @@ export function LiveKitGroupCallPanel({
                     key={participant.id}
                     name={participant.name}
                     videoStream={participant.videoStream}
-                    audioStream={participant.audioStream}
+                    audioTrack={participant.audioTrack}
                   />
                 ))}
               </div>
 
               <div className="flex flex-wrap justify-end gap-2 border-t border-amber-200/10 pt-4">
+                {audioPlaybackBlocked && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const room = liveKitRoomRef.current;
+                      if (!room) return;
+                      void room.startAudio().then(
+                        () => setAudioPlaybackBlocked(false),
+                        (playbackError: unknown) => {
+                          setAudioPlaybackBlocked(true);
+                          setError(
+                            getErrorMessage(
+                              playbackError,
+                              'Browser menolak pemutaran audio. Ketuk tombol ini lagi setelah mengizinkan suara.'
+                            )
+                          );
+                        }
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 bg-amber-300 px-3 py-2 text-xs font-semibold text-stone-950 hover:bg-amber-200"
+                  >
+                    Aktifkan suara lawan bicara
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void toggleMicrophone()}

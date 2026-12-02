@@ -110,6 +110,8 @@ interface ChatWorkspaceProps {
     contactName: string
   ) => Promise<{ ok: boolean; message: string }>;
   onDeleteContact?: (contactUid: string) => Promise<void>;
+  onGetContactKeyFingerprint: (contactUid: string) => Promise<string>;
+  onRefreshContactKey: (contactUid: string, expectedFingerprint: string) => Promise<void>;
   akuAiOpen: boolean;
   akuAiInitialPrompt: string | null;
   onOpenAkuAi: (initialPrompt?: string) => void;
@@ -154,6 +156,8 @@ export function ChatWorkspace({
   onOpenChatWithContact,
   onSaveUnsavedPeer,
   onDeleteContact,
+  onGetContactKeyFingerprint,
+  onRefreshContactKey,
   akuAiOpen,
   akuAiInitialPrompt,
   onOpenAkuAi,
@@ -1136,6 +1140,8 @@ export function ChatWorkspace({
         onSaveContactAndChat={onSaveContactAndChat}
         onOpenChatWithContact={onOpenChatWithContact}
         onDeleteContact={onDeleteContact}
+        onGetContactKeyFingerprint={onGetContactKeyFingerprint}
+        onRefreshContactKey={onRefreshContactKey}
         onCreateConversation={async (params) => {
           await onCreateConversation(params);
           setMobileShowThread(true);

@@ -258,6 +258,7 @@ export interface HydratedUserSession {
   phoneNumber: string;
   settings: AppSettings;
   directoryVisible: boolean;
+  identityKeyLinked: boolean;
 }
 
 /**
@@ -337,31 +338,63 @@ export async function bootstrapAuthenticatedUser(
   const pubRef = doc(db, 'publicProfiles', uid);
   const pubPath = `publicProfiles/${uid}`;
   const initials = deriveInitials(displayName);
+  let identityKeyLinked = true;
+  let publishedFingerprint = identityKey.fingerprintHex;
+  let publishedPublicKeyX = pubX;
+  let publishedPublicKeyY = pubY;
   try {
-    const pubSnap = await getDoc(pubRef);
-    if (pubSnap.exists()) {
-      await updateDoc(pubRef, {
-        displayName,
-        initials,
-        fingerprintHex: identityKey.fingerprintHex,
-        publicKeyJwkX: pubX,
-        publicKeyJwkY: pubY,
-        online: true,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(pubRef, {
-        uid,
-        displayName,
-        initials,
-        fingerprintHex: identityKey.fingerprintHex,
-        publicKeyJwkX: pubX,
-        publicKeyJwkY: pubY,
-        online: true,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    const publication = await runTransaction(db, async (transaction) => {
+      const pubSnap = await transaction.get(pubRef);
+      const current = pubSnap.data();
+      const currentFingerprint = String(current?.fingerprintHex ?? '');
+      const currentX = String(current?.publicKeyJwkX ?? '');
+      const currentY = String(current?.publicKeyJwkY ?? '');
+      const hasExistingKey = Boolean(currentFingerprint || currentX || currentY);
+      const sameKey =
+        (!currentFingerprint || currentFingerprint === identityKey.fingerprintHex) &&
+        (!currentX || currentX === pubX) &&
+        (!currentY || currentY === pubY);
+
+      if (pubSnap.exists() && hasExistingKey && !sameKey) {
+        transaction.set(
+          pubRef,
+          { displayName, initials, online: true, updatedAt: serverTimestamp() },
+          { merge: true }
+        );
+        return {
+          identityKeyLinked: false,
+          fingerprint: currentFingerprint,
+          publicKeyX: currentX,
+          publicKeyY: currentY,
+        };
+      }
+
+      transaction.set(
+        pubRef,
+        {
+          uid,
+          displayName,
+          initials,
+          fingerprintHex: identityKey.fingerprintHex,
+          publicKeyJwkX: pubX,
+          publicKeyJwkY: pubY,
+          online: true,
+          ...(!pubSnap.exists() ? { createdAt: serverTimestamp() } : {}),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      return {
+        identityKeyLinked: true,
+        fingerprint: identityKey.fingerprintHex,
+        publicKeyX: pubX,
+        publicKeyY: pubY,
+      };
+    });
+    identityKeyLinked = publication.identityKeyLinked;
+    publishedFingerprint = publication.fingerprint;
+    publishedPublicKeyX = publication.publicKeyX;
+    publishedPublicKeyY = publication.publicKeyY;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, pubPath);
   }
@@ -409,13 +442,22 @@ export async function bootstrapAuthenticatedUser(
           displayName,
           initials,
           aboutText: clampStr(settings.aboutText, BLUEPRINT_LIMITS.aboutMax, ''),
-          fingerprintHex: identityKey.fingerprintHex,
-          publicKeyJwkX: pubX,
-          publicKeyJwkY: pubY,
+          ...(identityKeyLinked
+            ? {
+                fingerprintHex: publishedFingerprint,
+                publicKeyJwkX: publishedPublicKeyX,
+                publicKeyJwkY: publishedPublicKeyY,
+              }
+            : {}),
           online: true,
           updatedAt: serverTimestamp(),
         });
-      } else if (!dirSnap.exists()) {
+      } else if (
+        !dirSnap.exists() &&
+        publishedFingerprint.length >= 16 &&
+        publishedPublicKeyX &&
+        publishedPublicKeyY
+      ) {
         await setDoc(dirRef, {
           phoneKey: phoneIdentity.phoneKey,
           phoneNumber: phoneIdentity.formatted,
@@ -423,9 +465,9 @@ export async function bootstrapAuthenticatedUser(
           displayName,
           initials,
           aboutText: clampStr(settings.aboutText, BLUEPRINT_LIMITS.aboutMax, ''),
-          fingerprintHex: identityKey.fingerprintHex,
-          publicKeyJwkX: pubX,
-          publicKeyJwkY: pubY,
+          fingerprintHex: publishedFingerprint,
+          publicKeyJwkX: publishedPublicKeyX,
+          publicKeyJwkY: publishedPublicKeyY,
           online: true,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -459,7 +501,7 @@ export async function bootstrapAuthenticatedUser(
     handleFirestoreError(error, OperationType.WRITE, `users/${uid}/devices/${primaryDeviceId}`);
   }
 
-  return { displayName, phoneNumber, settings, directoryVisible };
+  return { displayName, phoneNumber, settings, directoryVisible, identityKeyLinked };
 }
 
 export async function updateUserPrivateSettings(
@@ -1924,6 +1966,88 @@ export async function saveUserDirectoryContact(
     publicKeyJwkX: String(publicProfile.publicKeyJwkX ?? ''),
     publicKeyJwkY: String(publicProfile.publicKeyJwkY ?? ''),
   });
+}
+
+export async function getCurrentContactKeyFingerprint(contactUid: string): Promise<string> {
+  const safeContact = sanitizeFirestoreId(contactUid, 'peer');
+  const profileRef = doc(db, 'publicProfiles', safeContact);
+  try {
+    const profileSnap = await getDoc(profileRef);
+    const profile = profileSnap.data();
+    const fingerprint = String(profile?.fingerprintHex ?? '');
+    if (
+      !profileSnap.exists() ||
+      profile?.uid !== safeContact ||
+      !profile?.publicKeyJwkX ||
+      !profile?.publicKeyJwkY ||
+      !/^[0-9a-f]{16,64}$/i.test(fingerprint)
+    ) {
+      throw new Error('Profil belum memiliki kunci E2EE yang valid.');
+    }
+    return fingerprint;
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Profil belum memiliki kunci E2EE yang valid.') {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.GET, `publicProfiles/${safeContact}`);
+  }
+}
+
+export async function refreshSavedContactPublicKey(
+  ownerUid: string,
+  contactUid: string,
+  expectedFingerprint: string
+): Promise<void> {
+  const safeOwner = sanitizeFirestoreId(ownerUid, 'user');
+  const safeContact = sanitizeFirestoreId(contactUid, 'peer');
+  if (!/^[0-9a-f]{16,64}$/i.test(expectedFingerprint)) {
+    throw new Error('Sidik jari kunci baru tidak valid.');
+  }
+  const contactRef = doc(db, 'users', safeOwner, 'contacts', safeContact);
+  const profileRef = doc(db, 'publicProfiles', safeContact);
+  try {
+    await runTransaction(db, async (transaction) => {
+      const [contactSnap, profileSnap] = await Promise.all([
+        transaction.get(contactRef),
+        transaction.get(profileRef),
+      ]);
+      const profile = profileSnap.data();
+      const fingerprint = String(profile?.fingerprintHex ?? '');
+      const publicKeyJwkX = String(profile?.publicKeyJwkX ?? '');
+      const publicKeyJwkY = String(profile?.publicKeyJwkY ?? '');
+      if (!contactSnap.exists()) {
+        throw new Error('Kontak tidak ditemukan; muat ulang daftar kontak.');
+      }
+      if (
+        !profileSnap.exists() ||
+        profile?.uid !== safeContact ||
+        fingerprint !== expectedFingerprint ||
+        !publicKeyJwkX ||
+        !publicKeyJwkY
+      ) {
+        throw new Error('Kunci kontak berubah saat verifikasi. Periksa sidik jari terbaru lalu coba lagi.');
+      }
+      transaction.update(contactRef, {
+        fingerprintHex: fingerprint,
+        publicKeyJwkX,
+        publicKeyJwkY,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'Kontak tidak ditemukan; muat ulang daftar kontak.' ||
+        error.message === 'Kunci kontak berubah saat verifikasi. Periksa sidik jari terbaru lalu coba lagi.')
+    ) {
+      throw error;
+    }
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `users/${safeOwner}/contacts/${safeContact}`
+    );
+  }
 }
 
 export async function deleteUserContact(ownerUid: string, contactUid: string): Promise<void> {

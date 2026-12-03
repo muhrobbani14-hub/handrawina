@@ -4,6 +4,7 @@ import {
   Check,
   CheckCheck,
   Code2,
+  Download,
   Image as ImageIcon,
   Lock,
   MessageSquarePlus,
@@ -31,7 +32,9 @@ import type {
   ChatMessage,
   Conversation,
   ConversationKind,
+  EncryptedMediaAttachment,
 } from '../../types/handrawina';
+import { MAX_CHAT_ATTACHMENT_SIZE_BYTES } from '../../types/handrawina';
 import type {
   PhoneDirectoryRecord,
   SavedContactRecord,
@@ -50,6 +53,9 @@ import {
   type ChatFilterKind,
 } from '../../utils/handrawinaState';
 
+const MAX_VOICE_DURATION_SECONDS = 120;
+const VOICE_RECORDING_BITRATE = 32_000;
+
 interface ChatWorkspaceProps {
   account: AccountProfile;
   localFingerprint: string;
@@ -65,8 +71,15 @@ interface ChatWorkspaceProps {
     voiceDurationSec?: number;
     mediaLabel?: string;
     mediaSizeKb?: number;
+    attachment?: File;
     product?: ChatMessage['product'];
   }) => Promise<void>;
+  onDownloadAttachment: (params: {
+    conversationId: string;
+    messageId: string;
+    senderUid: string;
+    attachment: EncryptedMediaAttachment;
+  }) => Promise<Blob>;
   onCreateConversation: (params: {
     name: string;
     kind: ConversationKind;
@@ -129,6 +142,83 @@ function getAvatarTone(conv: Conversation): string {
   return 'bg-gradient-to-br from-[#3B2318] to-[#140C0A] text-[#FFEDD5] border-[#FDBA74]/30';
 }
 
+function EncryptedVoiceNote({
+  message,
+  onDownloadAttachment,
+}: {
+  message: ChatMessage;
+  onDownloadAttachment: ChatWorkspaceProps['onDownloadAttachment'];
+}) {
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+    };
+  }, [audioUrl]);
+
+  const loadAudio = async () => {
+    const attachment = message.mediaAttachment;
+    if (!attachment || loading || audioUrl) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const blob = await onDownloadAttachment({
+        conversationId: message.conversationId,
+        messageId: message.id,
+        senderUid: message.senderId,
+        attachment,
+      });
+      if (!mountedRef.current) return;
+      if (!blob.type.startsWith('audio/')) {
+        throw new Error('Format pesan suara ini tidak didukung.');
+      }
+      setAudioUrl(URL.createObjectURL(blob));
+    } catch (loadError) {
+      console.error('Failed to load encrypted voice message:', loadError);
+      if (mountedRef.current) {
+        setError(loadError instanceof Error ? loadError.message : 'Pesan suara gagal dimuat.');
+      }
+    } finally {
+      if (mountedRef.current) setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-w-[220px] py-1">
+      {audioUrl ? (
+        <audio controls preload="none" src={audioUrl} className="max-w-full">
+          Browser ini tidak mendukung pemutaran pesan suara.
+        </audio>
+      ) : (
+        <button
+          type="button"
+          onClick={() => void loadAudio()}
+          disabled={loading}
+          className="inline-flex items-center gap-2 rounded-lg bg-white/10 px-3 py-2 text-sm text-amber-100 hover:bg-white/15 disabled:opacity-50"
+        >
+          <Mic className="h-4 w-4" aria-hidden="true" />
+          {loading ? 'Mendekripsi suara...' : 'Muat pesan suara'}
+        </button>
+      )}
+      <div className="mt-1 text-[11px] text-slate-300">
+        {formatDuration(message.voiceDurationSec ?? 0)} · terenkripsi
+      </div>
+      {error && <p role="alert" className="mt-1 text-xs text-red-300">{error}</p>}
+    </div>
+  );
+}
+
 export function ChatWorkspace({
   account,
   localFingerprint,
@@ -138,6 +228,7 @@ export function ChatWorkspace({
   onSelectConversation,
   onToggleFavorite,
   onSendMessage,
+  onDownloadAttachment,
   onCreateConversation,
   onTypingChange,
   typingByConv,
@@ -170,6 +261,8 @@ export function ChatWorkspace({
 
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
+  const [downloadingAttachmentId, setDownloadingAttachmentId] = useState<string | null>(null);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [inspectedMsgId, setInspectedMsgId] = useState<string | null>(null);
 
   // Voice recording state
@@ -195,6 +288,14 @@ export function ChatWorkspace({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+  const voiceBytesRef = useRef(0);
+  const voiceStartTimeRef = useRef(0);
+  const voiceConversationIdRef = useRef<string | null>(null);
+  const cancelVoiceRecordingRef = useRef(false);
+  const componentMountedRef = useRef(true);
 
   const filteredConversations = useMemo(
     () => filterConversations(conversations, { query: searchQuery, filter: filterKind }),
@@ -217,10 +318,31 @@ export function ChatWorkspace({
       return;
     }
     const timer = window.setInterval(() => {
-      setVoiceSec((s) => s + 1);
+      setVoiceSec((seconds) => Math.min(seconds + 1, MAX_VOICE_DURATION_SECONDS));
     }, 1000);
     return () => window.clearInterval(timer);
   }, [recordingVoice]);
+
+  useEffect(() => {
+    if (
+      recordingVoice &&
+      voiceSec >= MAX_VOICE_DURATION_SECONDS &&
+      mediaRecorderRef.current?.state === 'recording'
+    ) {
+      mediaRecorderRef.current.stop();
+    }
+  }, [recordingVoice, voiceSec]);
+
+  useEffect(() => {
+    componentMountedRef.current = true;
+    return () => {
+      componentMountedRef.current = false;
+      cancelVoiceRecordingRef.current = true;
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== 'inactive') recorder.stop();
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    };
+  }, []);
 
   useEffect(() => {
     if (!showSafetyModal || !activeConv) return;
@@ -269,30 +391,211 @@ export function ChatWorkspace({
     }
   };
 
-  const handleStopAndSendVoice = async () => {
-    if (!activeConv) return;
-    const duration = Math.max(1, voiceSec);
+  const handleStartVoiceRecording = async () => {
+    if (!activeConv || recordingVoice || sending) return;
+    setAttachmentError(null);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setAttachmentError('Browser ini tidak mendukung perekaman suara.');
+      return;
+    }
+
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!componentMountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      mediaStreamRef.current = stream;
+      const supportedMimeType = [
+        'audio/webm;codecs=opus',
+        'audio/ogg;codecs=opus',
+        'audio/mp4',
+      ].find((mimeType) => MediaRecorder.isTypeSupported(mimeType));
+      const recorder = new MediaRecorder(stream, {
+        ...(supportedMimeType ? { mimeType: supportedMimeType } : {}),
+        audioBitsPerSecond: VOICE_RECORDING_BITRATE,
+      });
+      voiceChunksRef.current = [];
+      voiceBytesRef.current = 0;
+      voiceStartTimeRef.current = Date.now();
+      voiceConversationIdRef.current = activeConv.id;
+      cancelVoiceRecordingRef.current = false;
+      mediaRecorderRef.current = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size === 0) return;
+        if (voiceBytesRef.current + event.data.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
+          cancelVoiceRecordingRef.current = true;
+          if (componentMountedRef.current) {
+            setAttachmentError('Rekaman mencapai batas lampiran 1 MiB dan dihentikan.');
+          }
+          if (recorder.state === 'recording') recorder.stop();
+          return;
+        }
+        voiceBytesRef.current += event.data.size;
+        voiceChunksRef.current.push(event.data);
+      };
+      recorder.onerror = () => {
+        cancelVoiceRecordingRef.current = true;
+        if (componentMountedRef.current) {
+          setAttachmentError('Perekaman suara terhenti karena kesalahan.');
+        }
+        if (recorder.state !== 'inactive') recorder.stop();
+      };
+      recorder.onstop = () => {
+        const chunks = voiceChunksRef.current;
+        const canceled = cancelVoiceRecordingRef.current;
+        const conversationId = voiceConversationIdRef.current;
+        const duration = Math.max(
+          1,
+          Math.min(
+            MAX_VOICE_DURATION_SECONDS,
+            Math.round((Date.now() - voiceStartTimeRef.current) / 1000)
+          )
+        );
+        voiceChunksRef.current = [];
+        voiceBytesRef.current = 0;
+        voiceConversationIdRef.current = null;
+        mediaRecorderRef.current = null;
+        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        cancelVoiceRecordingRef.current = false;
+        if (componentMountedRef.current) setRecordingVoice(false);
+        if (canceled) return;
+
+        const recorded = new Blob(chunks, {
+          type: recorder.mimeType || chunks[0]?.type || 'audio/webm',
+        });
+        if (!recorded.size || !conversationId) {
+          setAttachmentError('Rekaman suara kosong atau tidak dapat diproses.');
+          return;
+        }
+        if (recorded.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
+          setAttachmentError('Rekaman melebihi batas lampiran 1 MiB.');
+          return;
+        }
+
+        const mimeType = recorded.type.split(';', 1)[0] || 'audio/webm';
+        const extension =
+          mimeType === 'audio/ogg' ? 'ogg' : mimeType === 'audio/mp4' ? 'm4a' : 'webm';
+        const file = new File([recorded], `voice-${Date.now()}.${extension}`, {
+          type: mimeType,
+        });
+        setSending(true);
+        void onSendMessage({
+          conversationId,
+          plaintext: '',
+          kind: 'voice',
+          voiceDurationSec: duration,
+          attachment: file,
+        })
+          .catch((error: unknown) => {
+            console.error('Failed to send encrypted voice message:', error);
+            if (componentMountedRef.current) {
+              setAttachmentError(
+                error instanceof Error ? error.message : 'Pesan suara gagal dikirim.'
+              );
+            }
+          })
+          .finally(() => {
+            if (componentMountedRef.current) setSending(false);
+          });
+      };
+      recorder.start(250);
+      setVoiceSec(0);
+      setRecordingVoice(true);
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+      mediaRecorderRef.current = null;
+      if (!componentMountedRef.current) return;
+      console.error('Failed to start voice recording:', error);
+      setAttachmentError(
+        error instanceof Error ? error.message : 'Tidak dapat memulai perekaman suara.'
+      );
+    }
+  };
+
+  const handleStopAndSendVoice = () => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder?.state === 'recording') recorder.stop();
+  };
+
+  const handleCancelVoiceRecording = () => {
+    cancelVoiceRecordingRef.current = true;
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+      return;
+    }
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+    mediaRecorderRef.current = null;
+    voiceChunksRef.current = [];
+    voiceBytesRef.current = 0;
+    voiceConversationIdRef.current = null;
+    cancelVoiceRecordingRef.current = false;
     setRecordingVoice(false);
-    await onSendMessage({
-      conversationId: activeConv.id,
-      plaintext: `Pesan suara terenkripsi Opus (${formatDuration(duration)})`,
-      kind: 'voice',
-      voiceDurationSec: duration,
-    });
   };
 
   const handleAttachFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !activeConv) return;
+    if (file.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
+      setAttachmentError('Ukuran lampiran maksimal 1 MiB.');
+      e.target.value = '';
+      return;
+    }
     const sizeKb = Math.max(1, Math.round(file.size / 1024));
-    await onSendMessage({
-      conversationId: activeConv.id,
-      plaintext: `Berkas terenkripsi AES-256-GCM: ${file.name} (${sizeKb} KB)`,
-      kind: 'media',
-      mediaLabel: file.name,
-      mediaSizeKb: sizeKb,
-    });
-    e.target.value = '';
+    setAttachmentError(null);
+    setSending(true);
+    try {
+      await onSendMessage({
+        conversationId: activeConv.id,
+        plaintext: '',
+        kind: 'media',
+        mediaLabel: file.name,
+        mediaSizeKb: sizeKb,
+        attachment: file,
+      });
+    } catch (error) {
+      console.error('Failed to send encrypted chat attachment:', error);
+      setAttachmentError(
+        error instanceof Error ? error.message : 'Lampiran gagal dikirim.'
+      );
+    } finally {
+      setSending(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleDownloadAttachment = async (message: ChatMessage) => {
+    if (!activeConv || !message.mediaAttachment || downloadingAttachmentId) return;
+    setAttachmentError(null);
+    setDownloadingAttachmentId(message.id);
+    try {
+      const blob = await onDownloadAttachment({
+        conversationId: activeConv.id,
+        messageId: message.id,
+        senderUid: message.senderId,
+        attachment: message.mediaAttachment,
+      });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = message.mediaAttachment.fileName;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (error) {
+      console.error('Failed to download encrypted chat attachment:', error);
+      setAttachmentError(
+        error instanceof Error ? error.message : 'Lampiran gagal diunduh.'
+      );
+    } finally {
+      setDownloadingAttachmentId(null);
+    }
   };
 
   const handleSendProductCard = async (prod: BusinessProduct) => {
@@ -848,6 +1151,32 @@ export function ChatWorkspace({
                             {formatIdr(msg.product.priceIdr)}
                           </div>
                         </div>
+                      ) : msg.kind === 'voice' && msg.mediaAttachment ? (
+                        <EncryptedVoiceNote
+                          message={msg}
+                          onDownloadAttachment={onDownloadAttachment}
+                        />
+                      ) : msg.kind === 'media' && msg.mediaAttachment ? (
+                        <div className="flex items-center gap-3 py-1">
+                          <Paperclip className="w-4 h-4 shrink-0 text-[#FDBA74]" aria-hidden="true" />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm break-all">{msg.mediaAttachment.fileName}</div>
+                            <div className="text-[11px] text-slate-300">
+                              {Math.max(1, Math.round(msg.mediaAttachment.sizeBytes / 1024))} KB ·
+                              terenkripsi
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadAttachment(msg)}
+                            disabled={downloadingAttachmentId !== null}
+                            aria-label={`Unduh ${msg.mediaAttachment.fileName}`}
+                            className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-amber-100 hover:bg-white/15 disabled:opacity-50"
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            {downloadingAttachmentId === msg.id ? 'Mengunduh...' : 'Unduh'}
+                          </button>
+                        </div>
                       ) : msg.kind === 'voice' ? (
                         <div className="flex items-center gap-3 py-1">
                           <Mic className="w-4 h-4 shrink-0 text-[#FDBA74]" aria-hidden="true" />
@@ -973,20 +1302,29 @@ export function ChatWorkspace({
                 ref={fileInputRef}
                 type="file"
                 onChange={handleAttachFile}
+                disabled={sending}
                 className="hidden"
                 aria-label="Unggah berkas media terenkripsi"
               />
+              {attachmentError && (
+                <p role="alert" className="mb-2 text-xs text-red-300">
+                  {attachmentError}
+                </p>
+              )}
 
               {recordingVoice ? (
                 <div className="flex items-center justify-between gap-3 px-4 py-2 bg-[#102A54]/92 border border-amber-200/20 rounded-full">
                   <div className="flex items-center gap-2 text-xs font-mono text-white tabular-nums">
                     <Mic className="w-4 h-4 text-red-400" aria-hidden="true" />
-                    <span>Merekam Pesan Suara Opus... {formatDuration(voiceSec)}</span>
+                    <span>
+                      Merekam pesan suara... {formatDuration(voiceSec)} /{' '}
+                      {formatDuration(MAX_VOICE_DURATION_SECONDS)}
+                    </span>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setRecordingVoice(false)}
+                      onClick={handleCancelVoiceRecording}
                       className="px-3 py-1.5 text-xs font-medium text-stone-200 bg-white/10 rounded-full hover:bg-white/15 cursor-pointer"
                     >
                       Batal
@@ -1006,7 +1344,8 @@ export function ChatWorkspace({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    aria-label="Lampirkan berkas terenkripsi"
+                    aria-label="Lampirkan berkas terenkripsi, maksimal 1 MiB"
+                    title="Maksimal 1 MiB; isi file dienkripsi sebelum disimpan"
                     className="p-2 text-slate-300 hover:text-white hover:bg-white/10 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <Paperclip className="w-4 h-4" />
@@ -1044,9 +1383,10 @@ export function ChatWorkspace({
 
                   <button
                     type="button"
-                    onClick={() => setRecordingVoice(true)}
+                    onClick={() => void handleStartVoiceRecording()}
+                    disabled={sending}
                     aria-label="Rekam pesan suara"
-                    className="p-2 text-slate-300 hover:text-white hover:bg-white/10 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
+                    className="p-2 text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-40 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <Mic className="w-4 h-4" />
                   </button>

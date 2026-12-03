@@ -7,6 +7,7 @@ import { createAkuAiApi } from './src/server/akuAiApi.ts';
 import { createMeteredGroupCallApi } from './src/server/meteredGroupCallApi.ts';
 import { createLiveKitCallApi } from './src/server/liveKitCallApi.ts';
 import { createTurnCredentialsApi } from './src/server/turnCredentialsApi.ts';
+import { createWebPushApi } from './src/server/webPushApi.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,6 +20,7 @@ async function startServer() {
   app.use(createLiveKitCallApi());
   app.use(createMeteredGroupCallApi());
   app.use(createTurnCredentialsApi());
+  app.use(createWebPushApi());
   app.all('/api/*', (_req, res) => {
     res.status(404).json({ error: 'Endpoint API tidak tersedia.' });
   });

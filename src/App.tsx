@@ -257,16 +257,22 @@ export default function App() {
       voiceDurationSec?: number;
       mediaLabel?: string;
       mediaSizeKb?: number;
+      attachment?: File;
       product?: ChatMessage['product'];
     }) => {
-      await cloud.sendMessage({
+      const result = await cloud.sendMessage({
         conversationId: params.conversationId,
         plaintext: params.plaintext,
         kind: params.kind,
         voiceDurationSec: params.voiceDurationSec,
         mediaLabel: params.mediaLabel,
         mediaSizeKb: params.mediaSizeKb,
+        attachment: params.attachment,
       });
+      if (result.notificationError) {
+        setCloudBannerNotice(result.notificationError);
+        window.setTimeout(() => setCloudBannerNotice(null), 8000);
+      }
     },
     [cloud.sendMessage]
   );
@@ -1136,6 +1142,7 @@ export default function App() {
             activeConvId={activeConvId}
             onSelectConversation={handleSelectConversation}
             onSendMessage={handleSendMessage}
+            onDownloadAttachment={cloud.downloadAttachment}
             onCreateConversation={handleCreateConversation}
             onTypingChange={handleTypingChange}
             typingByConv={effectiveTypingByConv}
@@ -1260,6 +1267,11 @@ export default function App() {
             onPreviewBackdrop={setBackdropPreview}
             onOpenSecurityTab={() => setActiveTab('security')}
             onSignOut={cloud.signOutUser}
+            webPushEnabled={cloud.webPushEnabled}
+            webPushPermission={cloud.webPushPermission}
+            webPushError={cloud.webPushError}
+            onEnableWebPush={cloud.enableWebPush}
+            onDisableWebPush={cloud.disableWebPush}
             onSaveSettings={async (params) => {
               const result = await cloud.saveSettings(params);
               setBackdropPreview(null);

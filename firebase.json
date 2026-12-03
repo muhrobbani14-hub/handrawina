@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-remixaegismsgdok-6c41d317-79e2-4321-b78d-8095015fda1a",
+      "database": "(default)",
       "rules": "firestore.rules"
     }
   ]

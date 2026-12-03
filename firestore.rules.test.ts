@@ -204,6 +204,20 @@ test('Encrypted messages allow only the validated E2EE envelope fields', () => {
   );
 });
 
+test('Encrypted attachment chunks are bounded and tied to authorized media or voice message senders', () => {
+  const rules = readRules();
+  const chunkRules = rules.match(
+    /match \/attachmentChunks\/\{chunkId\}[\s\S]*?(?=\n        \})/
+  )?.[0];
+  assert.ok(chunkRules);
+  assert.match(chunkRules, /chunkId in \['chunk_0', 'chunk_1', 'chunk_2', 'chunk_3', 'chunk_4'\]/);
+  assert.match(chunkRules, /isNonEmptyStr\(request\.resource\.data\.ciphertextBase64, 350000\)/);
+  assert.match(chunkRules, /getAfter\([\s\S]*?\.data\.senderId == request\.auth\.uid/);
+  assert.match(chunkRules, /getAfter\([\s\S]*?\.data\.kind in \['media', 'voice'\]/);
+  assert.match(chunkRules, /request\.auth\.uid in get\([\s\S]*?\/messages\/\$\(messageId\)\)\.data\.participantIds/);
+  assert.match(chunkRules, /allow update, delete: if false/);
+});
+
 test('User directory only exposes minimal profile data with bounded queries and private visibility', () => {
   const rules = readRules();
   assert.match(rules, /function isValidUserDirectoryEntry\(data\)[\s\S]*?'displayName', 'displayNameLower', 'initials'/);

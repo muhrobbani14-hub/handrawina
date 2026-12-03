@@ -15,6 +15,7 @@ import type {
   ChatMessage,
   Conversation,
   ConversationKind,
+  EncryptedMediaAttachment,
   PairedDevice,
   StatusAudience,
   StatusTheme,
@@ -41,6 +42,7 @@ import {
   createFirestoreStatus,
   deleteFirestoreStatus,
   deleteUserContact,
+  downloadFirestoreEncryptedAttachment,
   getCurrentContactKeyFingerprint,
   loadOrCreateUserIdentityKey,
   logFirestoreCall,
@@ -72,6 +74,14 @@ import {
   subscribeIncomingCalls,
   type IncomingCallNotification,
 } from '../services/webrtcSignaling';
+import {
+  hasSavedWebPushSubscription,
+  hasStoredWebPushSubscription,
+  isWebPushClientConfigured,
+  notifyWebPushRecipients,
+  registerWebPushNotifications,
+  unregisterWebPushNotifications,
+} from '../services/webPushNotifications';
 import type { JoinBarcodeMode, MintedJoinToken } from '../components/app/JoinBarcodeModal';
 
 export interface UnsavedPeerInfo {
@@ -104,6 +114,11 @@ export interface FirebaseHandrawinaState {
   calls: CallRecord[];
   typingByConv: Record<string, string | null>;
   incomingCall: IncomingCallNotification | null;
+  webPushEnabled: boolean;
+  webPushPermission: NotificationPermission | 'unsupported';
+  webPushError: string | null;
+  enableWebPush: () => Promise<void>;
+  disableWebPush: () => Promise<void>;
   dismissIncomingCall: () => void;
   rejectIncomingCall: () => Promise<{ ok: boolean; error?: string }>;
   signInPhone: (params: { phoneInput: string; countryCode: string; pin: string }) => Promise<boolean>;
@@ -163,7 +178,14 @@ export interface FirebaseHandrawinaState {
     voiceDurationSec?: number;
     mediaLabel?: string;
     mediaSizeKb?: number;
-  }) => Promise<void>;
+    attachment?: File;
+  }) => Promise<{ notificationError?: string }>;
+  downloadAttachment: (params: {
+    conversationId: string;
+    messageId: string;
+    senderUid: string;
+    attachment: EncryptedMediaAttachment;
+  }) => Promise<Blob>;
   createConversation: (params: {
     name: string;
     kind: ConversationKind;
@@ -210,6 +232,15 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
   const [calls, setCalls] = useState<CallRecord[]>([]);
   const [incomingCall, setIncomingCall] = useState<IncomingCallNotification | null>(null);
   const dismissedCallRoomRef = useRef<string | null>(null);
+  const [webPushEnabled, setWebPushEnabled] = useState(false);
+  const [webPushPermission, setWebPushPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported'
+  );
+  const [webPushError, setWebPushError] = useState<string | null>(null);
 
   // Startup Firestore connectivity test (required by Firebase skill)
   useEffect(() => {
@@ -236,6 +267,45 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     });
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!firebaseUser) {
+      setWebPushEnabled(false);
+      setWebPushError(null);
+      return;
+    }
+
+    setWebPushPermission(
+      typeof window !== 'undefined' && 'Notification' in window
+        ? Notification.permission
+        : 'unsupported'
+    );
+    if (!hasSavedWebPushSubscription()) {
+      setWebPushEnabled(false);
+      return;
+    }
+
+    void registerWebPushNotifications()
+      .then(() => {
+        if (active) {
+          setWebPushEnabled(true);
+          setWebPushError(null);
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setWebPushEnabled(false);
+          setWebPushError(
+            error instanceof Error ? error.message : 'Notifikasi perangkat gagal disiapkan.'
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser]);
 
   // Bootstrap user profile, phoneDirectory, ECDH keypair, and Firestore listeners once authenticated
   useEffect(() => {
@@ -474,7 +544,51 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
   }, []);
 
   const signOutUser = useCallback(async () => {
+    if (webPushEnabled || hasStoredWebPushSubscription()) {
+      try {
+        await unregisterWebPushNotifications();
+      } catch (error) {
+        console.error('Unable to unregister web push before signing out:', error);
+      }
+    }
     await signOutHandrawina();
+  }, [webPushEnabled]);
+
+  const enableWebPush = useCallback(async () => {
+    setWebPushError(null);
+    try {
+      await registerWebPushNotifications({ requestPermission: true });
+      setWebPushEnabled(true);
+      setWebPushPermission(Notification.permission);
+    } catch (error) {
+      setWebPushPermission(
+        typeof window !== 'undefined' && 'Notification' in window
+          ? Notification.permission
+          : 'unsupported'
+      );
+      setWebPushError(
+        error instanceof Error ? error.message : 'Notifikasi perangkat gagal diaktifkan.'
+      );
+      throw error;
+    }
+  }, []);
+
+  const disableWebPush = useCallback(async () => {
+    setWebPushError(null);
+    try {
+      await unregisterWebPushNotifications();
+      setWebPushEnabled(false);
+      setWebPushPermission(
+        typeof window !== 'undefined' && 'Notification' in window
+          ? Notification.permission
+          : 'unsupported'
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Notifikasi perangkat gagal dinonaktifkan.';
+      setWebPushError(message);
+      throw error;
+    }
   }, []);
 
   const lookupPhone = useCallback(
@@ -706,12 +820,13 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       voiceDurationSec?: number;
       mediaLabel?: string;
       mediaSizeKb?: number;
+      attachment?: File;
     }) => {
-      if (!firebaseUser || !identityKey) return;
+       if (!firebaseUser || !identityKey) return {};
       const conv = rawConversations.find((c) => c.id === params.conversationId);
-      if (!conv) return;
+       if (!conv) return {};
       const currentMsgs = messagesByConv[conv.id] ?? [];
-      await sendFirestoreEncryptedMessage({
+      const messageId = await sendFirestoreEncryptedMessage({
         conversation: conv,
         senderUid: firebaseUser.uid,
         senderName: displayName || firebaseUser.displayName || 'Pengguna Handrawina',
@@ -721,10 +836,36 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         voiceDurationSec: params.voiceDurationSec,
         mediaLabel: params.mediaLabel,
         mediaSizeKb: params.mediaSizeKb,
+        attachment: params.attachment,
         ratchetStep: currentMsgs.length + 1,
       });
+      if (!messageId) return {};
+      if (!isWebPushClientConfigured()) return {};
+      try {
+        await notifyWebPushRecipients({
+          conversationId: conv.id,
+          messageId,
+        });
+        return {};
+      } catch (error) {
+        console.error('Message was sent but its push notification failed:', error);
+        return {
+          notificationError:
+            'Pesan terkirim, tetapi notifikasi penerima tidak terkirim. Periksa konfigurasi layanan notifikasi.',
+        };
+      }
     },
     [firebaseUser, identityKey, rawConversations, messagesByConv, displayName]
+  );
+
+  const downloadAttachment = useCallback(
+    (params: {
+      conversationId: string;
+      messageId: string;
+      senderUid: string;
+      attachment: EncryptedMediaAttachment;
+    }) => downloadFirestoreEncryptedAttachment(params),
+    []
   );
 
   const createConversation = useCallback(
@@ -908,6 +1049,11 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     calls,
     typingByConv,
     incomingCall,
+    webPushEnabled,
+    webPushPermission,
+    webPushError,
+    enableWebPush,
+    disableWebPush,
     dismissIncomingCall,
     rejectIncomingCall,
     signInPhone,
@@ -927,6 +1073,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     mintQrToken,
     redeemQrCode,
     sendMessage,
+    downloadAttachment,
     createConversation,
     setTyping,
     markConversationRead,

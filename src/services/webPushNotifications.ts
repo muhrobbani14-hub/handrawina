@@ -1,0 +1,250 @@
+import { auth } from '../firebase';
+
+interface WebPushSubscriptionData {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+}
+
+const SAVED_SUBSCRIPTION_KEY = 'handrawina-web-push-subscription';
+const SAVED_FCM_TOKEN_KEY = 'handrawina-web-push-token';
+const SAVED_UID_KEY = 'handrawina-web-push-uid';
+const VAPID_PUBLIC_KEY = import.meta.env.VITE_WEB_PUSH_PUBLIC_KEY?.trim() ?? '';
+
+export function isWebPushClientConfigured(): boolean {
+  return VAPID_PUBLIC_KEY.length > 0;
+}
+
+function decodeVapidPublicKey(value: string): ArrayBuffer {
+  const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+  const binary = atob(padded);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return buffer;
+}
+
+function normalizeBase64Url(value: string): string {
+  return value
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function encodeApplicationServerKey(value: ArrayBuffer): string {
+  const bytes = new Uint8Array(value);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function getSubscriptionData(subscription: PushSubscription): WebPushSubscriptionData {
+  const data = subscription.toJSON();
+  const p256dh = data.keys?.p256dh;
+  const authKey = data.keys?.auth;
+  if (!subscription.endpoint || !p256dh || !authKey) {
+    throw new Error('Browser tidak menghasilkan data langganan Web Push yang lengkap.');
+  }
+  return {
+    endpoint: subscription.endpoint,
+    keys: { p256dh, auth: authKey },
+  };
+}
+
+async function postPushRequest(
+  path: string,
+  body: Record<string, unknown>
+): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Masuk terlebih dahulu untuk mengatur notifikasi.');
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${await user.getIdToken()}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  const responseText = await response.text();
+  let payload: { error?: unknown } = {};
+  if (responseText) {
+    try {
+      payload = JSON.parse(responseText) as { error?: unknown };
+    } catch {
+      if (!response.ok) throw new Error('Server notifikasi mengembalikan respons yang tidak valid.');
+    }
+  }
+  if (!response.ok) {
+    const message = typeof payload.error === 'string' ? payload.error : 'Permintaan notifikasi gagal.';
+    throw new Error(message);
+  }
+}
+
+function readSavedSubscription(): unknown | null {
+  const saved = localStorage.getItem(SAVED_SUBSCRIPTION_KEY);
+  if (!saved) return null;
+  try {
+    return JSON.parse(saved) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+export async function registerWebPushNotifications(options: {
+  requestPermission?: boolean;
+} = {}): Promise<void> {
+  if (typeof window === 'undefined' || !('Notification' in window)) {
+    throw new Error('Browser ini tidak mendukung notifikasi.');
+  }
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    throw new Error('Browser ini tidak mendukung Web Push.');
+  }
+  if (!VAPID_PUBLIC_KEY) {
+    throw new Error('Kunci publik Web Push belum dikonfigurasi pada VITE_WEB_PUSH_PUBLIC_KEY.');
+  }
+
+  const permission = Notification.permission === 'granted'
+    ? 'granted'
+    : options.requestPermission
+      ? await Notification.requestPermission()
+      : Notification.permission;
+  if (permission !== 'granted') {
+    throw new Error('Izin notifikasi belum diberikan di browser.');
+  }
+
+  const applicationServerKey = decodeVapidPublicKey(VAPID_PUBLIC_KEY);
+  const serviceWorkerRegistration = await navigator.serviceWorker.register(
+    '/service-worker.js',
+    { scope: '/' }
+  );
+  await navigator.serviceWorker.ready;
+
+  let subscription = await serviceWorkerRegistration.pushManager.getSubscription();
+  let outdatedSubscriptionData: WebPushSubscriptionData | null = null;
+  if (
+    subscription &&
+    (!subscription.options.applicationServerKey ||
+      encodeApplicationServerKey(subscription.options.applicationServerKey) !==
+        normalizeBase64Url(VAPID_PUBLIC_KEY))
+  ) {
+    outdatedSubscriptionData = getSubscriptionData(subscription);
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+  if (!subscription) {
+    subscription = await serviceWorkerRegistration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey,
+    });
+  }
+
+  const subscriptionData = getSubscriptionData(subscription);
+  await postPushRequest('/api/push/register', { subscription: subscriptionData });
+  localStorage.setItem(SAVED_SUBSCRIPTION_KEY, JSON.stringify(subscriptionData));
+  localStorage.setItem(SAVED_UID_KEY, auth.currentUser?.uid ?? '');
+
+  if (outdatedSubscriptionData) {
+    try {
+      await postPushRequest('/api/push/unregister', {
+        subscription: outdatedSubscriptionData,
+      });
+    } catch (error) {
+      console.error('Unable to remove the previous Web Push subscription:', error);
+    }
+  }
+  const legacyToken = localStorage.getItem(SAVED_FCM_TOKEN_KEY);
+  if (legacyToken) {
+    try {
+      await postPushRequest('/api/push/unregister', { token: legacyToken });
+      localStorage.removeItem(SAVED_FCM_TOKEN_KEY);
+    } catch (error) {
+      console.error('Unable to remove the previous FCM token:', error);
+    }
+  }
+}
+
+export async function unregisterWebPushNotifications(): Promise<void> {
+  let unregisterError: unknown;
+  const subscriptionData = readSavedSubscription();
+  const legacyToken = localStorage.getItem(SAVED_FCM_TOKEN_KEY);
+  let browserSubscription: PushSubscription | null = null;
+
+  try {
+    const registration = await navigator.serviceWorker.getRegistration('/');
+    browserSubscription = (await registration?.pushManager.getSubscription()) ?? null;
+  } catch (error) {
+    unregisterError = error;
+  }
+
+  let activeSubscriptionData = subscriptionData;
+  if (browserSubscription) {
+    try {
+      activeSubscriptionData = getSubscriptionData(browserSubscription);
+    } catch (error) {
+      unregisterError ??= error;
+    }
+  }
+  if (activeSubscriptionData) {
+    try {
+      await postPushRequest('/api/push/unregister', {
+        subscription: activeSubscriptionData,
+      });
+    } catch (error) {
+      unregisterError ??= error;
+    }
+  }
+  if (legacyToken) {
+    try {
+      await postPushRequest('/api/push/unregister', { token: legacyToken });
+    } catch (error) {
+      unregisterError ??= error;
+    }
+  }
+
+  if (browserSubscription) {
+    try {
+      await browserSubscription.unsubscribe();
+    } catch (error) {
+      unregisterError ??= error;
+    }
+  }
+
+  localStorage.removeItem(SAVED_SUBSCRIPTION_KEY);
+  localStorage.removeItem(SAVED_FCM_TOKEN_KEY);
+  localStorage.removeItem(SAVED_UID_KEY);
+  if (unregisterError) {
+    throw unregisterError instanceof Error
+      ? unregisterError
+      : new Error('Langganan notifikasi tidak berhasil dihapus sepenuhnya.');
+  }
+}
+
+export async function notifyWebPushRecipients(params: {
+  conversationId: string;
+  messageId: string;
+}): Promise<void> {
+  await postPushRequest('/api/push/notify-message', params);
+}
+
+export function hasSavedWebPushSubscription(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    Notification.permission === 'granted' &&
+    Boolean(localStorage.getItem(SAVED_SUBSCRIPTION_KEY)) &&
+    localStorage.getItem(SAVED_UID_KEY) === auth.currentUser?.uid
+  );
+}
+
+export function hasStoredWebPushSubscription(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    (Boolean(localStorage.getItem(SAVED_SUBSCRIPTION_KEY)) ||
+      Boolean(localStorage.getItem(SAVED_FCM_TOKEN_KEY)))
+  );
+}

@@ -55,6 +55,66 @@ export function bytesToHex(bytes: Uint8Array): string {
     .join('');
 }
 
+export async function encryptMediaAttachment(params: {
+  plaintext: Uint8Array;
+  aad: string;
+}): Promise<{ ciphertext: Uint8Array; fileKeyBase64: string; ivBase64: string }> {
+  const subtle = getSubtle();
+  const keyBytes = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  const key = await subtle.importKey(
+    'raw',
+    keyBytes,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt']
+  );
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv,
+      additionalData: textEncoder.encode(params.aad),
+    },
+    key,
+    params.plaintext as BufferSource
+  );
+  return {
+    ciphertext: new Uint8Array(encrypted),
+    fileKeyBase64: bytesToBase64(keyBytes),
+    ivBase64: bytesToBase64(iv),
+  };
+}
+
+export async function decryptMediaAttachment(params: {
+  ciphertext: Uint8Array;
+  fileKeyBase64: string;
+  ivBase64: string;
+  aad: string;
+}): Promise<Uint8Array> {
+  const keyBytes = base64ToBytes(params.fileKeyBase64);
+  const iv = base64ToBytes(params.ivBase64);
+  if (keyBytes.byteLength !== 32 || iv.byteLength !== 12 || params.ciphertext.byteLength < 16) {
+    throw new Error('Metadata atau ciphertext lampiran tidak valid.');
+  }
+  const key = await getSubtle().importKey(
+    'raw',
+    keyBytes as BufferSource,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt']
+  );
+  const decrypted = await getSubtle().decrypt(
+    {
+      name: 'AES-GCM',
+      iv: iv as BufferSource,
+      additionalData: textEncoder.encode(params.aad),
+    },
+    key,
+    params.ciphertext as BufferSource
+  );
+  return new Uint8Array(decrypted);
+}
+
 export interface IdentityKeyBundle {
   keyPair: CryptoKeyPair;
   publicKeyJwk: JsonWebKey;

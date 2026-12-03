@@ -34,6 +34,17 @@ export interface ProductAttachment {
   description: string;
 }
 
+export interface EncryptedMediaAttachment {
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  fileKeyBase64: string;
+  ivBase64: string;
+  chunkCount: number;
+}
+
+export const MAX_CHAT_ATTACHMENT_SIZE_BYTES = 1024 * 1024;
+
 export interface ChatMessage {
   id: string;
   conversationId: string;
@@ -47,6 +58,7 @@ export interface ChatMessage {
   voiceDurationSec?: number;
   mediaLabel?: string;
   mediaSizeKb?: number;
+  mediaAttachment?: EncryptedMediaAttachment;
   product?: ProductAttachment;
   envelope?: EncryptedEnvelope;
   timestamp: string;

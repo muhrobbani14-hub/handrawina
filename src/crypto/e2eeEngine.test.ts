@@ -5,10 +5,12 @@ import {
   decryptCloudBackup,
   decryptE2eePayload,
   decryptE2eePayloadForRecipient,
+  decryptMediaAttachment,
   deriveSessionAesKey,
   encryptCloudBackup,
   encryptE2eePayloadForRecipients,
   encryptE2eePayload,
+  encryptMediaAttachment,
   generate64DigitRecoveryKey,
   generateEcdhKeyBundle,
 } from './e2eeEngine';
@@ -169,4 +171,34 @@ test('cloud backup PBKDF2 + AES-256-GCM round-trip and 64-digit recovery key for
   assert.equal(restored, snapshot);
 
   await assert.rejects(() => decryptCloudBackup(encrypted, 'KataSandiSalah'));
+});
+
+test('media attachments are authenticated and decrypt only with their original key and context', async () => {
+  const plaintext = new TextEncoder().encode('private attachment bytes');
+  const aad = 'conversation_1:attachment:message_1:sender:alice:v1';
+  const encrypted = await encryptMediaAttachment({ plaintext, aad });
+  const decrypted = await decryptMediaAttachment({
+    ciphertext: encrypted.ciphertext,
+    fileKeyBase64: encrypted.fileKeyBase64,
+    ivBase64: encrypted.ivBase64,
+    aad,
+  });
+
+  assert.deepEqual(decrypted, plaintext);
+  await assert.rejects(() =>
+    decryptMediaAttachment({
+      ciphertext: encrypted.ciphertext,
+      fileKeyBase64: encrypted.fileKeyBase64,
+      ivBase64: encrypted.ivBase64,
+      aad: `${aad}:changed`,
+    })
+  );
+  await assert.rejects(() =>
+    decryptMediaAttachment({
+      ciphertext: encrypted.ciphertext,
+      fileKeyBase64: encrypted.fileKeyBase64.slice(0, -4) + 'AAAA',
+      ivBase64: encrypted.ivBase64,
+      aad,
+    })
+  );
 });

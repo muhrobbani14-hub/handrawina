@@ -1222,6 +1222,29 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
         allow delete: if false;
+
+        match /attachmentChunks/{chunkId} {
+          allow get, list: if isSignedIn()
+            && isValidId(convId)
+            && isValidId(messageId)
+            && chunkId in ['chunk_0', 'chunk_1', 'chunk_2', 'chunk_3', 'chunk_4']
+            && exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
+            && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
+            && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+          allow create: if isVerifiedUser()
+            && isValidId(convId)
+            && isValidId(messageId)
+            && chunkId in ['chunk_0', 'chunk_1', 'chunk_2', 'chunk_3', 'chunk_4']
+            && request.resource.data.keys().hasOnly(['ciphertextBase64'])
+            && isNonEmptyStr(request.resource.data.ciphertextBase64, 350000)
+            && !exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
+            && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.senderId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.kind in ['media', 'voice']
+            && request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
+            && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
+              == get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+          allow update, delete: if false;
+        }
       }
     }
 

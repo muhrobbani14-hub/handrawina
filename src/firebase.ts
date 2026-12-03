@@ -19,7 +19,7 @@ import {
 } from './utils/phoneAuthAndContacts';
 import { hasVerifiedCallIdentity } from './utils/callAuthorization';
 
-const app = initializeApp(firebaseConfig);
+export const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();

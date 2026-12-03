@@ -6,7 +6,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { createLiveKitCallKeyEnvelope } from './src/crypto/liveKitCallKey';
 
 const projectId = 'demo-handrawina-calls';
@@ -26,6 +26,187 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
     firestore: {
       rules: readFileSync('firestore.rules', 'utf8'),
     },
+  });
+
+  test('Firestore Rules authorize encrypted attachment chunks only for conversation members and sender', async (t) => {
+    const environment = await initializeTestEnvironment({
+      projectId,
+      firestore: {
+        rules: readFileSync('firestore.rules', 'utf8'),
+      },
+    });
+    t.after(() => environment.cleanup());
+
+    const conversationId = 'conversation_media_test';
+    const messageId = 'message_media_test';
+    const senderUid = 'media_sender';
+    const recipientUid = 'media_recipient';
+    const outsiderUid = 'media_outsider';
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), 'conversations', conversationId), {
+        participantIds: [senderUid, recipientUid],
+      });
+    });
+
+    const senderDb = environment
+      .authenticatedContext(senderUid, { email_verified: true })
+      .firestore();
+    const message = {
+      id: messageId,
+      conversationId,
+      senderId: senderUid,
+      senderName: 'Sender',
+      senderDeviceId: 'dev_primary_web',
+      participantIds: [senderUid, recipientUid],
+      kind: 'media',
+      plaintext: '',
+      cipherAlgorithm: 'AES-256-GCM',
+      cipherProtocol: 'ECDH-ES+A256GCM',
+      cipherIvBase64: 'AAAAAAAAAAAAAAAA',
+      ciphertextBase64: 'YQ==',
+      cipherAad: `${conversationId}:message:${messageId}:sender:${senderUid}:v2`,
+      ratchetStep: 1,
+      encryptionMode: 'ecdh-p256',
+      voiceDurationSec: 0,
+      mediaLabel: '',
+      mediaSizeKb: 0,
+      status: 'sent',
+      timestampLabel: '12:00',
+      clientTimestampMs: Date.now(),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      encryptionVersion: 2,
+      keyEnvelopes: [
+        {
+          recipientUid: senderUid,
+          ephemeralPublicKeyJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' },
+          ivBase64: 'AAAAAAAAAAAAAAAA',
+          ciphertextBase64: 'YQ==',
+        },
+        {
+          recipientUid,
+          ephemeralPublicKeyJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' },
+          ivBase64: 'AAAAAAAAAAAAAAAA',
+          ciphertextBase64: 'YQ==',
+        },
+      ],
+    };
+    const messageRef = doc(senderDb, 'conversations', conversationId, 'messages', messageId);
+    const senderChunkRef = doc(
+      senderDb,
+      'conversations',
+      conversationId,
+      'messages',
+      messageId,
+      'attachmentChunks',
+      'chunk_0'
+    );
+    const batch = writeBatch(senderDb);
+    batch.set(messageRef, message);
+    batch.set(senderChunkRef, { ciphertextBase64: 'Y2lwaGVy' });
+    await assertSucceeds(batch.commit());
+
+    const voiceMessageId = 'message_voice_test';
+    const voiceMessageRef = doc(
+      senderDb,
+      'conversations',
+      conversationId,
+      'messages',
+      voiceMessageId
+    );
+    const voiceChunkRef = doc(
+      senderDb,
+      'conversations',
+      conversationId,
+      'messages',
+      voiceMessageId,
+      'attachmentChunks',
+      'chunk_0'
+    );
+    const voiceBatch = writeBatch(senderDb);
+    voiceBatch.set(voiceMessageRef, {
+      ...message,
+      id: voiceMessageId,
+      kind: 'voice',
+    });
+    voiceBatch.set(voiceChunkRef, { ciphertextBase64: 'Y2lwaGVy' });
+    await assertSucceeds(voiceBatch.commit());
+
+    const recipientDb = environment
+      .authenticatedContext(recipientUid, { email_verified: true })
+      .firestore();
+    await assertSucceeds(
+      getDoc(
+        doc(
+          recipientDb,
+          'conversations',
+          conversationId,
+          'messages',
+          messageId,
+          'attachmentChunks',
+          'chunk_0'
+        )
+      )
+    );
+
+    const outsiderDb = environment
+      .authenticatedContext(outsiderUid, { email_verified: true })
+      .firestore();
+    await assertFails(
+      getDoc(
+        doc(
+          outsiderDb,
+          'conversations',
+          conversationId,
+          'messages',
+          messageId,
+          'attachmentChunks',
+          'chunk_0'
+        )
+      )
+    );
+    await assertFails(
+      setDoc(
+        doc(
+          recipientDb,
+          'conversations',
+          conversationId,
+          'messages',
+          messageId,
+          'attachmentChunks',
+          'chunk_1'
+        ),
+        { ciphertextBase64: 'Y2lwaGVy' }
+      )
+    );
+    await assertFails(
+      setDoc(
+        doc(
+          senderDb,
+          'conversations',
+          conversationId,
+          'messages',
+          messageId,
+          'attachmentChunks',
+          'chunk_3'
+        ),
+        { ciphertextBase64: 'Y2lwaGVy' }
+      )
+    );
+    await assertFails(
+      setDoc(
+        doc(
+          senderDb,
+          'conversations',
+          conversationId,
+          'messages',
+          messageId,
+          'attachmentChunks',
+          'chunk_2'
+        ),
+        { ciphertextBase64: 'A'.repeat(350001) }
+      )
+    );
   });
   t.after(() => environment.cleanup());
 

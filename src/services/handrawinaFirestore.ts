@@ -30,14 +30,20 @@ import type {
   StatusAudience,
   StatusTheme,
   StatusUpdate,
+  EncryptedMediaAttachment,
   WrappedContentKey,
 } from '../types/handrawina';
+import { MAX_CHAT_ATTACHMENT_SIZE_BYTES } from '../types/handrawina';
 import {
   decryptE2eePayloadForRecipient,
   decryptCloudBackup,
   decryptE2eePayload,
   deriveConversationKey,
   deriveSessionAesKey,
+  base64ToBytes,
+  bytesToBase64,
+  decryptMediaAttachment,
+  encryptMediaAttachment,
   encryptE2eePayloadForRecipients,
   encryptCloudBackup,
   generateEcdhKeyBundle,
@@ -94,6 +100,40 @@ export interface UserDirectoryPage {
 }
 
 const USER_DIRECTORY_PAGE_SIZE = 25;
+const ATTACHMENT_CHUNK_SIZE_BYTES = 256 * 1024;
+const MAX_ATTACHMENT_CHUNK_COUNT = 5;
+const MAX_ATTACHMENT_CHUNK_BASE64_LENGTH = 350_000;
+
+function isEncryptedMediaAttachment(value: unknown): value is EncryptedMediaAttachment {
+  if (!value || typeof value !== 'object') return false;
+  const attachment = value as Record<string, unknown>;
+  const expectedChunkCount =
+    typeof attachment.sizeBytes === 'number' && Number.isInteger(attachment.sizeBytes)
+      ? Math.ceil((attachment.sizeBytes + 16) / ATTACHMENT_CHUNK_SIZE_BYTES)
+      : 0;
+  return (
+    typeof attachment.fileName === 'string' &&
+    attachment.fileName.length > 0 &&
+    attachment.fileName.length <= 160 &&
+    !/[\\/\u0000-\u001f\u007f]/.test(attachment.fileName) &&
+    typeof attachment.contentType === 'string' &&
+    attachment.contentType.length > 0 &&
+    attachment.contentType.length <= 120 &&
+    typeof attachment.sizeBytes === 'number' &&
+    Number.isInteger(attachment.sizeBytes) &&
+    attachment.sizeBytes >= 0 &&
+    attachment.sizeBytes <= MAX_CHAT_ATTACHMENT_SIZE_BYTES &&
+    typeof attachment.fileKeyBase64 === 'string' &&
+    attachment.fileKeyBase64.length === 44 &&
+    typeof attachment.ivBase64 === 'string' &&
+    attachment.ivBase64.length === 16 &&
+    typeof attachment.chunkCount === 'number' &&
+    Number.isInteger(attachment.chunkCount) &&
+    attachment.chunkCount >= 1 &&
+    attachment.chunkCount <= MAX_ATTACHMENT_CHUNK_COUNT &&
+    attachment.chunkCount === expectedChunkCount
+  );
+}
 
 async function verifyEcdhKeyPair(privateKey: CryptoKey, publicKey: CryptoKey): Promise<void> {
   const challenge = await generateEcdhKeyBundle();
@@ -1124,12 +1164,32 @@ export async function sendFirestoreEncryptedMessage(params: {
   voiceDurationSec?: number;
   mediaLabel?: string;
   mediaSizeKb?: number;
+  attachment?: File;
   ratchetStep: number;
-}): Promise<void> {
+}): Promise<string | null> {
   const convId = sanitizeFirestoreId(params.conversation.id, 'conv');
   const senderUid = sanitizeFirestoreId(params.senderUid, 'user');
   const cleanPlaintext = clampStr(params.plaintext, BLUEPRINT_LIMITS.messagePlaintextMax, '');
-  if (!cleanPlaintext) return;
+  if (!cleanPlaintext && !params.attachment) return null;
+  if (
+    params.attachment &&
+    params.kind &&
+    params.kind !== 'media' &&
+    params.kind !== 'voice'
+  ) {
+    throw new Error('Lampiran hanya dapat dikirim sebagai pesan media atau suara.');
+  }
+  if (params.attachment && params.attachment.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
+    throw new Error('Ukuran lampiran maksimal 1 MiB.');
+  }
+  if (params.attachment && !params.attachment.name.trim()) {
+    throw new Error('Nama lampiran tidak valid.');
+  }
+  const messageKind = params.attachment
+    ? params.kind === 'voice'
+      ? 'voice'
+      : 'media'
+    : (params.kind ?? 'text');
 
   const messageId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
   const participantIds = params.conversation.participantIds.slice(0, BLUEPRINT_LIMITS.maxParticipants);
@@ -1143,12 +1203,56 @@ export async function sendFirestoreEncryptedMessage(params: {
     conversation: params.conversation,
   });
   const aad = `${convId}:message:${messageId}:sender:${senderUid}:v2`;
+  let mediaAttachment: EncryptedMediaAttachment | undefined;
+  let encryptedFileChunks: Uint8Array[] = [];
+  if (params.attachment) {
+    const rawFileName = params.attachment.name
+      .replace(/[\\/\u0000-\u001f\u007f]/g, '_')
+      .trim()
+      .slice(0, 160);
+    const fileName = rawFileName || 'lampiran';
+    const mimeType = params.attachment.type.split(';', 1)[0].trim();
+    const contentType =
+      /^[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+$/.test(mimeType) &&
+      mimeType.length <= 120
+        ? mimeType
+        : 'application/octet-stream';
+    const attachmentAad = `${convId}:attachment:${messageId}:sender:${senderUid}:v1`;
+    const encryptedFile = await encryptMediaAttachment({
+      plaintext: new Uint8Array(await params.attachment.arrayBuffer()),
+      aad: attachmentAad,
+    });
+    encryptedFileChunks = [];
+    for (let offset = 0; offset < encryptedFile.ciphertext.length; offset += ATTACHMENT_CHUNK_SIZE_BYTES) {
+      encryptedFileChunks.push(
+        encryptedFile.ciphertext.slice(offset, offset + ATTACHMENT_CHUNK_SIZE_BYTES)
+      );
+    }
+    if (
+      encryptedFileChunks.length < 1 ||
+      encryptedFileChunks.length > MAX_ATTACHMENT_CHUNK_COUNT
+    ) {
+      throw new Error('Lampiran melebihi batas ukuran yang didukung.');
+    }
+    mediaAttachment = {
+      fileName,
+      contentType,
+      sizeBytes: params.attachment.size,
+      fileKeyBase64: encryptedFile.fileKeyBase64,
+      ivBase64: encryptedFile.ivBase64,
+      chunkCount: encryptedFileChunks.length,
+    };
+  }
   const encrypted = await encryptE2eePayloadForRecipients({
     plaintext: JSON.stringify({
       plaintext: cleanPlaintext,
       voiceDurationSec: Math.max(0, Math.min(3600, Math.round(params.voiceDurationSec ?? 0))),
-      mediaLabel: clampStr(params.mediaLabel, 200, ''),
-      mediaSizeKb: Math.max(0, Math.min(1048576, Math.round(params.mediaSizeKb ?? 0))),
+      mediaLabel: mediaAttachment?.fileName ?? clampStr(params.mediaLabel, 200, ''),
+      mediaSizeKb:
+        mediaAttachment?.sizeBytes !== undefined
+          ? Math.max(1, Math.round(mediaAttachment.sizeBytes / 1024))
+          : Math.max(0, Math.min(1048576, Math.round(params.mediaSizeKb ?? 0))),
+      ...(mediaAttachment ? { mediaAttachment } : {}),
     }),
     aad,
     recipients,
@@ -1160,6 +1264,20 @@ export async function sendFirestoreEncryptedMessage(params: {
   });
 
   const batch = writeBatch(db);
+  for (const [index, chunk] of encryptedFileChunks.entries()) {
+    batch.set(
+      doc(
+        db,
+        'conversations',
+        convId,
+        'messages',
+        messageId,
+        'attachmentChunks',
+        `chunk_${index}`
+      ),
+      { ciphertextBase64: bytesToBase64(chunk) }
+    );
+  }
   batch.set(doc(db, 'conversations', convId, 'messages', messageId), {
     id: messageId,
     conversationId: convId,
@@ -1167,7 +1285,7 @@ export async function sendFirestoreEncryptedMessage(params: {
     senderName: clampStr(params.senderName, BLUEPRINT_LIMITS.displayNameMax, 'Pengguna Handrawina'),
     senderDeviceId: 'dev_primary_web',
     participantIds,
-    kind: params.kind ?? 'text',
+    kind: messageKind,
     plaintext: '',
     encryptionVersion: 2,
     keyEnvelopes: encrypted.keyEnvelopes,
@@ -1200,6 +1318,71 @@ export async function sendFirestoreEncryptedMessage(params: {
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `conversations/${convId}/messages/${messageId}`);
   }
+  return messageId;
+}
+
+export async function downloadFirestoreEncryptedAttachment(params: {
+  conversationId: string;
+  messageId: string;
+  senderUid: string;
+  attachment: EncryptedMediaAttachment;
+}): Promise<Blob> {
+  const convId = sanitizeFirestoreId(params.conversationId, 'conv');
+  const messageId = sanitizeFirestoreId(params.messageId, 'message');
+  if (!isEncryptedMediaAttachment(params.attachment)) {
+    throw new Error('Metadata lampiran tidak valid.');
+  }
+  const chunkSnapshots = await Promise.all(
+    Array.from({ length: params.attachment.chunkCount }, (_, index) =>
+      getDoc(
+        doc(
+          db,
+          'conversations',
+          convId,
+          'messages',
+          messageId,
+          'attachmentChunks',
+          `chunk_${index}`
+        )
+      )
+    )
+  );
+  const chunks = chunkSnapshots.map((snapshot) => {
+    const encoded = snapshot.data()?.ciphertextBase64;
+    if (
+      !snapshot.exists() ||
+      typeof encoded !== 'string' ||
+      encoded.length === 0 ||
+      encoded.length > MAX_ATTACHMENT_CHUNK_BASE64_LENGTH
+    ) {
+      throw new Error('Data lampiran tidak lengkap atau ukurannya tidak valid.');
+    }
+    return base64ToBytes(encoded);
+  });
+  const encryptedSize = chunks.reduce((total, chunk) => total + chunk.length, 0);
+  const ciphertext = new Uint8Array(encryptedSize);
+  let offset = 0;
+  for (const chunk of chunks) {
+    ciphertext.set(chunk, offset);
+    offset += chunk.length;
+  }
+  const plaintext = await decryptMediaAttachment({
+    ciphertext,
+    fileKeyBase64: params.attachment.fileKeyBase64,
+    ivBase64: params.attachment.ivBase64,
+    aad: `${convId}:attachment:${messageId}:sender:${sanitizeFirestoreId(params.senderUid, 'user')}:v1`,
+  });
+  if (plaintext.byteLength !== params.attachment.sizeBytes) {
+    throw new Error('Ukuran hasil dekripsi lampiran tidak cocok.');
+  }
+  const blobBuffer = new ArrayBuffer(plaintext.byteLength);
+  new Uint8Array(blobBuffer).set(plaintext);
+  const contentType = ['audio/webm', 'audio/ogg', 'audio/mp4'].includes(
+    params.attachment.contentType
+  )
+    ? params.attachment.contentType
+    : 'application/octet-stream';
+  return new Blob([blobBuffer], { type: contentType });
 }
 
 export async function decryptMessageRecord(
@@ -1235,11 +1418,21 @@ export async function decryptMessageRecord(
         voiceDurationSec?: unknown;
         mediaLabel?: unknown;
         mediaSizeKb?: unknown;
+        mediaAttachment?: unknown;
       };
       if (typeof content.plaintext !== 'string') {
         throw new Error('Konten pesan E2EE tidak valid.');
       }
-      return mapMessageRecordToUi(
+      const mediaAttachment =
+        content.mediaAttachment === undefined
+          ? undefined
+          : isEncryptedMediaAttachment(content.mediaAttachment)
+            ? content.mediaAttachment
+            : null;
+      if (mediaAttachment === null) {
+        throw new Error('Metadata lampiran E2EE tidak valid.');
+      }
+      const message = mapMessageRecordToUi(
         {
           ...rec,
           plaintext: content.plaintext,
@@ -1251,6 +1444,10 @@ export async function decryptMessageRecord(
         content.plaintext,
         'encrypted'
       );
+      return {
+        ...message,
+        ...(mediaAttachment ? { mediaAttachment } : {}),
+      };
     } catch {
       return mapMessageRecordToUi({ ...rec, plaintext: '' }, '', 'unavailable');
     }

@@ -654,6 +654,9 @@ export function SettingsWorkspace({
                     <p className="text-xs text-stone-400">
                       Perlu HTTPS (atau localhost), kunci VAPID publik, dan kredensial Firebase Admin di server.
                     </p>
+                    <p className="text-xs text-stone-400">
+                      Untuk iPhone/iPad, pasang Handrawina ke Layar Utama dari Safari lalu buka dari ikonnya. Web Push memerlukan iOS/iPadOS 16.4 atau lebih baru.
+                    </p>
                     {webPushError && (
                       <p role="alert" className="text-xs text-red-300">
                         {webPushError}

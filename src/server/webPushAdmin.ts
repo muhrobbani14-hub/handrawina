@@ -48,6 +48,7 @@ export function isValidWebPushSubscription(value: unknown): value is WebPushSubs
 
   try {
     const url = new URL(endpoint);
+    const hostname = url.hostname.toLowerCase();
     return (
       url.protocol === 'https:' &&
       !url.username &&
@@ -55,7 +56,9 @@ export function isValidWebPushSubscription(value: unknown): value is WebPushSubs
       !url.port &&
       url.pathname.length > 1 &&
       !url.hash &&
-      ALLOWED_PUSH_HOSTS.has(url.hostname.toLowerCase())
+      (ALLOWED_PUSH_HOSTS.has(hostname) ||
+        hostname === 'notify.windows.com' ||
+        hostname.endsWith('.notify.windows.com'))
     );
   } catch {
     return false;

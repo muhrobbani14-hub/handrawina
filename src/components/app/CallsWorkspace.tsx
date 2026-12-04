@@ -22,7 +22,6 @@ import type { CallRecord, Conversation } from '../../types/handrawina';
 import type { SavedContactRecord } from '../../utils/phoneAuthAndContacts';
 import type { RemoteTrack } from 'livekit-client';
 import { formatDuration } from '../../utils/handrawinaState';
-import { parseHandrawinaJoinInput } from '../../utils/barcodeGenerator';
 import { LiveKitGroupCallPanel } from './LiveKitGroupCallPanel';
 
 export interface ActiveCallSession {
@@ -36,18 +35,9 @@ export interface ActiveCallSession {
 }
 
 interface CallsWorkspaceProps {
-  conversations: Conversation[];
   callRecords: CallRecord[];
-  iceConfig: {
-    stunUrls: string[];
-    turnUrl: string;
-    relayRegion: string;
-  };
   activeCall: ActiveCallSession | null;
-  onStartCall: (conversation: Conversation, mode: 'audio' | 'video') => void;
-  onJoinCallByCode: (roomCode: string) => void;
   onEndCall: (durationSec: number) => Promise<void>;
-  onOpenOutgoingCallModal: () => void;
   callConnected: boolean;
   groupCallActive: boolean;
   remoteStream?: MediaStream | null;
@@ -76,14 +66,9 @@ interface CallsWorkspaceProps {
 }
 
 export function CallsWorkspace({
-  conversations,
   callRecords,
-  iceConfig,
   activeCall,
-  onStartCall,
-  onJoinCallByCode,
   onEndCall,
-  onOpenOutgoingCallModal,
   callConnected,
   groupCallActive,
   remoteStream = null,
@@ -182,9 +167,6 @@ export function CallsWorkspace({
     }
   }, [onEnableAudioPlayback]);
 
-  // Join call room by code form
-  const [joinRoomInput, setJoinRoomInput] = useState('');
-  const [joinRoomError, setJoinRoomError] = useState<string | null>(null);
 
   const stopAllMediaStreams = () => {
     cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
@@ -465,18 +447,6 @@ export function CallsWorkspace({
     }
   };
 
-  const handleJoinRoomSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const parsed = parseHandrawinaJoinInput(joinRoomInput);
-    if (parsed.kind === 'call') {
-      setJoinRoomError(null);
-      setJoinRoomInput('');
-      onJoinCallByCode(parsed.code);
-      return;
-    }
-    setJoinRoomError('Masukkan kode ruang Video Call valid (contoh: HND-VID-8F2A10) atau tautan QR.');
-  };
-
   return (
     <div className="flex-1 min-h-0 overflow-y-auto bg-stone-950/95 backdrop-blur-xl px-4 sm:px-8 py-5 sm:py-8 text-stone-100 rounded-2xl">
       <div className="max-w-5xl mx-auto space-y-8">
@@ -515,25 +485,10 @@ export function CallsWorkspace({
         {!callOverlay && (
         <header className="pb-5 border-b border-amber-200/15 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-display font-bold text-amber-50">
-              Panggilan Suara &amp; Video Call WebRTC
-            </h1>
+            <h1 className="text-2xl font-display font-bold text-amber-50">Riwayat Panggilan</h1>
             <p className="text-sm text-stone-300 mt-1">
-              Panggilan audio dan video 1:1 melalui WebRTC peer-to-peer.
+              Panggilan suara dan video yang baru saja kamu lakukan.
             </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={onOpenOutgoingCallModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-stone-950 bg-amber-400 hover:bg-amber-300 rounded-md whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-            >
-              <PhoneOutgoing className="w-3.5 h-3.5" aria-hidden="true" />
-              Panggilan Keluar
-            </button>
-            <div className="text-xs font-mono text-stone-300 hidden sm:block">
-              Relay: {iceConfig.relayRegion}
-            </div>
           </div>
         </header>
         )}
@@ -546,6 +501,7 @@ export function CallsWorkspace({
           oneToOneCallActive={Boolean(activeCall)}
           oneToOneCall={oneToOneCallContext}
           groupCallSetup={groupCallSetup}
+          showIdleControls={callOverlay || Boolean(activeCall) || Boolean(groupCallSetup)}
           onActiveChange={onGroupCallActiveChange}
           onOneToOneCallUpgradeComplete={onOneToOneCallUpgradeComplete}
           onGroupCallSetupStarted={onGroupCallSetupStarted}
@@ -772,124 +728,9 @@ export function CallsWorkspace({
           </section>
         )}
 
-        {!callOverlay && <>
-        {/* Join Video Call Room by Barcode / Room Code */}
-        <section
-          aria-label="Gabung ruang video call dengan kode"
-          className="bg-stone-950/70 backdrop-blur-xl border border-amber-200/15 rounded-lg p-5"
-        >
-          <form
-            onSubmit={handleJoinRoomSubmit}
-            className="flex flex-col sm:flex-row sm:items-end gap-3"
-          >
-            <div className="flex-1 min-w-0">
-              <label
-                htmlFor="join-video-room-input"
-                className="block text-xs font-semibold text-amber-50 mb-1"
-              >
-                Gabung Ruang Video Call via Kode Barcode
-              </label>
-              <input
-                id="join-video-room-input"
-                type="text"
-                value={joinRoomInput}
-                onChange={(e) => {
-                  setJoinRoomInput(e.target.value);
-                  setJoinRoomError(null);
-                }}
-                placeholder="Masukkan kode HND-VID-... atau tempel tautan undangan Video Call"
-                className="w-full px-3 py-2 text-sm font-mono border border-amber-200/20 rounded-md bg-stone-900/80 focus:bg-stone-900 focus:outline-none focus:border-amber-400 text-stone-100 placeholder:text-stone-400"
-              />
-            </div>
-            <button
-              type="submit"
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-stone-950 bg-amber-400 hover:bg-amber-300 rounded-md h-[38px] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-            >
-              <Video className="w-3.5 h-3.5" aria-hidden="true" />
-              Masuk Video Call
-            </button>
-          </form>
-          {joinRoomError && (
-            <p className="text-xs text-red-400 font-medium mt-2">{joinRoomError}</p>
-          )}
-        </section>
-
-        {/* Quick Start Encrypted Calls */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 bg-stone-950/70 backdrop-blur-xl border border-amber-200/15 rounded-lg overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-amber-200/12 bg-stone-950/55">
-              <h2 className="text-sm font-semibold text-amber-50">
-                Mulai Panggilan &amp; Video Call Terenkripsi
-              </h2>
-            </div>
-            <div className="divide-y divide-amber-200/10">
-              {conversations.filter((conv) => conv.kind === 'direct').map((conv) => (
-                <div
-                  key={conv.id}
-                  className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-stone-900/45 transition-colors"
-                >
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-stone-100 truncate">
-                      {conv.name}
-                    </div>
-                    <div className="text-xs text-stone-400 mt-0.5">
-                      Panggilan 1:1 WebRTC terenkripsi
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onStartCall(conv, 'audio')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-stone-200 bg-stone-900/80 border border-amber-200/20 hover:bg-stone-800 hover:text-amber-100 rounded-md cursor-pointer transition-colors"
-                    >
-                      <Phone className="w-3.5 h-3.5" aria-hidden="true" />
-                      Suara
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onStartCall(conv, 'video')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-950 bg-amber-400 hover:bg-amber-300 rounded-md cursor-pointer transition-colors"
-                    >
-                      <Video className="w-3.5 h-3.5" aria-hidden="true" />
-                      Video Call
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* ICE / STUN / TURN Infrastructure Panel */}
-          <div className="bg-stone-950/70 backdrop-blur-xl border border-amber-200/15 rounded-lg p-5 space-y-4">
-            <h2 className="text-sm font-semibold text-amber-50">Konfigurasi ICE</h2>
-            <dl className="space-y-3 text-xs">
-              <div>
-                <dt className="text-stone-400">Server STUN Primer</dt>
-                <dd className="font-mono text-stone-100 mt-0.5 break-all">
-                  {iceConfig.stunUrls[0]}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-stone-400">Relay TURN</dt>
-                <dd className="font-mono text-stone-100 mt-0.5 break-all">{iceConfig.turnUrl}</dd>
-              </div>
-              <div>
-                <dt className="text-stone-400">Transport Media</dt>
-                <dd className="text-stone-300 mt-0.5 leading-relaxed">
-                  Media WebRTC memakai DTLS-SRTP.{' '}
-                  {iceConfig.relayRegion === 'STUN saja'
-                    ? 'Koneksi saat ini memakai STUN saja dan bisa gagal pada jaringan NAT tertentu.'
-                    : 'Relay TURN tersedia untuk membantu koneksi pada jaringan NAT tertentu.'}
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </div>
-
-        {/* Call History Table */}
-        <div className="bg-stone-950/70 backdrop-blur-xl border border-amber-200/15 rounded-lg overflow-hidden">
+        {!callOverlay && <div className="bg-stone-950/70 backdrop-blur-xl border border-amber-200/15 rounded-lg overflow-hidden">
           <div className="px-5 py-3.5 border-b border-amber-200/12 bg-stone-950/55">
-            <h2 className="text-sm font-semibold text-amber-50">Riwayat Panggilan Terenkripsi</h2>
+            <h2 className="text-sm font-semibold text-amber-50">Semua Panggilan</h2>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -904,7 +745,13 @@ export function CallsWorkspace({
                 </tr>
               </thead>
               <tbody className="divide-y divide-amber-200/10">
-                {callRecords.map((rec) => (
+                {callRecords.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-12 text-center text-sm text-stone-400">
+                      Belum ada riwayat panggilan.
+                    </td>
+                  </tr>
+                ) : callRecords.map((rec) => (
                   <tr key={rec.id} className="hover:bg-stone-900/45 transition-colors">
                     <td className="py-3 px-4 font-medium text-stone-100 flex items-center gap-2">
                       {rec.participants.length > 2 ? (
@@ -943,8 +790,7 @@ export function CallsWorkspace({
               </tbody>
             </table>
           </div>
-        </div>
-        </>}
+        </div>}
       </div>
     </div>
   );

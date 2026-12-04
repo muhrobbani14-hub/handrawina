@@ -262,6 +262,7 @@ export function LiveKitGroupCallPanel({
   oneToOneCallActive,
   oneToOneCall,
   groupCallSetup,
+  showIdleControls,
   onActiveChange,
   onOneToOneCallUpgradeComplete,
   onGroupCallSetupStarted,
@@ -278,6 +279,7 @@ export function LiveKitGroupCallPanel({
     memberUids: string[];
     mode: GroupCallMode;
   } | null;
+  showIdleControls: boolean;
   onActiveChange: (active: boolean) => void;
   onOneToOneCallUpgradeComplete: () => Promise<void>;
   onGroupCallSetupStarted?: () => void;
@@ -315,6 +317,8 @@ export function LiveKitGroupCallPanel({
   const maximumSelectedContacts = oneToOneCall
     ? GROUP_CALL_MAX_PARTICIPANTS - 2
     : GROUP_CALL_MAX_PARTICIPANTS - 1;
+  const shouldShowSetup =
+    showIdleControls || oneToOneCallActive || Boolean(oneToOneCall) || Boolean(groupCallSetup);
 
   useEffect(() => {
     if (!groupCallSetup || oneToOneCall) return;
@@ -912,6 +916,8 @@ export function LiveKitGroupCallPanel({
     (participant) => participant.id !== localParticipantId
   );
 
+  if (!shouldShowSetup && !activeGroupCall && incomingCalls.length === 0 && !error) return null;
+
   return (
     <section
       aria-label="Panggilan grup LiveKit E2EE"
@@ -1083,7 +1089,7 @@ export function LiveKitGroupCallPanel({
                 </button>
               </div>
             </div>
-          ) : (
+          ) : shouldShowSetup ? (
             <div className="space-y-4">
               <div>
                 <h3 className="text-sm font-semibold text-stone-100">
@@ -1190,7 +1196,7 @@ export function LiveKitGroupCallPanel({
                 </p>
               )}
             </div>
-          )}
+          ) : null}
       </div>
     </section>
   );

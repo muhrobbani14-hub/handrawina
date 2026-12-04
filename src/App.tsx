@@ -1274,9 +1274,7 @@ export default function App() {
           }
         >
           <CallsWorkspace
-            conversations={effectiveSnapshot.conversations}
             callRecords={effectiveSnapshot.calls}
-            iceConfig={effectiveSnapshot.iceConfig}
             activeCall={activeCall}
             callConnected={callConnected}
             groupCallActive={groupCallActive}
@@ -1308,11 +1306,8 @@ export default function App() {
                   });
               }
             }}
-            onStartCall={handleStartCall}
-            onJoinCallByCode={handleJoinCallByCode}
             onEndCall={handleEndCall}
             onOneToOneCallUpgradeComplete={handleOneToOneUpgradeCompleted}
-            onOpenOutgoingCallModal={() => setOutgoingCallModalOpen(true)}
             contacts={cloud.contacts}
             firebaseUser={cloud.firebaseUser}
             displayName={effectiveSnapshot.account.displayName}

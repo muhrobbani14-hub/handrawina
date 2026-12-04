@@ -1310,14 +1310,14 @@ service cloud.firestore {
           allow get, list: if isSignedIn()
             && isValidId(convId)
             && isValidId(messageId)
-            && chunkId.matches('chunk_(0|[1-9][0-9]?|1[01][0-9]|12[0-7])')
+            && chunkId.matches('^chunk_(0|[1-9][0-9]?|1[01][0-9]|12[0-7])$')
             && exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
             && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
             && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
           allow create: if isVerifiedUser()
             && isValidId(convId)
             && isValidId(messageId)
-            && chunkId.matches('chunk_(0|[1-9][0-9]?|1[01][0-9]|12[0-7])')
+            && chunkId.matches('^chunk_(0|[1-9][0-9]?|1[01][0-9]|12[0-7])$')
             && request.resource.data.keys().hasOnly(['ciphertextBase64'])
             && isNonEmptyStr(request.resource.data.ciphertextBase64, 350000)
             && !exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))

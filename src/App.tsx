@@ -15,7 +15,6 @@ import {
   PhoneOutgoing,
   QrCode,
   Settings,
-  ShieldCheck,
 } from 'lucide-react';
 import type {
   AccountProfile,
@@ -80,10 +79,18 @@ const WORKSPACE_TABS: {
   mobileLabel: string;
   icon: typeof MessageSquare;
 }[] = [
+  { id: 'chats', label: 'Obrolan', mobileLabel: 'Obrolan', icon: MessageSquare },
   { id: 'status', label: 'Status', mobileLabel: 'Status', icon: CircleDashed },
   { id: 'calls', label: 'Telepon', mobileLabel: 'Telepon', icon: Phone },
-  { id: 'security', label: 'Keamanan', mobileLabel: 'Keamanan', icon: ShieldCheck },
-  { id: 'chats', label: 'Obrolan', mobileLabel: 'Obrolan', icon: MessageSquare },
+];
+
+const MOBILE_TABS: {
+  id: AppWorkspaceTab;
+  mobileLabel: string;
+  icon: typeof MessageSquare;
+}[] = [
+  ...WORKSPACE_TABS,
+  { id: 'settings', mobileLabel: 'Pengaturan', icon: Settings },
 ];
 
 export default function App() {
@@ -853,7 +860,7 @@ export default function App() {
             Handrawina
           </button>
 
-          {/* Zone 2: 5 concise single-line navigation links (Desktop, exact requested order) */}
+          {/* Zone 2: Primary navigation links */}
           <nav
             aria-label="Navigasi aplikasi Handrawina"
             className="hidden md:flex items-center gap-6 text-sm font-medium"
@@ -918,7 +925,7 @@ export default function App() {
               onClick={() => setActiveTab('settings')}
               aria-label="Pengaturan Handrawina"
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-full border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === 'settings'
+                activeTab === 'settings' || activeTab === 'security'
                   ? navTheme.settingsActiveClass
                   : navTheme.settingsIdleClass
               }`}
@@ -1291,9 +1298,10 @@ export default function App() {
         aria-label="Navigasi bawah seluler Handrawina"
         className={`md:hidden fixed bottom-0 inset-x-0 z-30 h-16 backdrop-blur-md grid grid-cols-4 px-1 transition-colors ${navTheme.bottomNavClass}`}
       >
-        {WORKSPACE_TABS.map((tab) => {
+        {MOBILE_TABS.map((tab) => {
           const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
+          const isActive =
+            activeTab === tab.id || (tab.id === 'settings' && activeTab === 'security');
           return (
             <button
               key={tab.id}

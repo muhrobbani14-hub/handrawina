@@ -261,8 +261,10 @@ export function LiveKitGroupCallPanel({
   identityKeyLinked,
   oneToOneCallActive,
   oneToOneCall,
+  groupCallSetup,
   onActiveChange,
   onOneToOneCallUpgradeComplete,
+  onGroupCallSetupStarted,
 }: {
   contacts: SavedContactRecord[];
   firebaseUser: User | null;
@@ -270,8 +272,15 @@ export function LiveKitGroupCallPanel({
   identityKeyLinked: boolean;
   oneToOneCallActive: boolean;
   oneToOneCall: OneToOneCallContext | null;
+  groupCallSetup?: {
+    conversationId: string;
+    conversationName: string;
+    memberUids: string[];
+    mode: GroupCallMode;
+  } | null;
   onActiveChange: (active: boolean) => void;
   onOneToOneCallUpgradeComplete: () => Promise<void>;
+  onGroupCallSetupStarted?: () => void;
 }) {
   const [selectedUids, setSelectedUids] = useState<string[]>([]);
   const [mode, setMode] = useState<GroupCallMode>('video');
@@ -306,6 +315,12 @@ export function LiveKitGroupCallPanel({
   const maximumSelectedContacts = oneToOneCall
     ? GROUP_CALL_MAX_PARTICIPANTS - 2
     : GROUP_CALL_MAX_PARTICIPANTS - 1;
+
+  useEffect(() => {
+    if (!groupCallSetup || oneToOneCall) return;
+    setSelectedUids(groupCallSetup.memberUids.slice(0, GROUP_CALL_MAX_PARTICIPANTS - 1));
+    setMode(groupCallSetup.mode);
+  }, [groupCallSetup, oneToOneCall]);
 
   const isMatchingUpgradeInvitation = (call: GroupCallRecord) =>
     Boolean(
@@ -687,6 +702,7 @@ export function LiveKitGroupCallPanel({
         access
       );
       setSelectedUids([]);
+      onGroupCallSetupStarted?.();
     } catch (error) {
       console.error('LiveKit group call failed at stage:', {
         stage: failureStage,
@@ -903,7 +919,11 @@ export function LiveKitGroupCallPanel({
       data-testid="group-call-panel"
     >
       <div className="px-5 py-4 border-b border-amber-200/15">
-        <h2 className="text-sm font-semibold text-amber-50">Panggilan Grup · LiveKit E2EE</h2>
+        <h2 className="text-sm font-semibold text-amber-50">
+          {groupCallSetup?.conversationName
+            ? `Panggilan Grup · ${groupCallSetup.conversationName}`
+            : 'Panggilan Grup · LiveKit E2EE'}
+        </h2>
         <p className="mt-1 text-xs leading-relaxed text-amber-100/85">
           Media dienkripsi di perangkat sebelum dikirim ke SFU. Maksimal delapan peserta termasuk Anda.
         </p>
@@ -1072,7 +1092,9 @@ export function LiveKitGroupCallPanel({
                 <p className="mt-1 text-xs text-stone-400">
                   {oneToOneCall
                     ? 'Panggilan tetap berjalan sambil menunggu lawan bicara pindah ke ruang grup. Pilih hingga enam kontak tambahan.'
-                    : 'Pilih kontak tersimpan untuk diundang. Maksimal tujuh undangan selain Anda.'}
+                    : groupCallSetup
+                      ? 'Anggota grup yang tersimpan sebagai kontak sudah dipilih. Kamu bisa menambah atau menghapus peserta sebelum mengundang.'
+                      : 'Pilih kontak tersimpan untuk diundang. Maksimal tujuh undangan selain Anda.'}
                 </p>
               </div>
 

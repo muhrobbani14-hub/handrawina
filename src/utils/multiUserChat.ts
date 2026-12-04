@@ -180,6 +180,7 @@ export function mapConversationDocToUi(
   const isDirect = doc.kind === 'direct';
   return {
     id: doc.id,
+    participantIds: doc.participantIds,
     name: isDirect ? peer.peerName : doc.name,
     handle: isDirect
       ? peer.peerUid

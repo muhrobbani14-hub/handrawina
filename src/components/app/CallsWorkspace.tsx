@@ -16,6 +16,7 @@ import {
   Video,
   VideoOff,
   Volume2,
+  X,
 } from 'lucide-react';
 import type { CallRecord, Conversation } from '../../types/handrawina';
 import type { SavedContactRecord } from '../../utils/phoneAuthAndContacts';
@@ -48,6 +49,7 @@ interface CallsWorkspaceProps {
   onEndCall: (durationSec: number) => Promise<void>;
   onOpenOutgoingCallModal: () => void;
   callConnected: boolean;
+  groupCallActive: boolean;
   remoteStream?: MediaStream | null;
   remoteAudioTrack?: RemoteTrack | null;
   audioPlaybackBlocked?: boolean;
@@ -64,6 +66,13 @@ interface CallsWorkspaceProps {
   onGroupCallActiveChange: (active: boolean) => void;
   callOverlay: boolean;
   onMinimizeCall: () => void;
+  groupCallSetup?: {
+    conversationId: string;
+    conversationName: string;
+    memberUids: string[];
+    mode: 'audio' | 'video';
+  } | null;
+  onGroupCallSetupStarted?: () => void;
 }
 
 export function CallsWorkspace({
@@ -76,6 +85,7 @@ export function CallsWorkspace({
   onEndCall,
   onOpenOutgoingCallModal,
   callConnected,
+  groupCallActive,
   remoteStream = null,
   remoteAudioTrack = null,
   audioPlaybackBlocked = false,
@@ -92,6 +102,8 @@ export function CallsWorkspace({
   onGroupCallActiveChange,
   callOverlay,
   onMinimizeCall,
+  groupCallSetup = null,
+  onGroupCallSetupStarted,
 }: CallsWorkspaceProps) {
   const [muted, setMuted] = useState(false);
   const [cameraOn, setCameraOn] = useState(true);
@@ -472,10 +484,17 @@ export function CallsWorkspace({
           <div className="sticky top-0 z-20 -mx-1 flex items-center justify-between gap-3 border-b border-amber-200/15 bg-stone-950/95 px-1 py-3 backdrop-blur-xl">
             <div className="min-w-0">
               <p className="text-sm font-semibold text-amber-50">
-                {activeCall ? activeCall.conversation.name : 'Panggilan grup'}
+                {activeCall?.conversation.name ??
+                  (groupCallSetup?.conversationName
+                    ? `Panggilan grup · ${groupCallSetup.conversationName}`
+                    : 'Panggilan grup')}
               </p>
               <p className="text-xs text-stone-300">
-                {activeCall && !callConnected ? 'Menghubungkan panggilan…' : 'Panggilan aktif'}
+                {activeCall && !callConnected
+                  ? 'Menghubungkan panggilan…'
+                  : activeCall || groupCallActive
+                    ? 'Panggilan aktif'
+                    : 'Pilih peserta untuk diundang'}
               </p>
             </div>
             <button
@@ -483,8 +502,12 @@ export function CallsWorkspace({
               onClick={onMinimizeCall}
               className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-stone-600 px-3 py-2 text-xs font-medium text-stone-100 hover:bg-stone-800"
             >
-              <Minimize2 className="h-4 w-4" aria-hidden="true" />
-              Minimalkan
+              {activeCall || groupCallActive ? (
+                <Minimize2 className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <X className="h-4 w-4" aria-hidden="true" />
+              )}
+              {activeCall || groupCallActive ? 'Minimalkan' : 'Tutup'}
             </button>
           </div>
         )}
@@ -522,8 +545,10 @@ export function CallsWorkspace({
           identityKeyLinked={identityKeyLinked}
           oneToOneCallActive={Boolean(activeCall)}
           oneToOneCall={oneToOneCallContext}
+          groupCallSetup={groupCallSetup}
           onActiveChange={onGroupCallActiveChange}
           onOneToOneCallUpgradeComplete={onOneToOneCallUpgradeComplete}
+          onGroupCallSetupStarted={onGroupCallSetupStarted}
         />
 
         {/* Active LiveKit E2EE Video/Voice Call Stage */}

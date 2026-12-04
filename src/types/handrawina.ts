@@ -73,6 +73,7 @@ export interface ChatMessage {
 
 export interface Conversation {
   id: string;
+  participantIds?: string[];
   name: string;
   handle: string;
   kind: ConversationKind;

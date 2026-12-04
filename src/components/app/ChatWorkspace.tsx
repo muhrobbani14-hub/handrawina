@@ -1372,6 +1372,29 @@ export function ChatWorkspace({
                     </button>
                   </>
                 )}
+
+                {activeConv.kind === 'group' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onStartCall(activeConv, 'audio')}
+                      aria-label={`Mulai panggilan suara grup ${activeConv.name}`}
+                      title="Panggilan suara grup"
+                      className="p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
+                    >
+                      <PhoneOutgoing className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onStartCall(activeConv, 'video')}
+                      aria-label={`Mulai panggilan video grup ${activeConv.name}`}
+                      title="Panggilan video grup"
+                      className="p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
+                    >
+                      <Video className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </>
+                )}
               </div>
             </header>
 

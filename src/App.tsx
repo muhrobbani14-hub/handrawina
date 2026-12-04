@@ -99,6 +99,12 @@ export default function App() {
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
   const [groupCallActive, setGroupCallActive] = useState(false);
   const [callOverlayMinimized, setCallOverlayMinimized] = useState(false);
+  const [groupCallSetup, setGroupCallSetup] = useState<{
+    conversationId: string;
+    conversationName: string;
+    memberUids: string[];
+    mode: 'audio' | 'video';
+  } | null>(null);
   useEffect(() => {
     if (activeTab === 'calls') setCallOverlayMinimized(false);
   }, [activeTab]);
@@ -378,6 +384,33 @@ export default function App() {
   );
 
   const handleStartCall = (conversation: Conversation, mode: 'audio' | 'video') => {
+    if (conversation.kind === 'group') {
+      if (!cloud.identityKeyLinked) {
+        setCloudBannerNotice(
+          'Tautkan perangkat melalui QR Pairing sebelum memulai panggilan grup E2EE.'
+        );
+        setJoinModalMode('pair');
+        setJoinModalOpen(true);
+        return;
+      }
+      if (activeCallRef.current || groupCallActive) {
+        setCloudBannerNotice(
+          'Akhiri panggilan yang sedang berlangsung sebelum memulai panggilan grup baru.'
+        );
+        return;
+      }
+      const savedContactUids = new Set(cloud.contacts.map((contact) => contact.contactUid));
+      setGroupCallSetup({
+        conversationId: conversation.id,
+        conversationName: conversation.name,
+        memberUids: (conversation.participantIds ?? []).filter(
+          (uid) => uid !== cloud.firebaseUser?.uid && savedContactUids.has(uid)
+        ),
+        mode,
+      });
+      setCallOverlayMinimized(false);
+      return;
+    }
     handleLaunchOutgoingCall({
       conversation,
       mode,
@@ -1193,7 +1226,7 @@ export default function App() {
           className={
             activeTab === 'calls'
               ? 'flex-1 min-h-0 flex flex-col'
-              : (activeCall || groupCallActive) && !callOverlayMinimized
+              : (activeCall || groupCallActive || groupCallSetup) && !callOverlayMinimized
                 ? 'fixed inset-x-2 top-14 bottom-20 md:inset-x-8 md:top-20 md:bottom-8 z-40 flex flex-col min-h-0 rounded-2xl border border-amber-300/30 shadow-2xl'
                 : 'hidden'
           }
@@ -1204,6 +1237,7 @@ export default function App() {
             iceConfig={effectiveSnapshot.iceConfig}
             activeCall={activeCall}
             callConnected={callConnected}
+            groupCallActive={groupCallActive}
             remoteStream={remoteStream}
             remoteAudioTrack={remoteAudioTrack}
             audioPlaybackBlocked={remoteAudioPlaybackBlocked}
@@ -1242,11 +1276,19 @@ export default function App() {
             displayName={effectiveSnapshot.account.displayName}
             onGroupCallActiveChange={setGroupCallActive}
             callOverlay={activeTab !== 'calls'}
-            onMinimizeCall={() => setCallOverlayMinimized(true)}
+            onMinimizeCall={() => {
+              if (!activeCall && !groupCallActive) {
+                setGroupCallSetup(null);
+              } else {
+                setCallOverlayMinimized(true);
+              }
+            }}
+            groupCallSetup={groupCallSetup}
+            onGroupCallSetupStarted={() => setGroupCallSetup(null)}
           />
         </div>
 
-        {(activeCall || groupCallActive) && activeTab !== 'calls' && callOverlayMinimized && (
+        {(activeCall || groupCallActive || groupCallSetup) && activeTab !== 'calls' && callOverlayMinimized && (
           <aside
             aria-label="Panggilan aktif"
             className="fixed z-40 bottom-[5.25rem] md:bottom-6 right-3 md:right-6 max-w-[calc(100vw-1.5rem)] rounded-xl border border-amber-300/35 bg-stone-950/95 p-3 shadow-2xl backdrop-blur-xl"

@@ -17,6 +17,7 @@ import {
   MicOff,
   PhoneOff,
   RefreshCw,
+  UserPlus,
   Video,
   VideoOff,
 } from 'lucide-react';
@@ -32,6 +33,7 @@ import {
   createLiveKitCallKeyEnvelope,
   decryptLiveKitCallKeyEnvelope,
   isLiveKitCallKeyEnvelope,
+  wrapLiveKitCallKeyEnvelope,
 } from '../../crypto/liveKitCallKey';
 import { loadOrCreateUserIdentityKey } from '../../services/handrawinaFirestore';
 import { loadVerifiedCallPublicKey } from '../../services/liveKitCallIdentity';
@@ -291,6 +293,9 @@ export function LiveKitGroupCallPanel({
   const [mode, setMode] = useState<GroupCallMode>('video');
   const [incomingCalls, setIncomingCalls] = useState<GroupCallRecord[]>([]);
   const [activeGroupCall, setActiveGroupCall] = useState<ActiveGroupCall | null>(null);
+  const [showAddParticipants, setShowAddParticipants] = useState(false);
+  const [addParticipantUid, setAddParticipantUid] = useState('');
+  const [addingParticipant, setAddingParticipant] = useState(false);
   const activeGroupCallRef = useRef<ActiveGroupCall | null>(null);
   activeGroupCallRef.current = activeGroupCall;
   const liveKitRoomRef = useRef<Room | null>(null);
@@ -330,6 +335,14 @@ export function LiveKitGroupCallPanel({
   const maximumSelectedContacts = oneToOneCall
     ? GROUP_CALL_MAX_PARTICIPANTS - 2
     : GROUP_CALL_MAX_PARTICIPANTS - 1;
+  const activeInviteUids = activeGroupCall?.invitedUids ?? [];
+  const remainingActiveInviteSlots = Math.max(
+    0,
+    GROUP_CALL_MAX_PARTICIPANTS - 1 - activeInviteUids.length
+  );
+  const activeCallInviteContacts = selectableContacts.filter(
+    (contact) => !activeInviteUids.includes(contact.contactUid)
+  );
   const shouldShowSetup =
     showIdleControls || oneToOneCallActive || Boolean(oneToOneCall) || Boolean(groupCallSetup);
 
@@ -455,6 +468,8 @@ export function LiveKitGroupCallPanel({
         setMicrophoneOn(true);
         setCameraOn(currentCall?.mode === 'video');
         setMeetingState('Panggilan selesai');
+        setShowAddParticipants(false);
+        setAddParticipantUid('');
         onActiveChange(false);
         leavingRef.current = false;
       }
@@ -486,15 +501,22 @@ export function LiveKitGroupCallPanel({
           void finishCurrentCall(false).catch((error) => {
             console.error('Failed to clean up ended LiveKit group call:', error);
           });
-        } else if (
-          hasUpgradePeerJoined(call) &&
-          upgradeCompletionRoomRef.current !== call.callId
-        ) {
-          upgradeCompletionRoomRef.current = call.callId;
-          void onOneToOneCallUpgradeComplete().catch((error) => {
-            upgradeCompletionRoomRef.current = null;
-            setError(getErrorMessage(error, 'Gagal menyelesaikan perpindahan panggilan.'));
-          });
+        } else {
+          setActiveGroupCall((current) =>
+            current?.callId === call.callId
+              ? { ...current, ...call, liveKitUrl: current.liveKitUrl }
+              : current
+          );
+          if (
+            hasUpgradePeerJoined(call) &&
+            upgradeCompletionRoomRef.current !== call.callId
+          ) {
+            upgradeCompletionRoomRef.current = call.callId;
+            void onOneToOneCallUpgradeComplete().catch((error) => {
+              upgradeCompletionRoomRef.current = null;
+              setError(getErrorMessage(error, 'Gagal menyelesaikan perpindahan panggilan.'));
+            });
+          }
         }
       },
       (snapshotError) => {
@@ -764,6 +786,92 @@ export function LiveKitGroupCallPanel({
       if (!activeGroupCallRef.current) onActiveChange(false);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const addParticipantToActiveCall = async () => {
+    const call = activeGroupCallRef.current;
+    if (
+      !firebaseUser ||
+      !call ||
+      call.hostUid !== firebaseUser.uid ||
+      call.status !== 'active' ||
+      !identityKeyLinked ||
+      addingParticipant
+    ) {
+      return;
+    }
+    if (!addParticipantUid || call.invitedUids.includes(addParticipantUid)) {
+      setError('Pilih satu kontak baru yang belum diundang.');
+      return;
+    }
+    if (call.invitedUids.length >= GROUP_CALL_MAX_PARTICIPANTS - 1) {
+      setError('Panggilan sudah mencapai batas delapan peserta.');
+      return;
+    }
+    if (!call.e2eeKeyEnvelope) {
+      setError('Kunci E2EE untuk panggilan ini tidak tersedia.');
+      return;
+    }
+
+    setAddingParticipant(true);
+    setError(null);
+    try {
+      await refreshVerifiedCallIdentity(firebaseUser);
+      const identity = await loadOrCreateUserIdentityKey(firebaseUser.uid);
+      const mediaKey = await decryptLiveKitCallKeyEnvelope({
+        callId: call.callId,
+        envelope: call.e2eeKeyEnvelope,
+        recipientUid: firebaseUser.uid,
+        identityPrivateKey: identity.keyPair.privateKey,
+      });
+      const invitedUids = [...call.invitedUids, addParticipantUid];
+      const recipientUids = [firebaseUser.uid, ...invitedUids];
+      const recipients = await Promise.all(
+        recipientUids.map(async (uid) => ({
+          uid,
+          publicKeyJwk:
+            uid === firebaseUser.uid
+              ? identity.publicKeyJwk
+              : await loadVerifiedCallPublicKey(uid, contacts),
+        }))
+      );
+      const e2eeKeyEnvelope = await wrapLiveKitCallKeyEnvelope(
+        call.callId,
+        mediaKey,
+        recipients
+      );
+      const callRef = doc(db, 'groupCallRooms', call.callId);
+      await runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(callRef);
+        const latest = snapshot.exists()
+          ? toGroupCallRecord(snapshot.id, snapshot.data())
+          : null;
+        if (
+          !latest ||
+          latest.status !== 'active' ||
+          latest.hostUid !== firebaseUser.uid ||
+          latest.invitedUids.join('|') !== call.invitedUids.join('|') ||
+          latest.invitedUids.includes(addParticipantUid) ||
+          latest.invitedUids.length >= GROUP_CALL_MAX_PARTICIPANTS - 1
+        ) {
+          throw new Error('Daftar peserta panggilan berubah. Muat ulang lalu coba lagi.');
+        }
+        transaction.update(callRef, {
+          invitedUids,
+          e2eeKeyEnvelope,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      setAddParticipantUid('');
+      setShowAddParticipants(false);
+    } catch (addError) {
+      console.error('Failed to add a participant to the active call:', {
+        code: getErrorCode(addError),
+      });
+      setError(getErrorMessage(addError, 'Gagal mengundang kontak ke panggilan aktif.'));
+    } finally {
+      setAddingParticipant(false);
     }
   };
 
@@ -1041,6 +1149,79 @@ export function LiveKitGroupCallPanel({
                   {displayedParticipants.length + 1}/{GROUP_CALL_MAX_PARTICIPANTS} peserta
                 </span>
               </div>
+
+              {activeGroupCall.hostUid === firebaseUser?.uid &&
+                remainingActiveInviteSlots > 0 &&
+                activeCallInviteContacts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAddParticipants((shown) => !shown);
+                      setAddParticipantUid('');
+                      setError(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/40 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-400/20"
+                  >
+                    <UserPlus className="h-4 w-4" aria-hidden="true" />
+                    Tambah peserta
+                  </button>
+                )}
+
+              {showAddParticipants && activeGroupCall.hostUid === firebaseUser?.uid && (
+                <div className="space-y-3 rounded-lg border border-amber-200/20 bg-stone-900/70 p-3">
+                  <div>
+                    <p className="text-sm font-semibold text-stone-100">Undang ke panggilan aktif</p>
+                    <p className="mt-1 text-xs text-stone-400">
+                      Pilih satu kontak. Maksimal {GROUP_CALL_MAX_PARTICIPANTS} peserta termasuk kamu.
+                    </p>
+                  </div>
+                  <div className="max-h-44 divide-y divide-stone-800 overflow-y-auto rounded-md border border-stone-800">
+                    {activeCallInviteContacts.map((contact) => (
+                      <label
+                        key={contact.contactUid}
+                        className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-stone-800/70"
+                      >
+                        <input
+                          type="radio"
+                          name="active-call-participant"
+                          checked={addParticipantUid === contact.contactUid}
+                          onChange={() => setAddParticipantUid(contact.contactUid)}
+                          className="accent-amber-400"
+                        />
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-medium text-stone-100">
+                            {contact.contactName || contact.profileName}
+                          </span>
+                          <span className="block truncate text-[11px] text-stone-400">
+                            {contact.phoneNumber}
+                          </span>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={addingParticipant}
+                      onClick={() => {
+                        setShowAddParticipants(false);
+                        setAddParticipantUid('');
+                      }}
+                      className="rounded-md border border-stone-700 px-3 py-2 text-xs text-stone-200 hover:bg-stone-800 disabled:opacity-50"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={addingParticipant || !addParticipantUid}
+                      onClick={() => void addParticipantToActiveCall()}
+                      className="rounded-md bg-amber-400 px-3 py-2 text-xs font-semibold text-stone-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {addingParticipant ? 'Mengirim undangan...' : 'Undang'}
+                    </button>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <ParticipantTile

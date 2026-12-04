@@ -656,6 +656,21 @@ service cloud.firestore {
         && (inviteCount < 7 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[6], sourcePeerUid));
     }
 
+    function isSingleNewSavedGroupInvite(ownerUid, existingInvitedUids, incomingInvitedUids) {
+      let existingCount = existingInvitedUids.size();
+      return existingCount < 7
+        && incomingInvitedUids.size() == existingCount + 1
+        && incomingInvitedUids.hasAll(existingInvitedUids)
+        && !(incomingInvitedUids[existingCount] in existingInvitedUids)
+        && (existingCount < 1 || incomingInvitedUids[0] == existingInvitedUids[0])
+        && (existingCount < 2 || incomingInvitedUids[1] == existingInvitedUids[1])
+        && (existingCount < 3 || incomingInvitedUids[2] == existingInvitedUids[2])
+        && (existingCount < 4 || incomingInvitedUids[3] == existingInvitedUids[3])
+        && (existingCount < 5 || incomingInvitedUids[4] == existingInvitedUids[4])
+        && (existingCount < 6 || incomingInvitedUids[5] == existingInvitedUids[5])
+        && isSavedContact(ownerUid, incomingInvitedUids[existingCount]);
+    }
+
     function isValidGroupCallCreate(callId, data) {
       let invitedUids = data.invitedUids;
       let sourcePeerUid = groupCallSourcePeerUid(data);
@@ -982,13 +997,11 @@ service cloud.firestore {
         && existing().status != 'ended'
         && existing().keys().hasAny(['e2eeKeyEnvelope'])
         && incoming().keys().hasAny(['e2eeKeyEnvelope'])
-        && incoming().e2eeKeyEnvelope == existing().e2eeKeyEnvelope
         && isValidGroupCall(incoming())
         && incoming().callId == existing().callId
         && incoming().hostUid == existing().hostUid
         && incoming().hostName == existing().hostName
         && incoming().mode == existing().mode
-        && incoming().invitedUids == existing().invitedUids
         && groupCallSourceRoomCode(incoming()) == groupCallSourceRoomCode(existing())
         && groupCallSourcePeerUid(incoming()) == groupCallSourcePeerUid(existing())
         && incoming().createdAt == existing().createdAt
@@ -998,6 +1011,8 @@ service cloud.firestore {
             existing().status == 'creating'
             && existing().hostUid == request.auth.uid
             && incoming().status == 'ringing'
+            && incoming().invitedUids == existing().invitedUids
+            && incoming().e2eeKeyEnvelope == existing().e2eeKeyEnvelope
             && (
               (
                 isNonEmptyStr(incoming().meteredRoomName, 128)
@@ -1019,6 +1034,8 @@ service cloud.firestore {
           (
             existing().hostUid == request.auth.uid
             && incoming().status == 'ended'
+            && incoming().invitedUids == existing().invitedUids
+            && incoming().e2eeKeyEnvelope == existing().e2eeKeyEnvelope
             && incoming().acceptedUids == existing().acceptedUids
             && incoming().declinedUids == existing().declinedUids
             && incoming().meteredRoomName == existing().meteredRoomName
@@ -1030,6 +1047,8 @@ service cloud.firestore {
             existing().status in ['ringing', 'active']
             &&
             request.auth.uid in existing().invitedUids
+            && incoming().invitedUids == existing().invitedUids
+            && incoming().e2eeKeyEnvelope == existing().e2eeKeyEnvelope
             && request.auth.uid in incoming().acceptedUids
             && !(request.auth.uid in existing().acceptedUids)
             && incoming().acceptedUids.size() == existing().acceptedUids.size() + 1
@@ -1045,6 +1064,8 @@ service cloud.firestore {
           ||
           (
             request.auth.uid in existing().invitedUids
+            && incoming().invitedUids == existing().invitedUids
+            && incoming().e2eeKeyEnvelope == existing().e2eeKeyEnvelope
             && !(request.auth.uid in existing().acceptedUids)
             && !(request.auth.uid in existing().declinedUids)
             && request.auth.uid in incoming().declinedUids
@@ -1060,6 +1081,8 @@ service cloud.firestore {
           (
             existing().status in ['ringing', 'active']
             && request.auth.uid in existing().acceptedUids
+            && incoming().invitedUids == existing().invitedUids
+            && incoming().e2eeKeyEnvelope == existing().e2eeKeyEnvelope
             && !(request.auth.uid in groupCallJoinedUids(existing()))
             && request.auth.uid in incoming().joinedUids
             && incoming().joinedUids.size() == groupCallJoinedUids(existing()).size() + 1
@@ -1070,6 +1093,27 @@ service cloud.firestore {
             && incoming().meteredRoomName == existing().meteredRoomName
             && groupCallLiveKitRoomName(incoming()) == groupCallLiveKitRoomName(existing())
             && incoming().diff(existing()).affectedKeys().hasOnly(['joinedUids', 'updatedAt'])
+          )
+          ||
+          (
+            existing().status == 'active'
+            && existing().hostUid == request.auth.uid
+            && incoming().status == existing().status
+            && isSingleNewSavedGroupInvite(request.auth.uid, existing().invitedUids, incoming().invitedUids)
+            && !(incoming().hostUid in incoming().invitedUids)
+            && incoming().acceptedUids == existing().acceptedUids
+            && incoming().declinedUids == existing().declinedUids
+            && incoming().meteredRoomName == existing().meteredRoomName
+            && groupCallLiveKitRoomName(incoming()) == groupCallLiveKitRoomName(existing())
+            && isValidLiveKitCallKeyEnvelopeHeader(incoming().e2eeKeyEnvelope)
+            && groupCallEnvelopeMatchesParticipants(
+              incoming().e2eeKeyEnvelope,
+              incoming().hostUid,
+              incoming().invitedUids
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'invitedUids', 'e2eeKeyEnvelope', 'updatedAt'
+            ])
           )
         );
       allow delete: if false;

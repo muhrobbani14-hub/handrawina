@@ -22,12 +22,24 @@ export async function createLiveKitCallKeyEnvelope(
 ): Promise<{ envelope: LiveKitCallKeyEnvelope; key: string }> {
   const keyBytes = globalThis.crypto.getRandomValues(new Uint8Array(32));
   const key = bytesToBase64(keyBytes);
+  const envelope = await wrapLiveKitCallKeyEnvelope(callId, key, recipients);
+  return { envelope, key };
+}
+
+export async function wrapLiveKitCallKeyEnvelope(
+  callId: string,
+  key: string,
+  recipients: E2eeRecipient[]
+): Promise<LiveKitCallKeyEnvelope> {
+  if (!/^[A-Za-z0-9+/]{43}=$/.test(key)) {
+    throw new Error('Kunci media panggilan tidak valid.');
+  }
   const encrypted = await encryptE2eePayloadForRecipients({
     plaintext: key,
     aad: `handrawina:livekit:call:${callId}:key:v1`,
     recipients,
   });
-  return { envelope: encrypted, key };
+  return encrypted;
 }
 
 export async function decryptLiveKitCallKeyEnvelope(params: {

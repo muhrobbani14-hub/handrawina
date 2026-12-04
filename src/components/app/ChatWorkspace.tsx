@@ -7,6 +7,7 @@ import {
   Check,
   CheckCheck,
   Code2,
+  Copy,
   Download,
   Image as ImageIcon,
   Lock,
@@ -299,6 +300,10 @@ export function ChatWorkspace({
 
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{
+    messageId: string;
+    label: string;
+  } | null>(null);
   const [downloadingAttachmentId, setDownloadingAttachmentId] = useState<string | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [inspectedMsgId, setInspectedMsgId] = useState<string | null>(null);
@@ -385,6 +390,23 @@ export function ChatWorkspace({
         : [...currentIds, conversationId];
       return { ...current, [account.accountId]: updatedIds };
     });
+  };
+
+  const handleCopyMessage = async (message: ChatMessage) => {
+    const textToCopy =
+      message.plaintext.trim() || message.mediaLabel || message.mediaAttachment?.fileName || '';
+    if (!textToCopy) return;
+
+    try {
+      await navigator.clipboard.writeText(textToCopy);
+      setCopyFeedback({ messageId: message.id, label: 'Tersalin' });
+    } catch {
+      setCopyFeedback({ messageId: message.id, label: 'Gagal menyalin' });
+    }
+
+    window.setTimeout(() => {
+      setCopyFeedback((current) => (current?.messageId === message.id ? null : current));
+    }, 1800);
   };
 
   const filteredConversations = useMemo(
@@ -1434,6 +1456,21 @@ export function ChatWorkspace({
 
                       <div className="flex items-center justify-between gap-4 mt-1.5 text-[11px] text-stone-300/80">
                         <div className="flex items-center gap-2">
+                          {(msg.plaintext.trim() || msg.mediaLabel || msg.mediaAttachment?.fileName) && (
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyMessage(msg)}
+                              aria-label={`Salin pesan dari ${msg.senderName}`}
+                              className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5] underline-offset-2 hover:underline cursor-pointer"
+                            >
+                              {copyFeedback?.messageId === msg.id && copyFeedback.label === 'Tersalin' ? (
+                                <Check className="w-3 h-3" aria-hidden="true" />
+                              ) : (
+                                <Copy className="w-3 h-3" aria-hidden="true" />
+                              )}
+                              {copyFeedback?.messageId === msg.id ? copyFeedback.label : 'Salin'}
+                            </button>
+                          )}
                           {msg.envelope && (
                             <button
                               type="button"

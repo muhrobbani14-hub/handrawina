@@ -809,12 +809,13 @@ service cloud.firestore {
           && isValidId(conversationId)
           && request.auth.uid == userId
           && incoming().keys().hasOnly([
-            'ownerUid', 'conversationId', 'pinned', 'archived', 'updatedAt'
+            'ownerUid', 'conversationId', 'pinned', 'archived', 'markedUnread', 'updatedAt'
           ])
           && incoming().ownerUid == request.auth.uid
           && incoming().conversationId == conversationId
           && incoming().pinned is bool
           && incoming().archived is bool
+          && incoming().markedUnread is bool
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId))
           && exists(/databases/$(database)/documents/conversations/$(conversationId))
@@ -827,8 +828,11 @@ service cloud.firestore {
           && incoming().conversationId == existing().conversationId
           && incoming().pinned is bool
           && incoming().archived is bool
+          && incoming().markedUnread is bool
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'archived', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'pinned', 'archived', 'markedUnread', 'updatedAt'
+          ])
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
         allow delete: if false;
       }

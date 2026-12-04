@@ -262,8 +262,12 @@ export default function App() {
     (id: string) => {
       setActiveConvId(id);
       cloud.markConversationRead(id);
+      const preference = cloud.conversationPreferences[id];
+      if (preference?.markedUnread) {
+        void cloud.setConversationPreference(id, { ...preference, markedUnread: false });
+      }
     },
-    [cloud.markConversationRead]
+    [cloud.conversationPreferences, cloud.markConversationRead, cloud.setConversationPreference]
   );
 
   const handleSendMessage = useCallback(

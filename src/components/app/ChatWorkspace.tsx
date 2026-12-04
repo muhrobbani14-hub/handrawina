@@ -14,6 +14,7 @@ import {
   Forward,
   Image as ImageIcon,
   Lock,
+  Mail,
   MessageSquarePlus,
   Mic,
   Paperclip,
@@ -358,6 +359,10 @@ export function ChatWorkspace({
         ...conversation,
         pinned: conversationPreferences[conversation.id]?.pinned ?? Boolean(conversation.pinned),
         archived: conversationPreferences[conversation.id]?.archived ?? Boolean(conversation.archived),
+        unreadCount:
+          conversationPreferences[conversation.id]?.markedUnread && conversation.unreadCount === 0
+            ? 1
+            : conversation.unreadCount,
       })),
     [conversations, conversationPreferences]
   );
@@ -397,6 +402,7 @@ export function ChatWorkspace({
               onSetConversationPreference(conversationId, {
                 pinned: legacyPinned.has(conversationId),
                 archived: legacyArchived.has(conversationId),
+                markedUnread: false,
               })
             )
         );
@@ -431,6 +437,7 @@ export function ChatWorkspace({
       await onSetConversationPreference(conversationId, {
         pinned: !conversation.pinned,
         archived: conversation.archived,
+        markedUnread: conversationPreferences[conversationId]?.markedUnread ?? false,
       });
     } catch (error) {
       setChatActionError(error instanceof Error ? error.message : 'Favorit obrolan gagal disimpan.');
@@ -445,6 +452,7 @@ export function ChatWorkspace({
       await onSetConversationPreference(conversationId, {
         pinned: conversation.pinned,
         archived: !conversation.archived,
+        markedUnread: conversationPreferences[conversationId]?.markedUnread ?? false,
       });
     } catch (error) {
       setChatActionError(error instanceof Error ? error.message : 'Arsip obrolan gagal disimpan.');
@@ -466,6 +474,21 @@ export function ChatWorkspace({
       );
     } finally {
       setChangingMute(false);
+    }
+  };
+
+  const handleMarkConversationUnread = async () => {
+    if (!activeConv) return;
+    setChatActionError(null);
+    try {
+      await onSetConversationPreference(activeConv.id, {
+        pinned: activeConv.pinned,
+        archived: activeConv.archived,
+        markedUnread: true,
+      });
+      setMobileShowThread(false);
+    } catch (error) {
+      setChatActionError(error instanceof Error ? error.message : 'Obrolan gagal ditandai belum dibaca.');
     }
   };
 
@@ -1413,6 +1436,15 @@ export function ChatWorkspace({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleMarkConversationUnread()}
+                  aria-label={`Tandai ${activeConv.name} belum dibaca`}
+                  title="Tandai belum dibaca"
+                  className="p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer text-slate-300 hover:text-amber-200 hover:bg-white/8"
+                >
+                  <Mail className="w-4 h-4" aria-hidden="true" />
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleToggleConversationMute()}

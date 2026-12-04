@@ -1745,6 +1745,7 @@ export function subscribeUserMutedConversations(
 export type FirestoreConversationPreference = {
   pinned: boolean;
   archived: boolean;
+  markedUnread: boolean;
 };
 
 export function subscribeUserConversationPreferences(
@@ -1765,7 +1766,11 @@ export function subscribeUserConversationPreferences(
           const data = item.data();
           return [
             item.id,
-            { pinned: Boolean(data.pinned), archived: Boolean(data.archived) },
+            {
+              pinned: Boolean(data.pinned),
+              archived: Boolean(data.archived),
+              markedUnread: Boolean(data.markedUnread),
+            },
           ];
         })
       );
@@ -1789,6 +1794,7 @@ export async function setFirestoreConversationPreference(
       conversationId: safeConversationId,
       pinned: Boolean(preference.pinned),
       archived: Boolean(preference.archived),
+      markedUnread: Boolean(preference.markedUnread),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

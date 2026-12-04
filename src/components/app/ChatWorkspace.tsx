@@ -57,6 +57,7 @@ import {
 
 const MAX_VOICE_DURATION_SECONDS = 120;
 const VOICE_RECORDING_BITRATE = 32_000;
+const FAVORITES_STORAGE_KEY = 'handrawina:conversation-favorites:v1';
 
 interface ChatWorkspaceProps {
   account: AccountProfile;
@@ -260,6 +261,20 @@ export function ChatWorkspace({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterKind, setFilterKind] = useState<ChatFilterKind>('all');
   const [mobileShowThread, setMobileShowThread] = useState(false);
+  const [favoritesByAccount, setFavoritesByAccount] = useState<Record<string, string[]>>(() => {
+    try {
+      const saved = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
+      const parsed: unknown = saved ? JSON.parse(saved) : {};
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      return Object.fromEntries(
+        Object.entries(parsed).filter(
+          ([, ids]) => Array.isArray(ids) && ids.every((id) => typeof id === 'string')
+        )
+      ) as Record<string, string[]>;
+    } catch {
+      return {};
+    }
+  });
   const [pendingSearchTarget, setPendingSearchTarget] = useState<{
     conversationId: string;
     messageId: string;
@@ -304,10 +319,42 @@ export function ChatWorkspace({
   const cancelVoiceRecordingRef = useRef(false);
   const componentMountedRef = useRef(true);
 
+  const favoriteIds = favoritesByAccount[account.accountId] ?? [];
+  const conversationsWithFavorites = useMemo(
+    () =>
+      conversations.map((conversation) => ({
+        ...conversation,
+        pinned: Boolean(conversation.pinned || favoriteIds.includes(conversation.id)),
+      })),
+    [conversations, favoriteIds]
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(favoritesByAccount));
+    } catch {
+      // Keep favorites available for this session if storage is unavailable.
+    }
+  }, [favoritesByAccount]);
+
+  const handleToggleFavorite = async (conversationId: string) => {
+    if (onToggleFavorite) {
+      await onToggleFavorite(conversationId);
+      return;
+    }
+    setFavoritesByAccount((current) => {
+      const currentIds = current[account.accountId] ?? [];
+      const updatedIds = currentIds.includes(conversationId)
+        ? currentIds.filter((id) => id !== conversationId)
+        : [...currentIds, conversationId];
+      return { ...current, [account.accountId]: updatedIds };
+    });
+  };
+
   const filteredConversations = useMemo(
     () => {
       const query = searchQuery.trim().toLocaleLowerCase();
-      const matchingFilter = filterConversations(conversations, {
+      const matchingFilter = filterConversations(conversationsWithFavorites, {
         query: '',
         filter: filterKind,
       });
@@ -327,13 +374,15 @@ export function ChatWorkspace({
         );
       });
     },
-    [conversations, searchQuery, filterKind, messagesByConv]
+    [conversationsWithFavorites, searchQuery, filterKind, messagesByConv]
   );
 
   const totalUnread = useMemo(() => getTotalUnreadCount(conversations), [conversations]);
 
   const activeConv =
-    conversations.find((c) => c.id === activeConvId) ?? conversations[0] ?? null;
+    conversationsWithFavorites.find((c) => c.id === activeConvId) ??
+    conversationsWithFavorites[0] ??
+    null;
   const activeMessages = activeConv ? messagesByConv[activeConv.id] ?? [] : [];
   const activeSearchMatches = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
@@ -1042,26 +1091,24 @@ export function ChatWorkspace({
               </div>
 
               <div className="flex items-center gap-1 shrink-0">
-                {onToggleFavorite && (
-                  <button
-                    type="button"
-                    onClick={() => void onToggleFavorite(activeConv.id)}
-                    aria-label={
-                      activeConv.pinned
-                        ? `Hapus ${activeConv.name} dari Favorit`
-                        : `Tandai ${activeConv.name} sebagai Favorit`
-                    }
-                    className={`p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer ${
-                      activeConv.pinned
-                        ? 'text-amber-300 bg-amber-400/14'
-                        : 'text-slate-300 hover:text-amber-200 hover:bg-white/8'
-                    }`}
-                  >
-                    <Star
-                      className={`w-4 h-4 ${activeConv.pinned ? 'fill-amber-300' : ''}`}
-                    />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => void handleToggleFavorite(activeConv.id)}
+                  aria-label={
+                    activeConv.pinned
+                      ? `Hapus ${activeConv.name} dari Favorit`
+                      : `Tandai ${activeConv.name} sebagai Favorit`
+                  }
+                  className={`p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer ${
+                    activeConv.pinned
+                      ? 'text-amber-300 bg-amber-400/14'
+                      : 'text-slate-300 hover:text-amber-200 hover:bg-white/8'
+                  }`}
+                >
+                  <Star
+                    className={`w-4 h-4 ${activeConv.pinned ? 'fill-amber-300' : ''}`}
+                  />
+                </button>
 
                 <button
                   type="button"

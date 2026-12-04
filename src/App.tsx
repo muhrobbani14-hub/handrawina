@@ -224,10 +224,42 @@ export default function App() {
   useEffect(() => {
     if (!isCloudMultiUser) return;
     if (cloud.conversations.length === 0) return;
+    const notificationUrl = new URL(window.location.href);
+    const notificationConversationId = notificationUrl.searchParams.get('conversationId');
+    if (notificationConversationId) {
+      const targetConversation = cloud.conversations.find(
+        (conversation) => conversation.id === notificationConversationId
+      );
+      notificationUrl.searchParams.delete('conversationId');
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${notificationUrl.pathname}${notificationUrl.search}${notificationUrl.hash}`
+      );
+      if (targetConversation) {
+        setActiveConvId(targetConversation.id);
+        cloud.markConversationRead(targetConversation.id);
+        const preference = cloud.conversationPreferences[targetConversation.id];
+        if (preference?.markedUnread) {
+          void cloud.setConversationPreference(targetConversation.id, {
+            ...preference,
+            markedUnread: false,
+          });
+        }
+        return;
+      }
+    }
     if (!cloud.conversations.some((c) => c.id === activeConvId)) {
       setActiveConvId(cloud.conversations[0].id);
     }
-  }, [isCloudMultiUser, cloud.conversations, activeConvId]);
+  }, [
+    isCloudMultiUser,
+    cloud.conversations,
+    cloud.conversationPreferences,
+    cloud.markConversationRead,
+    cloud.setConversationPreference,
+    activeConvId,
+  ]);
 
   // Cloud data is authoritative; features without cloud storage remain empty until implemented.
   const effectiveSnapshot: EffectiveAppData | null = useMemo(() => {

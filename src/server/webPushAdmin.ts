@@ -349,6 +349,7 @@ export async function sendWebPushForMessage(params: {
   const payload = JSON.stringify({
     title: 'Pesan baru',
     body: 'Kamu menerima pesan baru di Handrawina.',
+    conversationId: params.conversationId,
   });
   try {
     for (let offset = 0; offset < uniqueSubscriptions.length; offset += MAX_WEB_PUSH_BATCH) {

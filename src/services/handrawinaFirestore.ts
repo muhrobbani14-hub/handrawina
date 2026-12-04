@@ -1753,6 +1753,7 @@ export type FirestoreConversationPreference = {
   pinned: boolean;
   archived: boolean;
   markedUnread: boolean;
+  starredMessageIds: string[];
 };
 
 export function subscribeUserConversationPreferences(
@@ -1777,6 +1778,9 @@ export function subscribeUserConversationPreferences(
               pinned: Boolean(data.pinned),
               archived: Boolean(data.archived),
               markedUnread: Boolean(data.markedUnread),
+              starredMessageIds: Array.isArray(data.starredMessageIds)
+                ? Array.from(new Set(data.starredMessageIds.filter((id): id is string => typeof id === 'string'))).slice(0, 500)
+                : [],
             },
           ];
         })
@@ -1802,6 +1806,7 @@ export async function setFirestoreConversationPreference(
       pinned: Boolean(preference.pinned),
       archived: Boolean(preference.archived),
       markedUnread: Boolean(preference.markedUnread),
+      starredMessageIds: Array.from(new Set(preference.starredMessageIds.filter(Boolean))).slice(0, 500),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

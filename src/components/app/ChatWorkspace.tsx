@@ -65,6 +65,7 @@ import {
 } from '../../utils/handrawinaState';
 
 const MAX_VOICE_DURATION_SECONDS = 120;
+const MAX_STARRED_MESSAGES_PER_CONVERSATION = 500;
 const VOICE_RECORDING_BITRATE = 32_000;
 const PREVIEWABLE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 const PREVIEWABLE_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm'];
@@ -327,6 +328,8 @@ export function ChatWorkspace({
   const [inspectedMsgId, setInspectedMsgId] = useState<string | null>(null);
   const [showSharedMedia, setShowSharedMedia] = useState(false);
   const [sharedMediaFilter, setSharedMediaFilter] = useState<'media' | 'documents' | 'voice'>('media');
+  const [showStarredMessages, setShowStarredMessages] = useState(false);
+  const [starSavingMessageId, setStarSavingMessageId] = useState<string | null>(null);
 
   // Voice recording state
   const [recordingVoice, setRecordingVoice] = useState(false);
@@ -444,6 +447,7 @@ export function ChatWorkspace({
                 pinned: legacyPinned.has(conversationId),
                 archived: legacyArchived.has(conversationId),
                 markedUnread: false,
+                starredMessageIds: [],
               })
             )
         );
@@ -479,9 +483,39 @@ export function ChatWorkspace({
         pinned: !conversation.pinned,
         archived: conversation.archived,
         markedUnread: conversationPreferences[conversationId]?.markedUnread ?? false,
+        starredMessageIds: conversationPreferences[conversationId]?.starredMessageIds ?? [],
       });
     } catch (error) {
       setChatActionError(error instanceof Error ? error.message : 'Favorit obrolan gagal disimpan.');
+    }
+  };
+
+  const handleToggleMessageStar = async (message: ChatMessage) => {
+    if (!activeConv || starSavingMessageId) return;
+    const currentPreference = conversationPreferences[activeConv.id];
+    const currentIds = currentPreference?.starredMessageIds ?? [];
+    const isStarred = currentIds.includes(message.id);
+    if (!isStarred && currentIds.length >= MAX_STARRED_MESSAGES_PER_CONVERSATION) {
+      setChatActionError(`Per obrolan, kamu bisa membintangi hingga ${MAX_STARRED_MESSAGES_PER_CONVERSATION} pesan.`);
+      return;
+    }
+
+    const nextIds = isStarred
+      ? currentIds.filter((messageId) => messageId !== message.id)
+      : [...currentIds, message.id];
+    setChatActionError(null);
+    setStarSavingMessageId(message.id);
+    try {
+      await onSetConversationPreference(activeConv.id, {
+        pinned: activeConv.pinned ?? false,
+        archived: activeConv.archived ?? false,
+        markedUnread: currentPreference?.markedUnread ?? false,
+        starredMessageIds: nextIds,
+      });
+    } catch (error) {
+      setChatActionError(error instanceof Error ? error.message : 'Perubahan pesan berbintang gagal disimpan.');
+    } finally {
+      setStarSavingMessageId(null);
     }
   };
 
@@ -494,6 +528,7 @@ export function ChatWorkspace({
         pinned: conversation.pinned,
         archived: !conversation.archived,
         markedUnread: conversationPreferences[conversationId]?.markedUnread ?? false,
+        starredMessageIds: conversationPreferences[conversationId]?.starredMessageIds ?? [],
       });
     } catch (error) {
       setChatActionError(error instanceof Error ? error.message : 'Arsip obrolan gagal disimpan.');
@@ -526,6 +561,7 @@ export function ChatWorkspace({
         pinned: activeConv.pinned,
         archived: activeConv.archived,
         markedUnread: true,
+        starredMessageIds: conversationPreferences[activeConv.id]?.starredMessageIds ?? [],
       });
       setMobileShowThread(false);
     } catch (error) {
@@ -636,6 +672,14 @@ export function ChatWorkspace({
     conversationsWithFavorites[0] ??
     null;
   const activeMessages = activeConv ? messagesByConv[activeConv.id] ?? [] : [];
+  const starredMessageIds = activeConv
+    ? conversationPreferences[activeConv.id]?.starredMessageIds ?? []
+    : [];
+  const starredMessageIdSet = useMemo(() => new Set(starredMessageIds), [starredMessageIds]);
+  const starredMessages = useMemo(
+    () => activeMessages.filter((message) => starredMessageIdSet.has(message.id)),
+    [activeMessages, starredMessageIdSet]
+  );
   const sharedAttachments = useMemo(
     () => activeMessages.filter((message) => Boolean(message.mediaAttachment)),
     [activeMessages]
@@ -672,6 +716,7 @@ export function ChatWorkspace({
   );
   useEffect(() => {
     setShowSharedMedia(false);
+    setShowStarredMessages(false);
     setSharedMediaFilter('media');
     setReplyJumpedMessageId(null);
   }, [activeConvId]);
@@ -1128,6 +1173,7 @@ export function ChatWorkspace({
 
   const handleJumpToMessage = (messageId: string) => {
     setShowSharedMedia(false);
+    setShowStarredMessages(false);
     window.requestAnimationFrame(() => {
       const target = Array.from(
         document.querySelectorAll<HTMLElement>('[data-message-id]')
@@ -1715,6 +1761,16 @@ export function ChatWorkspace({
               <div className="flex items-center gap-3">
                 <button
                   type="button"
+                  onClick={() => setShowStarredMessages(true)}
+                  aria-label={`Buka pesan berbintang${starredMessageIds.length ? `, ${starredMessageIds.length} pesan` : ''}`}
+                  aria-expanded={showStarredMessages}
+                  className="inline-flex items-center gap-1 text-amber-200 hover:text-[#FFEDD5] cursor-pointer whitespace-nowrap"
+                >
+                  <Star className="w-3 h-3" aria-hidden="true" />
+                  Berbintang ({starredMessageIds.length})
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowSharedMedia(true)}
                   aria-label={`Buka media dan dokumen yang dibagikan${sharedAttachments.length ? `, ${sharedAttachments.length} lampiran` : ''}`}
                   aria-expanded={showSharedMedia}
@@ -1848,6 +1904,7 @@ export function ChatWorkspace({
                 }
 
                 const isSelf = msg.senderId === 'self' || msg.senderId === account.accountId;
+                const isStarred = starredMessageIdSet.has(msg.id);
                 const isInspected = inspectedMsgId === msg.id;
                 const isPreviewableImage = Boolean(
                   msg.mediaAttachment &&
@@ -2020,6 +2077,17 @@ export function ChatWorkspace({
                           >
                             <Reply className="w-3 h-3" aria-hidden="true" />
                             Balas
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleMessageStar(msg)}
+                            disabled={starSavingMessageId !== null}
+                            aria-label={isStarred ? 'Hapus pesan dari pesan berbintang' : 'Bintangi pesan'}
+                            aria-pressed={isStarred}
+                            title={isStarred ? 'Hapus dari pesan berbintang' : 'Bintangi pesan'}
+                            className={`inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-white/10 disabled:opacity-50 ${isStarred ? 'text-amber-300' : 'text-amber-200/90 hover:text-[#FFEDD5]'}`}
+                          >
+                            <Star className={`h-3 w-3 ${isStarred ? 'fill-amber-300' : ''}`} aria-hidden="true" />
                           </button>
                           {(msg.plaintext.trim() || msg.mediaAttachment) && (
                             <button
@@ -2308,6 +2376,81 @@ export function ChatWorkspace({
           </>
         )}
       </section>
+
+      {showStarredMessages && activeConv && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Pesan berbintang di obrolan ${activeConv.name}`}
+          className="fixed inset-0 z-50 flex justify-end bg-black/65"
+          onClick={() => setShowStarredMessages(false)}
+        >
+          <section
+            className="flex h-full w-full max-w-xl flex-col border-l border-[#FDBA74]/25 bg-[#071329] text-stone-100 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-4 sm:px-6">
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-semibold">Pesan Berbintang</h2>
+                <p className="mt-0.5 truncate text-xs text-slate-400">{activeConv.name} · {starredMessageIds.length} pesan</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowStarredMessages(false)}
+                aria-label="Tutup pesan berbintang"
+                className="rounded-full p-2 text-slate-300 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </header>
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:p-6">
+              {starredMessages.length === 0 ? (
+                <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-center text-sm text-slate-400">
+                  <Star className="h-6 w-6 text-amber-300" aria-hidden="true" />
+                  <p>Belum ada pesan berbintang di obrolan ini.</p>
+                  <p className="max-w-sm text-xs text-slate-500">Ketuk ikon bintang pada pesan untuk menyimpannya di daftar pribadi ini.</p>
+                </div>
+              ) : (
+                starredMessages.map((message) => {
+                  const excerpt = message.plaintext.trim() ||
+                    message.mediaAttachment?.fileName ||
+                    message.product?.title ||
+                    (message.kind === 'voice' ? 'Pesan suara' : 'Lampiran');
+                  return (
+                    <article key={message.id} className="rounded-xl border border-white/10 bg-white/[0.035] p-3 sm:p-4">
+                      <div className="flex items-start gap-3">
+                        <Star className="mt-0.5 h-4 w-4 shrink-0 fill-amber-300 text-amber-300" aria-hidden="true" />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-[11px] text-amber-200">{message.senderName} · {message.timestamp}</p>
+                          <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-sm text-stone-100">{excerpt}</p>
+                        </div>
+                      </div>
+                      <div className="mt-3 flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleMessageStar(message)}
+                          disabled={starSavingMessageId !== null}
+                          className="rounded-lg px-3 py-2 text-xs text-slate-300 hover:bg-white/8 hover:text-white disabled:opacity-50"
+                        >
+                          Hapus bintang
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleJumpToMessage(message.id)}
+                          className="rounded-lg border border-[#FDBA74]/25 px-3 py-2 text-xs text-amber-100 hover:bg-[#FDBA74]/10"
+                        >
+                          Lihat pesan
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          </section>
+        </div>
+      )}
 
       {showSharedMedia && activeConv && (
         <div

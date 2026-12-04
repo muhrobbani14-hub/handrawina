@@ -810,13 +810,14 @@ service cloud.firestore {
           && isValidId(conversationId)
           && request.auth.uid == userId
           && incoming().keys().hasOnly([
-            'ownerUid', 'conversationId', 'pinned', 'archived', 'markedUnread', 'updatedAt'
+            'ownerUid', 'conversationId', 'pinned', 'archived', 'markedUnread', 'starredMessageIds', 'updatedAt'
           ])
           && incoming().ownerUid == request.auth.uid
           && incoming().conversationId == conversationId
           && incoming().pinned is bool
           && incoming().archived is bool
           && incoming().markedUnread is bool
+          && (!('starredMessageIds' in incoming()) || isBoundedStringList(incoming().starredMessageIds, 0, 500))
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId))
           && exists(/databases/$(database)/documents/conversations/$(conversationId))
@@ -830,9 +831,10 @@ service cloud.firestore {
           && incoming().pinned is bool
           && incoming().archived is bool
           && incoming().markedUnread is bool
+          && (!('starredMessageIds' in incoming()) || isBoundedStringList(incoming().starredMessageIds, 0, 500))
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'pinned', 'archived', 'markedUnread', 'updatedAt'
+            'pinned', 'archived', 'markedUnread', 'starredMessageIds', 'updatedAt'
           ])
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
         allow delete: if false;

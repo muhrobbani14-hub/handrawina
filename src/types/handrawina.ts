@@ -43,8 +43,8 @@ export interface EncryptedMediaAttachment {
   chunkCount: number;
 }
 
-// Sixteen 256 KiB Firestore chunks minus the 16-byte AES-GCM authentication tag.
-export const MAX_CHAT_ATTACHMENT_SIZE_BYTES = 16 * 256 * 1024 - 16;
+// Sixty-four 256 KiB Firestore chunks minus the 16-byte AES-GCM authentication tag.
+export const MAX_CHAT_ATTACHMENT_SIZE_BYTES = 64 * 256 * 1024 - 16;
 
 export interface ChatMessage {
   id: string;

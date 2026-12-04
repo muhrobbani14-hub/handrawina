@@ -360,7 +360,7 @@ service cloud.firestore {
           'participantIds', 'kind', 'plaintext', 'cipherAlgorithm',
           'cipherProtocol', 'cipherIvBase64', 'ciphertextBase64', 'cipherAad',
           'ratchetStep', 'encryptionMode', 'voiceDurationSec', 'mediaLabel',
-          'mediaSizeKb', 'status', 'timestampLabel', 'clientTimestampMs', 'deletedForEveryone',
+          'mediaSizeKb', 'status', 'timestampLabel', 'clientTimestampMs', 'deletedForEveryone', 'edited', 'editedAt',
           'createdAt', 'updatedAt', 'encryptionVersion', 'keyEnvelopes'
         ])
         && isValidId(data.id)
@@ -384,6 +384,12 @@ service cloud.firestore {
         && data.status in ['sent', 'delivered', 'read']
         && isNonEmptyStr(data.timestampLabel, 20)
         && (!('deletedForEveryone' in data) || data.deletedForEveryone is bool)
+        && (!('edited' in data) || data.edited is bool)
+        && (!('editedAt' in data) || data.editedAt is timestamp)
+        && (
+          (!('edited' in data) && !('editedAt' in data))
+          || (data.edited == true && data.editedAt is timestamp)
+        )
         && data.clientTimestampMs is int && data.clientTimestampMs > 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
@@ -1300,6 +1306,8 @@ service cloud.firestore {
           && incoming().senderId == request.auth.uid
           && incoming().encryptionVersion == 2
           && !('deletedForEveryone' in incoming())
+          && !('edited' in incoming())
+          && !('editedAt' in incoming())
           && incoming().plaintext == ''
           && incoming().keyEnvelopes.size() == incoming().participantIds.size()
           && incoming().createdAt == request.time
@@ -1346,6 +1354,24 @@ service cloud.firestore {
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'deletedForEveryone', 'plaintext', 'ciphertextBase64', 'cipherIvBase64',
                 'cipherAad', 'keyEnvelopes', 'mediaLabel', 'mediaSizeKb', 'voiceDurationSec', 'updatedAt'
+              ])
+            )
+            || (
+              existing().senderId == request.auth.uid
+              && existing().kind == 'text'
+              && existing().encryptionVersion == 2
+              && existing().createdAt > request.time - duration.value(15, 'm')
+              && (!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false)
+              && (!('deletedForEveryone' in incoming()) || incoming().deletedForEveryone == false)
+              && incoming().kind == 'text'
+              && incoming().edited == true
+              && incoming().editedAt == request.time
+              && incoming().status == existing().status
+              && incoming().participantIds == existing().participantIds
+              && incoming().keyEnvelopes.size() == existing().participantIds.size()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'keyEnvelopes', 'cipherAlgorithm', 'cipherProtocol', 'cipherIvBase64',
+                'ciphertextBase64', 'cipherAad', 'edited', 'editedAt', 'updatedAt'
               ])
             )
           );

@@ -46,7 +46,10 @@ import { AkuAiEmblem } from './components/app/AkuAiEmblem';
 import { AuthGateScreen } from './components/app/AuthGateScreen';
 import { useFirebaseHandrawina } from './hooks/useFirebaseHandrawina';
 import { connectLiveKitDirectCall } from './services/liveKitDirectCall';
-import { deleteFirestoreMessageForEveryone } from './services/handrawinaFirestore';
+import {
+  deleteFirestoreMessageForEveryone,
+  editFirestoreTextMessage,
+} from './services/handrawinaFirestore';
 import { endCallRoom } from './services/webrtcSignaling';
 import { parseHandrawinaJoinInput } from './utils/barcodeGenerator';
 import { DEFAULT_APP_SETTINGS } from './utils/settingsAndDialer';
@@ -1271,6 +1274,25 @@ export default function App() {
                       conversationId: message.conversationId,
                       messageId: message.id,
                     })
+                : undefined
+            }
+            onEditMessage={
+              cloud.firebaseUser && cloud.identityKey
+                ? (message, plaintext) => {
+                    const conversation = cloud.rawConversations.find(
+                      (item) => item.id === message.conversationId
+                    );
+                    if (!conversation) {
+                      return Promise.reject(new Error('Obrolan tidak tersedia untuk mengedit pesan.'));
+                    }
+                    return editFirestoreTextMessage({
+                      uid: cloud.firebaseUser!.uid,
+                      conversation,
+                      identityKey: cloud.identityKey!,
+                      message,
+                      plaintext,
+                    });
+                  }
                 : undefined
             }
             onCreateConversation={handleCreateConversation}

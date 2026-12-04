@@ -70,6 +70,7 @@ export interface ChatMessage {
   timestamp: string;
   createdAtMs?: number;
   deletedForEveryone?: boolean;
+  edited?: boolean;
   status: MessageStatus;
 }
 

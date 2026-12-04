@@ -226,6 +226,7 @@ export interface FirestoreMessageRecord {
   clientTimestampMs: number;
   createdAtMs?: number;
   deletedForEveryone?: boolean;
+  edited?: boolean;
 }
 
 export function sortMessagesChronologically(
@@ -270,6 +271,7 @@ export function mapMessageRecordToUi(
     timestamp: rec.timestampLabel,
     createdAtMs: rec.createdAtMs ?? rec.clientTimestampMs,
     ...(rec.deletedForEveryone ? { deletedForEveryone: true } : {}),
+    ...(rec.edited ? { edited: true } : {}),
     status: rec.status,
   };
 }

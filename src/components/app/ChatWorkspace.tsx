@@ -19,6 +19,7 @@ import {
   MessageSquarePlus,
   Mic,
   Paperclip,
+  Pencil,
   PhoneOutgoing,
   Reply,
   Search,
@@ -98,6 +99,7 @@ interface ChatWorkspaceProps {
     attachment: EncryptedMediaAttachment;
   }) => Promise<Blob>;
   onDeleteMessageForEveryone?: (message: ChatMessage) => Promise<void>;
+  onEditMessage?: (message: ChatMessage, plaintext: string) => Promise<void>;
   onCreateConversation: (params: {
     name: string;
     kind: ConversationKind;
@@ -256,6 +258,7 @@ export function ChatWorkspace({
   onSendMessage,
   onDownloadAttachment,
   onDeleteMessageForEveryone,
+  onEditMessage,
   onCreateConversation,
   onTypingChange,
   typingByConv,
@@ -334,6 +337,7 @@ export function ChatWorkspace({
   const [showStarredMessages, setShowStarredMessages] = useState(false);
   const [starSavingMessageId, setStarSavingMessageId] = useState<string | null>(null);
   const [deletingMessageId, setDeletingMessageId] = useState<string | null>(null);
+  const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
 
   // Voice recording state
   const [recordingVoice, setRecordingVoice] = useState(false);
@@ -542,6 +546,18 @@ export function ChatWorkspace({
     }
   };
 
+  const handleStartEditingMessage = (message: ChatMessage) => {
+    setEditingMessage(message);
+    setDraftText(message.plaintext);
+    setReplyingTo(null);
+    setChatActionError(null);
+  };
+
+  const handleCancelEditingMessage = () => {
+    setEditingMessage(null);
+    setDraftText('');
+  };
+
   const handleToggleArchive = async (conversationId: string) => {
     const conversation = conversationsWithFavorites.find((item) => item.id === conversationId);
     if (!conversation) return;
@@ -745,6 +761,10 @@ export function ChatWorkspace({
     setShowStarredMessages(false);
     setSharedMediaFilter('media');
     setReplyJumpedMessageId(null);
+    if (editingMessage) {
+      setEditingMessage(null);
+      setDraftText('');
+    }
   }, [activeConvId]);
   useEffect(() => {
     if (!replyJumpedMessageId) return;
@@ -898,29 +918,38 @@ export function ChatWorkspace({
     e.preventDefault();
     if (!activeConv || !draftText.trim() || sending) return;
     const content = draftText.trim();
-    setDraftText('');
     setSending(true);
-    onTypingChange(activeConv.id, false);
     try {
-      await onSendMessage({
-        conversationId: activeConv.id,
-        plaintext: content,
-        kind: 'text',
-        ...(replyingTo
-          ? {
-              replyTo: {
-                messageId: replyingTo.id,
-                senderName: replyingTo.senderName,
-                excerpt:
-                  replyingTo.plaintext ||
-                  replyingTo.mediaLabel ||
-                  replyingTo.mediaAttachment?.fileName ||
-                  'Pesan',
-              },
-            }
-          : {}),
-      });
-      setReplyingTo(null);
+      setChatActionError(null);
+      if (editingMessage) {
+        if (!onEditMessage) throw new Error('Fitur edit pesan tidak tersedia pada sesi ini.');
+        await onEditMessage(editingMessage, content);
+        setEditingMessage(null);
+      } else {
+        onTypingChange(activeConv.id, false);
+        await onSendMessage({
+          conversationId: activeConv.id,
+          plaintext: content,
+          kind: 'text',
+          ...(replyingTo
+            ? {
+                replyTo: {
+                  messageId: replyingTo.id,
+                  senderName: replyingTo.senderName,
+                  excerpt:
+                    replyingTo.plaintext ||
+                    replyingTo.mediaLabel ||
+                    replyingTo.mediaAttachment?.fileName ||
+                    'Pesan',
+                },
+              }
+            : {}),
+        });
+        setReplyingTo(null);
+      }
+      setDraftText('');
+    } catch (error) {
+      setChatActionError(error instanceof Error ? error.message : 'Pesan gagal disimpan.');
     } finally {
       setSending(false);
     }
@@ -1938,6 +1967,14 @@ export function ChatWorkspace({
                     msg.createdAtMs &&
                     Date.now() - msg.createdAtMs <= 48 * 60 * 60 * 1000
                 );
+                const canEditMessage = Boolean(
+                  onEditMessage &&
+                    isSelf &&
+                    msg.kind === 'text' &&
+                    msg.encryptionVersion === 2 &&
+                    msg.createdAtMs &&
+                    Date.now() - msg.createdAtMs <= 15 * 60 * 1000
+                );
                 const isStarred = starredMessageIdSet.has(msg.id);
                 const isInspected = inspectedMsgId === msg.id;
                 const isPreviewableImage = Boolean(
@@ -2112,6 +2149,18 @@ export function ChatWorkspace({
                             <Reply className="w-3 h-3" aria-hidden="true" />
                             Balas
                           </button>
+                          {canEditMessage && (
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditingMessage(msg)}
+                              aria-label="Edit pesan"
+                              title="Edit pesan · tersedia hingga 15 menit"
+                              className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5]"
+                            >
+                              <Pencil className="h-3 w-3" aria-hidden="true" />
+                              Edit
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => void handleToggleMessageStar(msg)}
@@ -2178,6 +2227,9 @@ export function ChatWorkspace({
                         </div>
 
                         <div className="flex items-center gap-1 font-mono tabular-nums shrink-0">
+                          {msg.edited && (
+                            <span className="font-sans text-[10px] text-stone-400">diedit</span>
+                          )}
                           <span>{msg.timestamp}</span>
                           {isSelf && (
                             <span aria-label={`Status pesan: ${msg.status}`}>
@@ -2304,6 +2356,26 @@ export function ChatWorkspace({
                   </span>
                 </div>
               )}
+              {editingMessage && (
+                <div className="mb-2 flex items-center gap-2 rounded-xl border border-amber-200/25 bg-[#102A54]/75 px-3 py-2">
+                  <Pencil className="h-4 w-4 shrink-0 text-[#FDBA74]" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[11px] font-semibold text-[#FDBA74]">
+                      Mengedit pesan
+                    </p>
+                    <p className="truncate text-xs text-slate-300">{editingMessage.plaintext}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCancelEditingMessage}
+                    aria-label="Batalkan edit pesan"
+                    className="rounded-full p-1.5 text-slate-300 hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
               {replyingTo && (
                 <div className="mb-2 flex items-center gap-2 rounded-xl border border-[#FDBA74]/25 bg-[#102A54]/75 px-3 py-2">
                   <Reply className="w-4 h-4 shrink-0 text-[#FDBA74]" aria-hidden="true" />
@@ -2361,9 +2433,10 @@ export function ChatWorkspace({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
+                    disabled={Boolean(editingMessage) || sending}
                     aria-label="Lampirkan berkas terenkripsi, maksimal hampir 32 MiB"
                     title="Maksimal hampir 32 MiB; isi file dienkripsi sebelum disimpan"
-                    className="p-2 text-slate-300 hover:text-white hover:bg-white/10 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
+                    className="p-2 text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-40 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <Paperclip className="w-4 h-4" />
                   </button>
@@ -2372,8 +2445,9 @@ export function ChatWorkspace({
                     <button
                       type="button"
                       onClick={() => setShowProductPicker((v) => !v)}
+                      disabled={Boolean(editingMessage) || sending}
                       aria-label="Lampirkan kartu produk bisnis"
-                      className="p-2 text-slate-300 hover:text-white hover:bg-white/10 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
+                      className="p-2 text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-40 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
                     >
                       <ShoppingBag className="w-4 h-4" />
                     </button>
@@ -2391,7 +2465,9 @@ export function ChatWorkspace({
                       onTypingChange(activeConv.id, e.target.value.length > 0);
                     }}
                     placeholder={
-                      activeConv.kind === 'business'
+                      editingMessage
+                        ? 'Edit pesan terenkripsi...'
+                        : activeConv.kind === 'business'
                         ? 'Ketik "harga" atau "katalog" untuk uji Auto-Reply...'
                         : 'Ketik pesan terenkripsi...'
                     }
@@ -2401,7 +2477,7 @@ export function ChatWorkspace({
                   <button
                     type="button"
                     onClick={() => void handleStartVoiceRecording()}
-                    disabled={sending}
+                    disabled={sending || Boolean(editingMessage)}
                     aria-label="Rekam pesan suara"
                     className="p-2 text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-40 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
                   >
@@ -2411,11 +2487,15 @@ export function ChatWorkspace({
                   <button
                     type="submit"
                     disabled={!draftText.trim() || sending}
-                    aria-label="Kirim pesan"
+                    aria-label={editingMessage ? 'Simpan perubahan pesan' : 'Kirim pesan'}
                     className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#071329] bg-gradient-to-r from-[#FFEDD5] via-[#FDBA74] to-[#FB923C] hover:brightness-105 disabled:opacity-40 rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
                   >
-                    <Send className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Kirim</span>
+                    {editingMessage ? (
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span className="hidden sm:inline">{editingMessage ? 'Simpan' : 'Kirim'}</span>
                   </button>
                 </form>
               )}

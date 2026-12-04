@@ -1693,6 +1693,7 @@ export function subscribeConversationMessages(
                 ? data.createdAt.toMillis()
                 : Number(data.clientTimestampMs ?? 0),
             deletedForEveryone: data.deletedForEveryone === true,
+            edited: data.edited === true,
           };
         });
         const sorted = sortMessagesChronologically(rawRecords);
@@ -1710,6 +1711,118 @@ export function subscribeConversationMessages(
       else handleFirestoreError(error, OperationType.LIST, path);
     }
   );
+}
+
+export async function editFirestoreTextMessage(params: {
+  uid: string;
+  conversation: FirestoreConversationRecord;
+  identityKey: PersistentIdentityKey;
+  message: ChatMessage;
+  plaintext: string;
+}): Promise<void> {
+  const safeUid = sanitizeFirestoreId(params.uid, 'user');
+  const safeConversationId = sanitizeFirestoreId(params.conversation.id, 'conversation');
+  const safeMessageId = sanitizeFirestoreId(params.message.id, 'message');
+  const plaintext = clampStr(
+    params.plaintext,
+    BLUEPRINT_LIMITS.messagePlaintextMax,
+    ''
+  );
+  if (!plaintext) throw new Error('Pesan tidak boleh kosong.');
+
+  const messageRef = doc(
+    db,
+    'conversations',
+    safeConversationId,
+    'messages',
+    safeMessageId
+  );
+  let snapshot;
+  try {
+    snapshot = await getDoc(messageRef);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.GET,
+      `conversations/${safeConversationId}/messages/${safeMessageId}`
+    );
+  }
+  if (!snapshot.exists()) throw new Error('Pesan sudah tidak tersedia.');
+  const existing = snapshot.data();
+  if (existing.senderId !== safeUid) {
+    throw new Error('Kamu hanya dapat mengedit pesan yang kamu kirim.');
+  }
+  if (existing.deletedForEveryone === true) {
+    throw new Error('Pesan yang sudah dihapus tidak dapat diedit.');
+  }
+  if (existing.kind !== 'text' || existing.encryptionVersion !== 2) {
+    throw new Error('Hanya pesan teks E2EE baru yang dapat diedit.');
+  }
+  const createdAtMs =
+    typeof existing.createdAt?.toMillis === 'function'
+      ? existing.createdAt.toMillis()
+      : 0;
+  if (!createdAtMs || Date.now() - createdAtMs > 15 * 60 * 1000) {
+    throw new Error('Pesan hanya bisa diedit dalam 15 menit setelah dikirim.');
+  }
+
+  const currentParticipants = Array.isArray(existing.participantIds)
+    ? existing.participantIds.map(String).sort()
+    : [];
+  const conversationParticipants = params.conversation.participantIds.slice().sort();
+  if (
+    currentParticipants.length === 0 ||
+    currentParticipants.join('|') !== conversationParticipants.join('|')
+  ) {
+    throw new Error('Daftar anggota obrolan berubah; muat ulang sebelum mengedit pesan.');
+  }
+
+  const recipients = await loadE2eeRecipients({
+    recipientUids: currentParticipants,
+    ownerUid: safeUid,
+    identityKey: params.identityKey,
+    conversation: params.conversation,
+  });
+  const aad = `${safeConversationId}:message:${safeMessageId}:sender:${safeUid}:v2`;
+  const encrypted = await encryptE2eePayloadForRecipients({
+    plaintext: JSON.stringify({
+      plaintext,
+      voiceDurationSec: 0,
+      mediaLabel: '',
+      mediaSizeKb: 0,
+      ...(params.message.replyTo
+        ? {
+            replyTo: {
+              messageId: clampStr(params.message.replyTo.messageId, 180, ''),
+              senderName: clampStr(params.message.replyTo.senderName, 80, 'Pengguna'),
+              excerpt: clampStr(params.message.replyTo.excerpt, 220, ''),
+            },
+          }
+        : {}),
+    }),
+    aad,
+    recipients,
+  });
+
+  try {
+    await updateDoc(messageRef, {
+      keyEnvelopes: encrypted.keyEnvelopes,
+      cipherAlgorithm: encrypted.cipherAlgorithm,
+      cipherProtocol: encrypted.cipherProtocol,
+      cipherIvBase64: encrypted.cipherIvBase64,
+      ciphertextBase64: encrypted.ciphertextBase64,
+      cipherAad: encrypted.cipherAad,
+      edited: true,
+      editedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `conversations/${safeConversationId}/messages/${safeMessageId}`
+    );
+  }
 }
 
 export async function deleteFirestoreMessageForEveryone(params: {

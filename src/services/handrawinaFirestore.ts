@@ -1387,10 +1387,18 @@ export async function downloadFirestoreEncryptedAttachment(params: {
   }
   const blobBuffer = new ArrayBuffer(plaintext.byteLength);
   new Uint8Array(blobBuffer).set(plaintext);
-  const contentType = ['audio/webm', 'audio/ogg', 'audio/mp4'].includes(
-    params.attachment.contentType
-  )
-    ? params.attachment.contentType
+  const supportedContentTypes = [
+    'audio/webm',
+    'audio/ogg',
+    'audio/mp4',
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'image/gif',
+    'image/avif',
+  ];
+  const contentType = supportedContentTypes.includes(params.attachment.contentType.toLowerCase())
+    ? params.attachment.contentType.toLowerCase()
     : 'application/octet-stream';
   return new Blob([blobBuffer], { type: contentType });
 }

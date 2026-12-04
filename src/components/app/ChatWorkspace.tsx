@@ -61,6 +61,7 @@ import {
 
 const MAX_VOICE_DURATION_SECONDS = 120;
 const VOICE_RECORDING_BITRATE = 32_000;
+const PREVIEWABLE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 const FAVORITES_STORAGE_KEY = 'handrawina:conversation-favorites:v1';
 const ARCHIVED_STORAGE_KEY = 'handrawina:archived-conversations:v1';
 
@@ -313,6 +314,7 @@ export function ChatWorkspace({
     label: string;
   } | null>(null);
   const [downloadingAttachmentId, setDownloadingAttachmentId] = useState<string | null>(null);
+  const [imagePreview, setImagePreview] = useState<{ objectUrl: string; fileName: string } | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [inspectedMsgId, setInspectedMsgId] = useState<string | null>(null);
 
@@ -348,6 +350,13 @@ export function ChatWorkspace({
   const voiceConversationIdRef = useRef<string | null>(null);
   const cancelVoiceRecordingRef = useRef(false);
   const componentMountedRef = useRef(true);
+
+  useEffect(() => {
+    const objectUrl = imagePreview?.objectUrl;
+    return () => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [imagePreview?.objectUrl]);
 
   const favoriteIds = favoritesByAccount[account.accountId] ?? [];
   const archivedIds = archivedByAccount[account.accountId] ?? [];
@@ -909,6 +918,32 @@ export function ChatWorkspace({
       setAttachmentError(
         error instanceof Error ? error.message : 'Lampiran gagal diunduh.'
       );
+    } finally {
+      setDownloadingAttachmentId(null);
+    }
+  };
+
+  const handlePreviewImage = async (message: ChatMessage) => {
+    if (!message.mediaAttachment || downloadingAttachmentId) return;
+    setAttachmentError(null);
+    setDownloadingAttachmentId(message.id);
+    try {
+      const blob = await onDownloadAttachment({
+        conversationId: message.conversationId,
+        messageId: message.id,
+        senderUid: message.senderId,
+        attachment: message.mediaAttachment,
+      });
+      if (!blob.type.startsWith('image/')) {
+        throw new Error('Format foto ini belum bisa dipratinjau. Coba unduh berkasnya.');
+      }
+      setImagePreview({
+        objectUrl: URL.createObjectURL(blob),
+        fileName: message.mediaAttachment.fileName,
+      });
+    } catch (error) {
+      console.error('Failed to preview encrypted chat image:', error);
+      setAttachmentError(error instanceof Error ? error.message : 'Foto gagal dibuka.');
     } finally {
       setDownloadingAttachmentId(null);
     }
@@ -1537,6 +1572,10 @@ export function ChatWorkspace({
 
                 const isSelf = msg.senderId === 'self' || msg.senderId === account.accountId;
                 const isInspected = inspectedMsgId === msg.id;
+                const isPreviewableImage = Boolean(
+                  msg.mediaAttachment &&
+                    PREVIEWABLE_IMAGE_MIME_TYPES.includes(msg.mediaAttachment.contentType.toLowerCase())
+                );
 
                 return (
                   <div
@@ -1610,7 +1649,11 @@ export function ChatWorkspace({
                       ) : msg.kind === 'media' && msg.mediaAttachment ? (
                         <div className="space-y-2 py-1">
                           <div className="flex items-center gap-3">
-                          <Paperclip className="w-4 h-4 shrink-0 text-[#FDBA74]" aria-hidden="true" />
+                          {isPreviewableImage ? (
+                            <ImageIcon className="w-4 h-4 shrink-0 text-[#FDBA74]" aria-hidden="true" />
+                          ) : (
+                            <Paperclip className="w-4 h-4 shrink-0 text-[#FDBA74]" aria-hidden="true" />
+                          )}
                           <div className="min-w-0 flex-1">
                             <div className="text-sm break-all">{msg.mediaAttachment.fileName}</div>
                             <div className="text-[11px] text-slate-300">
@@ -1618,6 +1661,18 @@ export function ChatWorkspace({
                               terenkripsi
                             </div>
                           </div>
+                          {isPreviewableImage && (
+                            <button
+                              type="button"
+                              onClick={() => void handlePreviewImage(msg)}
+                              disabled={downloadingAttachmentId !== null}
+                              aria-label={`Lihat foto ${msg.mediaAttachment.fileName}`}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#FDBA74]/15 px-2.5 py-1.5 text-xs text-[#FFEDD5] hover:bg-[#FDBA74]/25 disabled:opacity-50"
+                            >
+                              <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                              {downloadingAttachmentId === msg.id ? 'Membuka...' : 'Lihat foto'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => void handleDownloadAttachment(msg)}
@@ -1941,6 +1996,40 @@ export function ChatWorkspace({
           </>
         )}
       </section>
+
+      {imagePreview && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Pratinjau foto ${imagePreview.fileName}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-6"
+          onClick={() => setImagePreview(null)}
+        >
+          <div
+            className="flex max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#071329] shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+              <p className="truncate text-sm font-medium text-stone-100">{imagePreview.fileName}</p>
+              <button
+                type="button"
+                onClick={() => setImagePreview(null)}
+                aria-label="Tutup pratinjau foto"
+                className="rounded-full p-2 text-slate-300 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1 items-center justify-center bg-black/40 p-2">
+              <img
+                src={imagePreview.objectUrl}
+                alt={imagePreview.fileName}
+                className="max-h-[75vh] max-w-full rounded-lg object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {forwardingMessage && (
         <div

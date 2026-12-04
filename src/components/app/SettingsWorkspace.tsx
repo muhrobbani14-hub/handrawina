@@ -71,19 +71,19 @@ const CATEGORIES: {
   {
     id: 'privacy',
     label: 'Privasi & E2EE',
-    desc: 'Laporan dibaca, mengetik, dan pesan sementara.',
+    desc: 'Laporan dibaca dan indikator mengetik.',
     icon: Lock,
   },
   {
     id: 'calls',
     label: 'Panggilan WebRTC',
-    desc: 'Pengaturan jaringan panggilan lanjutan belum tersedia.',
+    desc: 'Informasi panggilan audio/video dan konfigurasi jaringan WebRTC.',
     icon: PhoneCall,
   },
   {
     id: 'notifications',
     label: 'Notifikasi & Media',
-    desc: 'Pengaturan notifikasi dan media belum tersedia.',
+    desc: 'Izin push dan informasi unduhan lampiran terenkripsi.',
     icon: Bell,
   },
 ];
@@ -662,6 +662,12 @@ export function SettingsWorkspace({
                         {webPushError}
                       </p>
                     )}
+                  </div>
+                  <div className="rounded-md border border-amber-200/15 bg-stone-950/40 p-4">
+                    <h3 className="text-sm font-medium text-stone-100">Unduhan media</h3>
+                    <p className="mt-1 text-xs text-stone-400">
+                      Lampiran tidak diunduh otomatis. File tetap terenkripsi saat disimpan; tekan Unduh pada pesan untuk membuka dan menyimpannya di perangkat.
+                    </p>
                   </div>
                 </div>
               )}

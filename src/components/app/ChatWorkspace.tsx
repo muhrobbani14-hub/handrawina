@@ -934,7 +934,7 @@ export function ChatWorkspace({
         if (voiceBytesRef.current + event.data.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
           cancelVoiceRecordingRef.current = true;
           if (componentMountedRef.current) {
-            setAttachmentError('Rekaman mencapai batas lampiran hampir 16 MiB dan dihentikan.');
+            setAttachmentError('Rekaman mencapai batas lampiran hampir 32 MiB dan dihentikan.');
           }
           if (recorder.state === 'recording') recorder.stop();
           return;
@@ -978,7 +978,7 @@ export function ChatWorkspace({
           return;
         }
         if (recorded.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-          setAttachmentError('Rekaman melebihi batas lampiran hampir 16 MiB.');
+          setAttachmentError('Rekaman melebihi batas lampiran hampir 32 MiB.');
           return;
         }
 
@@ -1065,7 +1065,7 @@ export function ChatWorkspace({
     const file = e.target.files?.[0];
     if (!file || !activeConv) return;
     if (file.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-      setAttachmentError('Ukuran lampiran maksimal hampir 16 MiB.');
+      setAttachmentError('Ukuran lampiran maksimal hampir 32 MiB.');
       e.target.value = '';
       return;
     }
@@ -2314,8 +2314,8 @@ export function ChatWorkspace({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    aria-label="Lampirkan berkas terenkripsi, maksimal hampir 16 MiB"
-                    title="Maksimal hampir 16 MiB; isi file dienkripsi sebelum disimpan"
+                    aria-label="Lampirkan berkas terenkripsi, maksimal hampir 32 MiB"
+                    title="Maksimal hampir 32 MiB; isi file dienkripsi sebelum disimpan"
                     className="p-2 text-slate-300 hover:text-white hover:bg-white/10 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <Paperclip className="w-4 h-4" />

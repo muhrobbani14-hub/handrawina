@@ -15,6 +15,7 @@ import {
   Mic,
   Paperclip,
   PhoneOutgoing,
+  Reply,
   Search,
   Send,
   ShieldCheck,
@@ -79,6 +80,7 @@ interface ChatWorkspaceProps {
     mediaSizeKb?: number;
     attachment?: File;
     product?: ChatMessage['product'];
+    replyTo?: NonNullable<ChatMessage['replyTo']>;
   }) => Promise<void>;
   onDownloadAttachment: (params: {
     conversationId: string;
@@ -300,6 +302,7 @@ export function ChatWorkspace({
 
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<{
     messageId: string;
     label: string;
@@ -546,6 +549,7 @@ export function ChatWorkspace({
 
   const handleSelectConv = (id: string) => {
     onCloseAkuAi();
+    if (id !== activeConvId) setReplyingTo(null);
     onSelectConversation(id);
     setMobileShowThread(true);
     setShowProductPicker(false);
@@ -564,7 +568,21 @@ export function ChatWorkspace({
         conversationId: activeConv.id,
         plaintext: content,
         kind: 'text',
+        ...(replyingTo
+          ? {
+              replyTo: {
+                messageId: replyingTo.id,
+                senderName: replyingTo.senderName,
+                excerpt:
+                  replyingTo.plaintext ||
+                  replyingTo.mediaLabel ||
+                  replyingTo.mediaAttachment?.fileName ||
+                  'Pesan',
+              },
+            }
+          : {}),
       });
+      setReplyingTo(null);
     } finally {
       setSending(false);
     }
@@ -667,7 +685,23 @@ export function ChatWorkspace({
           kind: 'voice',
           voiceDurationSec: duration,
           attachment: file,
+          ...(replyingTo
+            ? {
+                replyTo: {
+                  messageId: replyingTo.id,
+                  senderName: replyingTo.senderName,
+                  excerpt:
+                    replyingTo.plaintext ||
+                    replyingTo.mediaLabel ||
+                    replyingTo.mediaAttachment?.fileName ||
+                    'Pesan',
+                },
+              }
+            : {}),
         })
+          .then(() => {
+            if (componentMountedRef.current) setReplyingTo(null);
+          })
           .catch((error: unknown) => {
             console.error('Failed to send encrypted voice message:', error);
             if (componentMountedRef.current) {
@@ -736,7 +770,21 @@ export function ChatWorkspace({
         mediaLabel: file.name,
         mediaSizeKb: sizeKb,
         attachment: file,
+        ...(replyingTo
+          ? {
+              replyTo: {
+                messageId: replyingTo.id,
+                senderName: replyingTo.senderName,
+                excerpt:
+                  replyingTo.plaintext ||
+                  replyingTo.mediaLabel ||
+                  replyingTo.mediaAttachment?.fileName ||
+                  'Pesan',
+              },
+            }
+          : {}),
       });
+      setReplyingTo(null);
     } catch (error) {
       console.error('Failed to send encrypted chat attachment:', error);
       setAttachmentError(
@@ -791,7 +839,21 @@ export function ChatWorkspace({
         priceIdr: prod.priceIdr,
         description: prod.description,
       },
+      ...(replyingTo
+        ? {
+            replyTo: {
+              messageId: replyingTo.id,
+              senderName: replyingTo.senderName,
+              excerpt:
+                replyingTo.plaintext ||
+                replyingTo.mediaLabel ||
+                replyingTo.mediaAttachment?.fileName ||
+                'Pesan',
+            },
+          }
+        : {}),
     });
+    setReplyingTo(null);
   };
 
   const handleSaveUnsavedBanner = async (e: React.FormEvent) => {
@@ -1370,6 +1432,16 @@ export function ChatWorkspace({
                           : 'bg-[#0B1D3A]/90 text-stone-100 border-sky-200/16 rounded-tl-sm'
                       }`}
                     >
+                      {msg.replyTo && (
+                        <div className="mb-2 border-l-2 border-[#FDBA74]/75 pl-2.5 py-0.5 text-left">
+                          <div className="text-[10px] font-semibold text-[#FDBA74] truncate">
+                            {msg.replyTo.senderName}
+                          </div>
+                          <p className="text-[11px] text-slate-300/90 line-clamp-2 break-words">
+                            {msg.replyTo.excerpt}
+                          </p>
+                        </div>
+                      )}
                       {!isSelf && (
                         <div className="text-[11px] font-semibold text-[#FDBA74] mb-1">
                           {msg.senderName}
@@ -1456,6 +1528,15 @@ export function ChatWorkspace({
 
                       <div className="flex items-center justify-between gap-4 mt-1.5 text-[11px] text-stone-300/80">
                         <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setReplyingTo(msg)}
+                            aria-label={`Balas pesan dari ${msg.senderName}`}
+                            className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5] underline-offset-2 hover:underline cursor-pointer"
+                          >
+                            <Reply className="w-3 h-3" aria-hidden="true" />
+                            Balas
+                          </button>
                           {(msg.plaintext.trim() || msg.mediaLabel || msg.mediaAttachment?.fileName) && (
                             <button
                               type="button"
@@ -1578,6 +1659,30 @@ export function ChatWorkspace({
                 <p role="alert" className="mb-2 text-xs text-red-300">
                   {attachmentError}
                 </p>
+              )}
+              {replyingTo && (
+                <div className="mb-2 flex items-center gap-2 rounded-xl border border-[#FDBA74]/25 bg-[#102A54]/75 px-3 py-2">
+                  <Reply className="w-4 h-4 shrink-0 text-[#FDBA74]" aria-hidden="true" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] font-semibold text-[#FDBA74] truncate">
+                      Membalas {replyingTo.senderName}
+                    </p>
+                    <p className="text-xs text-slate-300 truncate">
+                      {replyingTo.plaintext ||
+                        replyingTo.mediaLabel ||
+                        replyingTo.mediaAttachment?.fileName ||
+                        'Pesan'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setReplyingTo(null)}
+                    aria-label="Batalkan balasan"
+                    className="p-1.5 rounded-full text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               )}
 
               {recordingVoice ? (

@@ -179,6 +179,7 @@ export interface FirebaseHandrawinaState {
     mediaLabel?: string;
     mediaSizeKb?: number;
     attachment?: File;
+    replyTo?: NonNullable<ChatMessage['replyTo']>;
   }) => Promise<{ notificationError?: string }>;
   downloadAttachment: (params: {
     conversationId: string;
@@ -821,6 +822,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       mediaLabel?: string;
       mediaSizeKb?: number;
       attachment?: File;
+      replyTo?: NonNullable<ChatMessage['replyTo']>;
     }) => {
        if (!firebaseUser || !identityKey) return {};
       const conv = rawConversations.find((c) => c.id === params.conversationId);
@@ -837,6 +839,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         mediaLabel: params.mediaLabel,
         mediaSizeKb: params.mediaSizeKb,
         attachment: params.attachment,
+        replyTo: params.replyTo,
         ratchetStep: currentMsgs.length + 1,
       });
       if (!messageId) return {};

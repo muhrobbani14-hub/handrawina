@@ -1165,6 +1165,7 @@ export async function sendFirestoreEncryptedMessage(params: {
   mediaLabel?: string;
   mediaSizeKb?: number;
   attachment?: File;
+  replyTo?: NonNullable<ChatMessage['replyTo']>;
   ratchetStep: number;
 }): Promise<string | null> {
   const convId = sanitizeFirestoreId(params.conversation.id, 'conv');
@@ -1252,6 +1253,15 @@ export async function sendFirestoreEncryptedMessage(params: {
         mediaAttachment?.sizeBytes !== undefined
           ? Math.max(1, Math.round(mediaAttachment.sizeBytes / 1024))
           : Math.max(0, Math.min(1048576, Math.round(params.mediaSizeKb ?? 0))),
+      ...(params.replyTo
+        ? {
+            replyTo: {
+              messageId: clampStr(params.replyTo.messageId, 180, ''),
+              senderName: clampStr(params.replyTo.senderName, 80, 'Pengguna'),
+              excerpt: clampStr(params.replyTo.excerpt, 220, ''),
+            },
+          }
+        : {}),
       ...(mediaAttachment ? { mediaAttachment } : {}),
     }),
     aad,
@@ -1419,6 +1429,7 @@ export async function decryptMessageRecord(
         mediaLabel?: unknown;
         mediaSizeKb?: unknown;
         mediaAttachment?: unknown;
+        replyTo?: unknown;
       };
       if (typeof content.plaintext !== 'string') {
         throw new Error('Konten pesan E2EE tidak valid.');
@@ -1444,8 +1455,21 @@ export async function decryptMessageRecord(
         content.plaintext,
         'encrypted'
       );
+      const replyRecord =
+        content.replyTo && typeof content.replyTo === 'object' && !Array.isArray(content.replyTo)
+          ? (content.replyTo as Record<string, unknown>)
+          : null;
+      const replyTo =
+        replyRecord && typeof replyRecord.messageId === 'string'
+          ? {
+              messageId: clampStr(replyRecord.messageId, 180, ''),
+              senderName: clampStr(String(replyRecord.senderName ?? ''), 80, 'Pengguna'),
+              excerpt: clampStr(String(replyRecord.excerpt ?? ''), 220, ''),
+            }
+          : undefined;
       return {
         ...message,
+        ...(replyTo ? { replyTo } : {}),
         ...(mediaAttachment ? { mediaAttachment } : {}),
       };
     } catch {

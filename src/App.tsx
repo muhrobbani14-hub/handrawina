@@ -266,6 +266,7 @@ export default function App() {
       mediaSizeKb?: number;
       attachment?: File;
       product?: ChatMessage['product'];
+      replyTo?: NonNullable<ChatMessage['replyTo']>;
     }) => {
       const result = await cloud.sendMessage({
         conversationId: params.conversationId,
@@ -275,6 +276,7 @@ export default function App() {
         mediaLabel: params.mediaLabel,
         mediaSizeKb: params.mediaSizeKb,
         attachment: params.attachment,
+        replyTo: params.replyTo,
       });
       if (result.notificationError) {
         setCloudBannerNotice(result.notificationError);

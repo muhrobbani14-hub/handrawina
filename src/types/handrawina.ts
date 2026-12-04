@@ -53,6 +53,11 @@ export interface ChatMessage {
   senderDeviceId: string;
   kind: 'text' | 'voice' | 'media' | 'product' | 'system';
   plaintext: string;
+  replyTo?: {
+    messageId: string;
+    senderName: string;
+    excerpt: string;
+  };
   encryptionVersion?: 1 | 2;
   encryptionState?: 'encrypted' | 'legacy' | 'unavailable';
   voiceDurationSec?: number;

@@ -417,15 +417,44 @@ export function ChatWorkspace({
   };
 
   const handleForwardMessage = async (conversation: Conversation) => {
-    if (!forwardingMessage?.plaintext.trim() || forwarding) return;
+    if (
+      !forwardingMessage ||
+      (!forwardingMessage.plaintext.trim() && !forwardingMessage.mediaAttachment) ||
+      forwarding
+    ) return;
     setForwarding(true);
     setForwardingError(null);
     try {
-      await onSendMessage({
-        conversationId: conversation.id,
-        plaintext: `Diteruskan:\n${forwardingMessage.plaintext}`,
-        kind: 'text',
-      });
+      const forwardedText = forwardingMessage.plaintext.trim()
+        ? `Diteruskan:\n${forwardingMessage.plaintext}`
+        : '';
+      if (forwardingMessage.mediaAttachment) {
+        const attachment = forwardingMessage.mediaAttachment;
+        const blob = await onDownloadAttachment({
+          conversationId: forwardingMessage.conversationId,
+          messageId: forwardingMessage.id,
+          senderUid: forwardingMessage.senderId,
+          attachment,
+        });
+        const file = new File([blob], attachment.fileName, {
+          type: attachment.contentType,
+        });
+        await onSendMessage({
+          conversationId: conversation.id,
+          plaintext: forwardedText,
+          kind: forwardingMessage.kind === 'voice' ? 'voice' : 'media',
+          voiceDurationSec: forwardingMessage.voiceDurationSec,
+          mediaLabel: attachment.fileName,
+          mediaSizeKb: Math.max(1, Math.round(attachment.sizeBytes / 1024)),
+          attachment: file,
+        });
+      } else {
+        await onSendMessage({
+          conversationId: conversation.id,
+          plaintext: forwardedText,
+          kind: 'text',
+        });
+      }
       setForwardingMessage(null);
     } catch (error) {
       setForwardingError(
@@ -1501,12 +1530,20 @@ export function ChatWorkspace({
                           </div>
                         </div>
                       ) : msg.kind === 'voice' && msg.mediaAttachment ? (
-                        <EncryptedVoiceNote
-                          message={msg}
-                          onDownloadAttachment={onDownloadAttachment}
-                        />
+                        <div className="space-y-2">
+                          <EncryptedVoiceNote
+                            message={msg}
+                            onDownloadAttachment={onDownloadAttachment}
+                          />
+                          {msg.plaintext.trim() && (
+                            <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
+                              {msg.plaintext}
+                            </p>
+                          )}
+                        </div>
                       ) : msg.kind === 'media' && msg.mediaAttachment ? (
-                        <div className="flex items-center gap-3 py-1">
+                        <div className="space-y-2 py-1">
+                          <div className="flex items-center gap-3">
                           <Paperclip className="w-4 h-4 shrink-0 text-[#FDBA74]" aria-hidden="true" />
                           <div className="min-w-0 flex-1">
                             <div className="text-sm break-all">{msg.mediaAttachment.fileName}</div>
@@ -1525,6 +1562,12 @@ export function ChatWorkspace({
                             <Download className="h-3.5 w-3.5" aria-hidden="true" />
                             {downloadingAttachmentId === msg.id ? 'Mengunduh...' : 'Unduh'}
                           </button>
+                          </div>
+                          {msg.plaintext.trim() && (
+                            <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
+                              {msg.plaintext}
+                            </p>
+                          )}
                         </div>
                       ) : msg.kind === 'voice' ? (
                         <div className="flex items-center gap-3 py-1">
@@ -1561,7 +1604,7 @@ export function ChatWorkspace({
                             <Reply className="w-3 h-3" aria-hidden="true" />
                             Balas
                           </button>
-                          {msg.plaintext.trim() && (
+                          {(msg.plaintext.trim() || msg.mediaAttachment) && (
                             <button
                               type="button"
                               onClick={() => {
@@ -1839,7 +1882,12 @@ export function ChatWorkspace({
               </button>
             </div>
             <p className="mb-3 text-xs text-slate-300">
-              Pilih tujuan. Pesan akan dienkripsi untuk obrolan tujuan.
+              Pilih tujuan. Pesan atau lampiran akan dienkripsi untuk obrolan tujuan.
+            </p>
+            <p className="mb-3 line-clamp-2 rounded-lg border border-amber-200/10 bg-black/20 px-3 py-2 text-xs text-stone-200">
+              {forwardingMessage.plaintext ||
+                forwardingMessage.mediaAttachment?.fileName ||
+                'Pesan'}
             </p>
             {forwardingError && (
               <p role="alert" className="mb-3 text-xs text-red-300">
@@ -1865,7 +1913,7 @@ export function ChatWorkspace({
                         {conversation.kind === 'group' ? 'Grup' : conversation.handle}
                       </span>
                     </span>
-                    {forwarding && <span className="text-[11px] text-slate-400">Mengirim…</span>}
+                    {forwarding && <span className="text-[11px] text-slate-400">Memproses...</span>}
                   </button>
                 ))}
               {conversationsWithFavorites.filter((conversation) => conversation.id !== activeConv?.id).length === 0 && (

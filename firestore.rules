@@ -794,6 +794,45 @@ service cloud.firestore {
           && resource.data.ownerUid == request.auth.uid;
       }
 
+      match /conversationPreferences/{conversationId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && request.auth.uid == userId
+          && resource.data.ownerUid == request.auth.uid;
+        allow list: if isSignedIn()
+          && isValidId(userId)
+          && request.auth.uid == userId
+          && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && request.auth.uid == userId
+          && incoming().keys().hasOnly([
+            'ownerUid', 'conversationId', 'pinned', 'archived', 'updatedAt'
+          ])
+          && incoming().ownerUid == request.auth.uid
+          && incoming().conversationId == conversationId
+          && incoming().pinned is bool
+          && incoming().archived is bool
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/conversations/$(conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && request.auth.uid == userId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().conversationId == existing().conversationId
+          && incoming().pinned is bool
+          && incoming().archived is bool
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'archived', 'updatedAt'])
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        allow delete: if false;
+      }
+
       match /devices/{deviceId} {
         allow get: if isSignedIn()
           && isValidId(userId)

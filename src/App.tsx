@@ -1194,6 +1194,9 @@ export default function App() {
             typingByConv={effectiveTypingByConv}
             mutedConversationIds={cloud.mutedConversationIds}
             onSetConversationMuted={cloud.setConversationMuted}
+            conversationPreferences={cloud.conversationPreferences}
+            conversationPreferencesLoaded={cloud.conversationPreferencesLoaded}
+            onSetConversationPreference={cloud.setConversationPreference}
             onStartCall={handleStartCall}
             onOpenJoinBarcode={handleOpenJoinBarcode}
             onOpenBackdropSettings={() => {

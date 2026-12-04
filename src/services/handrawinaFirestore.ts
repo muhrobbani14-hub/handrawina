@@ -1742,6 +1742,64 @@ export function subscribeUserMutedConversations(
   );
 }
 
+export type FirestoreConversationPreference = {
+  pinned: boolean;
+  archived: boolean;
+};
+
+export function subscribeUserConversationPreferences(
+  uid: string,
+  onChange: (preferences: Record<string, FirestoreConversationPreference>) => void
+): Unsubscribe {
+  const safeUid = sanitizeFirestoreId(uid, 'user');
+  const path = `users/${safeUid}/conversationPreferences`;
+  const preferencesQuery = query(
+    collection(db, 'users', safeUid, 'conversationPreferences'),
+    where('ownerUid', '==', safeUid)
+  );
+  return onSnapshot(
+    preferencesQuery,
+    (snapshot) => {
+      const preferences = Object.fromEntries(
+        snapshot.docs.map((item) => {
+          const data = item.data();
+          return [
+            item.id,
+            { pinned: Boolean(data.pinned), archived: Boolean(data.archived) },
+          ];
+        })
+      );
+      onChange(preferences);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function setFirestoreConversationPreference(
+  uid: string,
+  conversationId: string,
+  preference: FirestoreConversationPreference
+): Promise<void> {
+  const safeUid = sanitizeFirestoreId(uid, 'user');
+  const safeConversationId = sanitizeFirestoreId(conversationId, 'conversation');
+  const preferenceRef = doc(db, 'users', safeUid, 'conversationPreferences', safeConversationId);
+  try {
+    await setDoc(preferenceRef, {
+      ownerUid: safeUid,
+      conversationId: safeConversationId,
+      pinned: Boolean(preference.pinned),
+      archived: Boolean(preference.archived),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `users/${safeUid}/conversationPreferences/${safeConversationId}`
+    );
+  }
+}
+
 export async function setFirestoreConversationMuted(
   uid: string,
   conversationId: string,

@@ -51,6 +51,7 @@ import type {
 import type {
   UserDirectoryCursor,
   UserDirectoryPage,
+  FirestoreConversationPreference,
 } from '../../services/handrawinaFirestore';
 import { computeSafetyNumber } from '../../crypto/e2eeEngine';
 import {
@@ -75,7 +76,6 @@ interface ChatWorkspaceProps {
   messagesByConv: Record<string, ChatMessage[]>;
   activeConvId: string;
   onSelectConversation: (id: string) => void;
-  onToggleFavorite?: (conversationId: string) => Promise<void>;
   onSendMessage: (params: {
     conversationId: string;
     plaintext: string;
@@ -103,6 +103,12 @@ interface ChatWorkspaceProps {
   typingByConv: Record<string, string | null>;
   mutedConversationIds: string[];
   onSetConversationMuted: (conversationId: string, muted: boolean) => Promise<void>;
+  conversationPreferences: Record<string, FirestoreConversationPreference>;
+  conversationPreferencesLoaded: boolean;
+  onSetConversationPreference: (
+    conversationId: string,
+    preference: FirestoreConversationPreference
+  ) => Promise<void>;
   onStartCall: (conversation: Conversation, mode: 'audio' | 'video') => void;
   onOpenJoinBarcode: (mode: JoinBarcodeMode) => void;
   onOpenBackdropSettings: () => void;
@@ -241,7 +247,6 @@ export function ChatWorkspace({
   messagesByConv,
   activeConvId,
   onSelectConversation,
-  onToggleFavorite,
   onSendMessage,
   onDownloadAttachment,
   onCreateConversation,
@@ -249,6 +254,9 @@ export function ChatWorkspace({
   typingByConv,
   mutedConversationIds,
   onSetConversationMuted,
+  conversationPreferences,
+  conversationPreferencesLoaded,
+  onSetConversationPreference,
   onStartCall,
   onOpenJoinBarcode,
   onOpenBackdropSettings,
@@ -275,34 +283,7 @@ export function ChatWorkspace({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterKind, setFilterKind] = useState<ChatFilterKind>('all');
   const [mobileShowThread, setMobileShowThread] = useState(false);
-  const [favoritesByAccount, setFavoritesByAccount] = useState<Record<string, string[]>>(() => {
-    try {
-      const saved = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
-      const parsed: unknown = saved ? JSON.parse(saved) : {};
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-      return Object.fromEntries(
-        Object.entries(parsed).filter(
-          ([, ids]) => Array.isArray(ids) && ids.every((id) => typeof id === 'string')
-        )
-      ) as Record<string, string[]>;
-    } catch {
-      return {};
-    }
-  });
-  const [archivedByAccount, setArchivedByAccount] = useState<Record<string, string[]>>(() => {
-    try {
-      const saved = window.localStorage.getItem(ARCHIVED_STORAGE_KEY);
-      const parsed: unknown = saved ? JSON.parse(saved) : {};
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-      return Object.fromEntries(
-        Object.entries(parsed).filter(
-          ([, ids]) => Array.isArray(ids) && ids.every((id) => typeof id === 'string')
-        )
-      ) as Record<string, string[]>;
-    } catch {
-      return {};
-    }
-  });
+  const migratedPreferencesAccountsRef = useRef(new Set<string>());
   const [pendingSearchTarget, setPendingSearchTarget] = useState<{
     conversationId: string;
     messageId: string;
@@ -371,56 +352,103 @@ export function ChatWorkspace({
     };
   }, [mediaPreview?.objectUrl]);
 
-  const favoriteIds = favoritesByAccount[account.accountId] ?? [];
-  const archivedIds = archivedByAccount[account.accountId] ?? [];
   const conversationsWithFavorites = useMemo(
     () =>
       conversations.map((conversation) => ({
         ...conversation,
-        pinned: Boolean(conversation.pinned || favoriteIds.includes(conversation.id)),
-        archived: archivedIds.includes(conversation.id),
+        pinned: conversationPreferences[conversation.id]?.pinned ?? Boolean(conversation.pinned),
+        archived: conversationPreferences[conversation.id]?.archived ?? Boolean(conversation.archived),
       })),
-    [conversations, favoriteIds, archivedIds]
+    [conversations, conversationPreferences]
   );
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(favoritesByAccount));
-    } catch {
-      // Keep favorites available for this session if storage is unavailable.
-    }
-  }, [favoritesByAccount]);
+    const accountId = account.accountId;
+    if (
+      !conversationPreferencesLoaded ||
+      !accountId ||
+      migratedPreferencesAccountsRef.current.has(accountId)
+    ) return;
+    migratedPreferencesAccountsRef.current.add(accountId);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(ARCHIVED_STORAGE_KEY, JSON.stringify(archivedByAccount));
-    } catch {
-      // Keep archive choices available for this session if storage is unavailable.
-    }
-  }, [archivedByAccount]);
+    const readLegacyAccountIds = (storageKey: string): string[] => {
+      try {
+        const parsed: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}');
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return [];
+        const accountIds = (parsed as Record<string, unknown>)[accountId];
+        return Array.isArray(accountIds)
+          ? accountIds.filter((id): id is string => typeof id === 'string')
+          : [];
+      } catch {
+        return [];
+      }
+    };
+
+    const legacyPinned = new Set(readLegacyAccountIds(FAVORITES_STORAGE_KEY));
+    const legacyArchived = new Set(readLegacyAccountIds(ARCHIVED_STORAGE_KEY));
+    const legacyConversationIds = new Set([...legacyPinned, ...legacyArchived]);
+
+    void (async () => {
+      try {
+        await Promise.all(
+          [...legacyConversationIds]
+            .filter((conversationId) => !conversationPreferences[conversationId])
+            .map((conversationId) =>
+              onSetConversationPreference(conversationId, {
+                pinned: legacyPinned.has(conversationId),
+                archived: legacyArchived.has(conversationId),
+              })
+            )
+        );
+
+        for (const storageKey of [FAVORITES_STORAGE_KEY, ARCHIVED_STORAGE_KEY]) {
+          const parsed: unknown = JSON.parse(window.localStorage.getItem(storageKey) ?? '{}');
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+          const remaining = { ...(parsed as Record<string, unknown>) };
+          delete remaining[accountId];
+          if (Object.keys(remaining).length > 0) {
+            window.localStorage.setItem(storageKey, JSON.stringify(remaining));
+          } else {
+            window.localStorage.removeItem(storageKey);
+          }
+        }
+      } catch (error) {
+        migratedPreferencesAccountsRef.current.delete(accountId);
+        setChatActionError(
+          error instanceof Error
+            ? `Preferensi favorit/arsip lama belum tersinkron: ${error.message}`
+            : 'Preferensi favorit/arsip lama belum tersinkron.'
+        );
+      }
+    })();
+  }, [account.accountId, conversationPreferences, conversationPreferencesLoaded, onSetConversationPreference]);
 
   const handleToggleFavorite = async (conversationId: string) => {
-    if (onToggleFavorite) {
-      await onToggleFavorite(conversationId);
-      return;
+    const conversation = conversationsWithFavorites.find((item) => item.id === conversationId);
+    if (!conversation) return;
+    setChatActionError(null);
+    try {
+      await onSetConversationPreference(conversationId, {
+        pinned: !conversation.pinned,
+        archived: conversation.archived,
+      });
+    } catch (error) {
+      setChatActionError(error instanceof Error ? error.message : 'Favorit obrolan gagal disimpan.');
     }
-    setFavoritesByAccount((current) => {
-      const currentIds = current[account.accountId] ?? [];
-      const updatedIds = currentIds.includes(conversationId)
-        ? currentIds.filter((id) => id !== conversationId)
-        : [...currentIds, conversationId];
-      return { ...current, [account.accountId]: updatedIds };
-    });
   };
 
-  const handleToggleArchive = (conversationId: string) => {
-    setArchivedByAccount((current) => {
-      const currentIds = current[account.accountId] ?? [];
-      const updatedIds = currentIds.includes(conversationId)
-        ? currentIds.filter((id) => id !== conversationId)
-        : [...currentIds, conversationId];
-      return { ...current, [account.accountId]: updatedIds };
-    });
+  const handleToggleArchive = async (conversationId: string) => {
+    const conversation = conversationsWithFavorites.find((item) => item.id === conversationId);
+    if (!conversation) return;
+    setChatActionError(null);
+    try {
+      await onSetConversationPreference(conversationId, {
+        pinned: conversation.pinned,
+        archived: !conversation.archived,
+      });
+    } catch (error) {
+      setChatActionError(error instanceof Error ? error.message : 'Arsip obrolan gagal disimpan.');
+    }
   };
 
   const handleToggleConversationMute = async () => {

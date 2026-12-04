@@ -757,6 +757,43 @@ service cloud.firestore {
         ]);
       allow delete: if false;
 
+      match /mutedConversations/{conversationId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && request.auth.uid == userId
+          && resource.data.ownerUid == request.auth.uid;
+        allow list: if isSignedIn()
+          && isValidId(userId)
+          && request.auth.uid == userId
+          && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && request.auth.uid == userId
+          && incoming().keys().hasOnly(['ownerUid', 'conversationId', 'mutedAt'])
+          && incoming().ownerUid == request.auth.uid
+          && incoming().conversationId == conversationId
+          && incoming().mutedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && exists(/databases/$(database)/documents/conversations/$(conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && request.auth.uid == userId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().conversationId == existing().conversationId
+          && incoming().mutedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['mutedAt'])
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(conversationId)
+          && request.auth.uid == userId
+          && resource.data.ownerUid == request.auth.uid;
+      }
+
       match /devices/{deviceId} {
         allow get: if isSignedIn()
           && isValidId(userId)

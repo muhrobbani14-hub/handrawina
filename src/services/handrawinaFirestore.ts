@@ -1725,6 +1725,50 @@ export function subscribeUserDevices(
   );
 }
 
+export function subscribeUserMutedConversations(
+  uid: string,
+  onChange: (conversationIds: string[]) => void
+): Unsubscribe {
+  const safeUid = sanitizeFirestoreId(uid, 'user');
+  const path = `users/${safeUid}/mutedConversations`;
+  const mutedQuery = query(
+    collection(db, 'users', safeUid, 'mutedConversations'),
+    where('ownerUid', '==', safeUid)
+  );
+  return onSnapshot(
+    mutedQuery,
+    (snapshot) => onChange(snapshot.docs.map((item) => item.id)),
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function setFirestoreConversationMuted(
+  uid: string,
+  conversationId: string,
+  muted: boolean
+): Promise<void> {
+  const safeUid = sanitizeFirestoreId(uid, 'user');
+  const safeConversationId = sanitizeFirestoreId(conversationId, 'conversation');
+  const muteRef = doc(db, 'users', safeUid, 'mutedConversations', safeConversationId);
+  try {
+    if (muted) {
+      await setDoc(muteRef, {
+        ownerUid: safeUid,
+        conversationId: safeConversationId,
+        mutedAt: serverTimestamp(),
+      });
+    } else {
+      await deleteDoc(muteRef);
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      muted ? OperationType.WRITE : OperationType.DELETE,
+      `users/${safeUid}/mutedConversations/${safeConversationId}`
+    );
+  }
+}
+
 export async function removeUserDevice(uid: string, deviceId: string): Promise<void> {
   const safeUid = sanitizeFirestoreId(uid, 'user');
   const safeDevId = sanitizeFirestoreId(deviceId, '');

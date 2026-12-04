@@ -56,9 +56,11 @@ import {
   saveContactAndStartDirectChat,
   saveUserContactOnly,
   sendFirestoreEncryptedMessage,
+  setFirestoreConversationMuted,
   subscribeConversationMessages,
   subscribeUserCallLogs,
   subscribeUserContacts,
+  subscribeUserMutedConversations,
   subscribeUserConversations,
   subscribeUserDevices,
   subscribeUserStatuses,
@@ -106,6 +108,7 @@ export interface FirebaseHandrawinaState {
   rawConversations: FirestoreConversationRecord[];
   conversations: Conversation[];
   contacts: SavedContactRecord[];
+  mutedConversationIds: string[];
   directoryVisible: boolean;
   unsavedPeerByConv: Record<string, UnsavedPeerInfo | null>;
   messagesByConv: Record<string, ChatMessage[]>;
@@ -187,6 +190,7 @@ export interface FirebaseHandrawinaState {
     senderUid: string;
     attachment: EncryptedMediaAttachment;
   }) => Promise<Blob>;
+  setConversationMuted: (conversationId: string, muted: boolean) => Promise<void>;
   createConversation: (params: {
     name: string;
     kind: ConversationKind;
@@ -227,6 +231,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
 
   const [rawConversations, setRawConversations] = useState<FirestoreConversationRecord[]>([]);
   const [contacts, setContacts] = useState<SavedContactRecord[]>([]);
+  const [mutedConversationIds, setMutedConversationIds] = useState<string[]>([]);
   const [messagesByConv, setMessagesByConv] = useState<Record<string, ChatMessage[]>>({});
   const [devices, setDevices] = useState<PairedDevice[]>([]);
   const [statuses, setStatuses] = useState<StatusUpdate[]>([]);
@@ -259,6 +264,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         setDirectoryVisibleState(true);
         setRawConversations([]);
         setContacts([]);
+        setMutedConversationIds([]);
         setMessagesByConv({});
         setDevices([]);
         setStatuses([]);
@@ -339,6 +345,11 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         unsubscribers.push(
           subscribeUserContacts(user.uid, (list) => {
             if (!cancelled) setContacts(list);
+          })
+        );
+        unsubscribers.push(
+          subscribeUserMutedConversations(user.uid, (list) => {
+            if (!cancelled) setMutedConversationIds(list);
           })
         );
         unsubscribers.push(
@@ -871,6 +882,14 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     []
   );
 
+  const setConversationMuted = useCallback(
+    async (conversationId: string, muted: boolean) => {
+      if (!firebaseUser) throw new Error('Masuk akun sebelum mengubah notifikasi obrolan.');
+      await setFirestoreConversationMuted(firebaseUser.uid, conversationId, muted);
+    },
+    [firebaseUser]
+  );
+
   const createConversation = useCallback(
     async (params: { name: string; kind: ConversationKind; memberUids?: string[] }) => {
       if (!firebaseUser || !identityKey) return null;
@@ -1044,6 +1063,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     rawConversations,
     conversations,
     contacts,
+    mutedConversationIds,
     directoryVisible,
     unsavedPeerByConv,
     messagesByConv,
@@ -1077,6 +1097,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     redeemQrCode,
     sendMessage,
     downloadAttachment,
+    setConversationMuted,
     createConversation,
     setTyping,
     markConversationRead,

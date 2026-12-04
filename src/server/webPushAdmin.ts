@@ -299,8 +299,24 @@ export async function sendWebPushForMessage(params: {
       )
     )
   );
+  const muteSnapshots = await Promise.all(
+    recipientUids.map((uid) =>
+      firestore
+        .collection('users')
+        .doc(uid)
+        .collection('mutedConversations')
+        .doc(params.conversationId)
+        .get()
+    )
+  );
+  const mutedRecipientUids = new Set(
+    muteSnapshots.flatMap((snapshot, index) => (snapshot.exists ? [recipientUids[index]] : []))
+  );
+  const unmutedRecipientUids = recipientUids.filter((uid) => !mutedRecipientUids.has(uid));
+  if (unmutedRecipientUids.length === 0) return;
+
   const subscriptionSnapshots = await Promise.all(
-    recipientUids.map((uid) => getNotificationSubscriptionCollection(uid).get())
+    unmutedRecipientUids.map((uid) => getNotificationSubscriptionCollection(uid).get())
   );
   const subscriptionDocuments = subscriptionSnapshots.flatMap((snapshot) =>
     snapshot.docs.flatMap((document) => {

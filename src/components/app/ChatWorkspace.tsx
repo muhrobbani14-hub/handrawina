@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
+  Bell,
+  BellOff,
   ChevronDown,
   ChevronUp,
   Check,
@@ -99,6 +101,8 @@ interface ChatWorkspaceProps {
   }) => Promise<void>;
   onTypingChange: (conversationId: string, isTyping: boolean) => void;
   typingByConv: Record<string, string | null>;
+  mutedConversationIds: string[];
+  onSetConversationMuted: (conversationId: string, muted: boolean) => Promise<void>;
   onStartCall: (conversation: Conversation, mode: 'audio' | 'video') => void;
   onOpenJoinBarcode: (mode: JoinBarcodeMode) => void;
   onOpenBackdropSettings: () => void;
@@ -243,6 +247,8 @@ export function ChatWorkspace({
   onCreateConversation,
   onTypingChange,
   typingByConv,
+  mutedConversationIds,
+  onSetConversationMuted,
   onStartCall,
   onOpenJoinBarcode,
   onOpenBackdropSettings,
@@ -321,6 +327,8 @@ export function ChatWorkspace({
     mediaKind: 'image' | 'video';
   } | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [chatActionError, setChatActionError] = useState<string | null>(null);
+  const [changingMute, setChangingMute] = useState(false);
   const [inspectedMsgId, setInspectedMsgId] = useState<string | null>(null);
 
   // Voice recording state
@@ -413,6 +421,24 @@ export function ChatWorkspace({
         : [...currentIds, conversationId];
       return { ...current, [account.accountId]: updatedIds };
     });
+  };
+
+  const handleToggleConversationMute = async () => {
+    if (!activeConv || changingMute) return;
+    setChangingMute(true);
+    setChatActionError(null);
+    try {
+      await onSetConversationMuted(
+        activeConv.id,
+        !mutedConversationIds.includes(activeConv.id)
+      );
+    } catch (error) {
+      setChatActionError(
+        error instanceof Error ? error.message : 'Pengaturan notifikasi obrolan gagal disimpan.'
+      );
+    } finally {
+      setChangingMute(false);
+    }
   };
 
   const handleCopyMessage = async (message: ChatMessage) => {
@@ -1230,6 +1256,12 @@ export function ChatWorkspace({
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {mutedConversationIds.includes(conv.id) && (
+                          <BellOff
+                            className="w-3.5 h-3.5 text-slate-400"
+                            aria-label="Notifikasi obrolan disenyapkan"
+                          />
+                        )}
                         {conv.pinned && (
                           <Star
                             className="w-3.5 h-3.5 text-amber-300/85 fill-amber-300/40"
@@ -1355,6 +1387,32 @@ export function ChatWorkspace({
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
+                  onClick={() => void handleToggleConversationMute()}
+                  disabled={changingMute}
+                  aria-label={
+                    mutedConversationIds.includes(activeConv.id)
+                      ? `Nyalakan notifikasi ${activeConv.name}`
+                      : `Senyapkan notifikasi ${activeConv.name}`
+                  }
+                  title={
+                    mutedConversationIds.includes(activeConv.id)
+                      ? 'Nyalakan notifikasi obrolan'
+                      : 'Senyapkan notifikasi obrolan'
+                  }
+                  className={`p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer disabled:opacity-50 ${
+                    mutedConversationIds.includes(activeConv.id)
+                      ? 'text-amber-300 bg-amber-400/14'
+                      : 'text-slate-300 hover:text-amber-200 hover:bg-white/8'
+                  }`}
+                >
+                  {mutedConversationIds.includes(activeConv.id) ? (
+                    <BellOff className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <Bell className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => void handleToggleFavorite(activeConv.id)}
                   aria-label={
                     activeConv.pinned
@@ -1445,6 +1503,12 @@ export function ChatWorkspace({
                 )}
               </div>
             </header>
+
+            {chatActionError && (
+              <div role="alert" className="border-b border-red-400/20 bg-red-950/60 px-4 py-2 text-xs text-red-200">
+                {chatActionError}
+              </div>
+            )}
 
             {/* E2EE Status Strip */}
             <div className="px-4 sm:px-5 py-2 bg-[#071329]/68 border-b border-amber-200/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 shrink-0">

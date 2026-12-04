@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
   Check,
   CheckCheck,
   Code2,
@@ -333,6 +335,29 @@ export function ChatWorkspace({
   const activeConv =
     conversations.find((c) => c.id === activeConvId) ?? conversations[0] ?? null;
   const activeMessages = activeConv ? messagesByConv[activeConv.id] ?? [] : [];
+  const activeSearchMatches = useMemo(() => {
+    const query = searchQuery.trim().toLocaleLowerCase();
+    if (!query) return [];
+    return activeMessages.filter((message) =>
+      `${message.plaintext} ${message.mediaLabel ?? ''}`
+        .toLocaleLowerCase()
+        .includes(query)
+    );
+  }, [activeMessages, searchQuery]);
+  const activeSearchMatchIndex = activeSearchMatches.findIndex(
+    (message) => message.id === searchHitId
+  );
+
+  const scrollToSearchMatch = (index: number) => {
+    if (activeSearchMatches.length === 0) return;
+    const wrappedIndex = (index + activeSearchMatches.length) % activeSearchMatches.length;
+    const match = activeSearchMatches[wrappedIndex];
+    setSearchHitId(match.id);
+    const target = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-message-id]')
+    ).find((element) => element.dataset.messageId === match.id);
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1149,6 +1174,41 @@ export function ChatWorkspace({
                   )}
                 </form>
               )}
+
+            {searchQuery.trim() && activeSearchMatches.length > 0 && (
+              <div className="px-4 sm:px-5 py-2 bg-[#0B1D3A]/90 border-b border-amber-200/10 flex items-center justify-between gap-3 shrink-0">
+                <p className="text-xs text-slate-300" aria-live="polite">
+                  {activeSearchMatchIndex >= 0 ? activeSearchMatchIndex + 1 : 1} dari{' '}
+                  {activeSearchMatches.length} pesan cocok di obrolan ini
+                </p>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      scrollToSearchMatch(
+                        (activeSearchMatchIndex >= 0 ? activeSearchMatchIndex : 0) - 1
+                      )
+                    }
+                    aria-label="Pesan cocok sebelumnya"
+                    className="p-1.5 rounded-md text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <ChevronUp className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      scrollToSearchMatch(
+                        (activeSearchMatchIndex >= 0 ? activeSearchMatchIndex : 0) + 1
+                      )
+                    }
+                    aria-label="Pesan cocok berikutnya"
+                    className="p-1.5 rounded-md text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <ChevronDown className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Message Feed */}
             <div

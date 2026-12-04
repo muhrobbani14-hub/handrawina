@@ -50,6 +50,7 @@ interface CallsWorkspaceProps {
   onEnableAudioPlayback: () => Promise<void>;
   onReplaceVideoTrack?: (track: MediaStreamTrack | null) => void;
   onOneToOneCallUpgradeComplete: () => Promise<void>;
+  onGroupCallEnded: (call: Omit<CallRecord, 'id' | 'startedAt'>) => Promise<void>;
   contacts: SavedContactRecord[];
   firebaseUser: User | null;
   displayName: string;
@@ -81,6 +82,7 @@ export function CallsWorkspace({
   onEnableAudioPlayback,
   onReplaceVideoTrack,
   onOneToOneCallUpgradeComplete,
+  onGroupCallEnded,
   contacts,
   firebaseUser,
   displayName,
@@ -502,6 +504,7 @@ export function CallsWorkspace({
           oneToOneCall={oneToOneCallContext}
           groupCallSetup={groupCallSetup}
           showIdleControls={callOverlay || Boolean(activeCall) || Boolean(groupCallSetup)}
+          onGroupCallEnded={onGroupCallEnded}
           onActiveChange={onGroupCallActiveChange}
           onOneToOneCallUpgradeComplete={onOneToOneCallUpgradeComplete}
           onGroupCallSetupStarted={onGroupCallSetupStarted}

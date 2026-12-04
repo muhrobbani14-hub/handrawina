@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
+import type { CallRecord } from '../../types/handrawina';
 import {
   collection,
   doc,
@@ -263,6 +264,7 @@ export function LiveKitGroupCallPanel({
   oneToOneCall,
   groupCallSetup,
   showIdleControls,
+  onGroupCallEnded,
   onActiveChange,
   onOneToOneCallUpgradeComplete,
   onGroupCallSetupStarted,
@@ -280,6 +282,7 @@ export function LiveKitGroupCallPanel({
     mode: GroupCallMode;
   } | null;
   showIdleControls: boolean;
+  onGroupCallEnded: (call: Omit<CallRecord, 'id' | 'startedAt'>) => Promise<void>;
   onActiveChange: (active: boolean) => void;
   onOneToOneCallUpgradeComplete: () => Promise<void>;
   onGroupCallSetupStarted?: () => void;
@@ -307,6 +310,16 @@ export function LiveKitGroupCallPanel({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const connectedRef = useRef(connected);
+  connectedRef.current = connected;
+  const elapsedSecondsRef = useRef(elapsedSeconds);
+  elapsedSecondsRef.current = elapsedSeconds;
+  const participantsRef = useRef(participants);
+  participantsRef.current = participants;
+  const displayNameRef = useRef(displayName);
+  displayNameRef.current = displayName;
+  const onGroupCallEndedRef = useRef(onGroupCallEnded);
+  onGroupCallEndedRef.current = onGroupCallEnded;
 
   const selectableContacts = contacts.filter(
     (contact, index) =>
@@ -392,6 +405,21 @@ export function LiveKitGroupCallPanel({
       leavingRef.current = true;
       const currentCall = activeGroupCallRef.current;
       const liveKitRoom = liveKitRoomRef.current;
+      const callLog = currentCall && connectedRef.current
+        ? {
+            conversationId: currentCall.callId,
+            peerName: `Panggilan Grup · ${currentCall.hostName}`,
+            mode: currentCall.mode,
+            topology: 'SFU-SFrame-E2EE' as const,
+            participants: Array.from(new Set([
+              displayNameRef.current,
+              currentCall.hostName,
+              ...Object.values(participantsRef.current).map((participant) => participant.name),
+            ].filter(Boolean))),
+            durationSec: Math.max(1, elapsedSecondsRef.current),
+            direction: currentCall.hostUid === firebaseUser?.uid ? 'outgoing' as const : 'incoming' as const,
+          }
+        : null;
       liveKitRoomRef.current = null;
       let cleanupError: string | null = null;
 
@@ -429,6 +457,12 @@ export function LiveKitGroupCallPanel({
         setMeetingState('Panggilan selesai');
         onActiveChange(false);
         leavingRef.current = false;
+      }
+
+      if (callLog) {
+        void onGroupCallEndedRef.current(callLog).catch((error) => {
+          console.error('Failed to save group call history:', error);
+        });
       }
 
       if (cleanupError) {

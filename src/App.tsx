@@ -780,6 +780,21 @@ export default function App() {
     await handleEndCall(durationSec, true);
   }, [handleEndCall]);
 
+  const handleGroupCallEnded = useCallback(
+    async (call: Omit<CallRecord, 'id' | 'startedAt'>) => {
+      try {
+        await cloud.logCall(call);
+      } catch (error) {
+        setCloudBannerNotice(
+          error instanceof Error
+            ? `Riwayat panggilan grup gagal disimpan: ${error.message}`
+            : 'Riwayat panggilan grup gagal disimpan.'
+        );
+      }
+    },
+    [cloud.logCall]
+  );
+
   const handleReplyToStatus = useCallback(
     async (params: { status: StatusUpdate; replyText: string }) => {
       const targetConvId =
@@ -1308,6 +1323,7 @@ export default function App() {
             }}
             onEndCall={handleEndCall}
             onOneToOneCallUpgradeComplete={handleOneToOneUpgradeCompleted}
+            onGroupCallEnded={handleGroupCallEnded}
             contacts={cloud.contacts}
             firebaseUser={cloud.firebaseUser}
             displayName={effectiveSnapshot.account.displayName}

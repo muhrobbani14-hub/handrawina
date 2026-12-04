@@ -1638,7 +1638,8 @@ export function subscribeConversationMessages(
   conv: FirestoreConversationRecord,
   currentUid: string,
   identityKey: PersistentIdentityKey,
-  onChange: (messages: ChatMessage[]) => void
+  onChange: (messages: ChatMessage[]) => void,
+  onError?: (error: unknown) => void
 ): Unsubscribe {
   const safeUid = sanitizeFirestoreId(currentUid, 'user');
   const path = `conversations/${conv.id}/messages`;
@@ -1649,46 +1650,52 @@ export function subscribeConversationMessages(
   return onSnapshot(
     q,
     async (snapshot) => {
-      const rawRecords: FirestoreMessageRecord[] = snapshot.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: String(data.id ?? d.id),
-          conversationId: String(data.conversationId ?? conv.id),
-          senderId: String(data.senderId ?? ''),
-          senderName: String(data.senderName ?? 'Pengguna'),
-          senderDeviceId: String(data.senderDeviceId ?? 'dev_web'),
-          participantIds: Array.isArray(data.participantIds) ? data.participantIds.map(String) : [],
-          kind: (data.kind as ChatMessage['kind']) ?? 'text',
-          plaintext: String(data.plaintext ?? ''),
-          cipherAlgorithm: 'AES-256-GCM',
-          cipherProtocol:
-            (data.cipherProtocol as FirestoreMessageRecord['cipherProtocol']) ??
-            'Signal-DoubleRatchet',
-          cipherIvBase64: String(data.cipherIvBase64 ?? ''),
-          ciphertextBase64: String(data.ciphertextBase64 ?? ''),
-          cipherAad: String(data.cipherAad ?? ''),
-          ratchetStep: Number(data.ratchetStep ?? 1),
-          encryptionMode: (data.encryptionMode as 'ecdh-p256' | 'room-aes256') ?? 'room-aes256',
-          encryptionVersion: data.encryptionVersion === 2 ? 2 : 1,
-          keyEnvelopes: Array.isArray(data.keyEnvelopes)
-            ? (data.keyEnvelopes as WrappedContentKey[])
-            : [],
-          voiceDurationSec: Number(data.voiceDurationSec ?? 0),
-          mediaLabel: String(data.mediaLabel ?? ''),
-          mediaSizeKb: Number(data.mediaSizeKb ?? 0),
-          status: (data.status as 'sent' | 'delivered' | 'read') ?? 'sent',
-          timestampLabel: String(data.timestampLabel ?? '00:00'),
-          clientTimestampMs: Number(data.clientTimestampMs ?? 0),
-        };
-      });
-      const sorted = sortMessagesChronologically(rawRecords);
-      const decrypted = await Promise.all(
-        sorted.map((rec) => decryptMessageRecord(rec, conv, safeUid, identityKey))
-      );
-      onChange(decrypted);
+      try {
+        const rawRecords: FirestoreMessageRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: String(data.id ?? d.id),
+            conversationId: String(data.conversationId ?? conv.id),
+            senderId: String(data.senderId ?? ''),
+            senderName: String(data.senderName ?? 'Pengguna'),
+            senderDeviceId: String(data.senderDeviceId ?? 'dev_web'),
+            participantIds: Array.isArray(data.participantIds) ? data.participantIds.map(String) : [],
+            kind: (data.kind as ChatMessage['kind']) ?? 'text',
+            plaintext: String(data.plaintext ?? ''),
+            cipherAlgorithm: 'AES-256-GCM',
+            cipherProtocol:
+              (data.cipherProtocol as FirestoreMessageRecord['cipherProtocol']) ??
+              'Signal-DoubleRatchet',
+            cipherIvBase64: String(data.cipherIvBase64 ?? ''),
+            ciphertextBase64: String(data.ciphertextBase64 ?? ''),
+            cipherAad: String(data.cipherAad ?? ''),
+            ratchetStep: Number(data.ratchetStep ?? 1),
+            encryptionMode: (data.encryptionMode as 'ecdh-p256' | 'room-aes256') ?? 'room-aes256',
+            encryptionVersion: data.encryptionVersion === 2 ? 2 : 1,
+            keyEnvelopes: Array.isArray(data.keyEnvelopes)
+              ? (data.keyEnvelopes as WrappedContentKey[])
+              : [],
+            voiceDurationSec: Number(data.voiceDurationSec ?? 0),
+            mediaLabel: String(data.mediaLabel ?? ''),
+            mediaSizeKb: Number(data.mediaSizeKb ?? 0),
+            status: (data.status as 'sent' | 'delivered' | 'read') ?? 'sent',
+            timestampLabel: String(data.timestampLabel ?? '00:00'),
+            clientTimestampMs: Number(data.clientTimestampMs ?? 0),
+          };
+        });
+        const sorted = sortMessagesChronologically(rawRecords);
+        const decrypted = await Promise.all(
+          sorted.map((rec) => decryptMessageRecord(rec, conv, safeUid, identityKey))
+        );
+        onChange(decrypted);
+      } catch (error) {
+        if (onError) onError(error);
+        else handleFirestoreError(error, OperationType.LIST, path);
+      }
     },
     (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+      if (onError) onError(error);
+      else handleFirestoreError(error, OperationType.LIST, path);
     }
   );
 }

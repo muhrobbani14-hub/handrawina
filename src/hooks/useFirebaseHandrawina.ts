@@ -114,6 +114,7 @@ export interface FirebaseHandrawinaState {
   mutedConversationIds: string[];
   conversationPreferences: Record<string, FirestoreConversationPreference>;
   conversationPreferencesLoaded: boolean;
+  loadMessagesForSearch: () => Promise<void>;
   directoryVisible: boolean;
   unsavedPeerByConv: Record<string, UnsavedPeerInfo | null>;
   messagesByConv: Record<string, ChatMessage[]>;
@@ -239,6 +240,8 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
   const [directoryVisible, setDirectoryVisibleState] = useState(true);
 
   const [rawConversations, setRawConversations] = useState<FirestoreConversationRecord[]>([]);
+  const rawConversationsRef = useRef(rawConversations);
+  rawConversationsRef.current = rawConversations;
   const [contacts, setContacts] = useState<SavedContactRecord[]>([]);
   const [mutedConversationIds, setMutedConversationIds] = useState<string[]>([]);
   const [conversationPreferences, setConversationPreferences] = useState<
@@ -246,6 +249,14 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
   >({});
   const [conversationPreferencesLoaded, setConversationPreferencesLoaded] = useState(false);
   const [messagesByConv, setMessagesByConv] = useState<Record<string, ChatMessage[]>>({});
+  const messagesByConvRef = useRef(messagesByConv);
+  messagesByConvRef.current = messagesByConv;
+  const activeConvIdRef = useRef(activeConvId);
+  activeConvIdRef.current = activeConvId;
+  const searchMessageLoadsRef = useRef(
+    new Map<string, { promise: Promise<void>; cancel: () => void }>()
+  );
+  const searchMessageLoadTimeRef = useRef(new Map<string, number>());
   const [devices, setDevices] = useState<PairedDevice[]>([]);
   const [statuses, setStatuses] = useState<StatusUpdate[]>([]);
   const [calls, setCalls] = useState<CallRecord[]>([]);
@@ -290,6 +301,14 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     });
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const load of searchMessageLoadsRef.current.values()) load.cancel();
+      searchMessageLoadsRef.current.clear();
+      searchMessageLoadTimeRef.current.clear();
+    };
+  }, [firebaseUser?.uid]);
 
   useEffect(() => {
     let active = true;
@@ -456,6 +475,77 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     activeCloudConv?.userBPublicKeyX,
     settings.readReceiptsEnabled,
   ]);
+
+  const loadMessagesForSearch = useCallback(async () => {
+    if (!firebaseUser || !identityKey) throw new Error('Akun belum siap untuk mencari pesan.');
+    const now = Date.now();
+    const conversationsToLoad = rawConversationsRef.current.filter(
+      (conversation) => {
+        const isActiveConversation = conversation.id === activeConvIdRef.current;
+        const lastLoadedAt = searchMessageLoadTimeRef.current.get(conversation.id) ?? 0;
+        const isSearchCacheFresh = now - lastLoadedAt < 15_000;
+        return (
+          messagesByConvRef.current[conversation.id] === undefined ||
+          (!isActiveConversation && !isSearchCacheFresh)
+        );
+      }
+    );
+
+    const loadConversation = (conversation: FirestoreConversationRecord): Promise<void> => {
+      const inFlight = searchMessageLoadsRef.current.get(conversation.id);
+      if (inFlight) return inFlight.promise;
+
+      let unsubscribe = () => {};
+      let settled = false;
+      let resolveLoad!: () => void;
+      let rejectLoad!: (error: unknown) => void;
+      const promise = new Promise<void>((resolve, reject) => {
+        resolveLoad = resolve;
+        rejectLoad = reject;
+      });
+      const entry = {
+        promise,
+        cancel: () => {
+          if (settled) return;
+          settled = true;
+          unsubscribe();
+          resolveLoad();
+        },
+      };
+      searchMessageLoadsRef.current.set(conversation.id, entry);
+
+      const finish = (error?: unknown) => {
+        if (settled) return;
+        settled = true;
+        unsubscribe();
+        if (searchMessageLoadsRef.current.get(conversation.id) === entry) {
+          searchMessageLoadsRef.current.delete(conversation.id);
+        }
+        if (error) rejectLoad(error);
+        else resolveLoad();
+      };
+
+      unsubscribe = subscribeConversationMessages(
+        conversation,
+        firebaseUser.uid,
+        identityKey,
+        (messages) => {
+          if (settled) return;
+          if (auth.currentUser?.uid === firebaseUser.uid) {
+            setMessagesByConv((current) => ({ ...current, [conversation.id]: messages }));
+            searchMessageLoadTimeRef.current.set(conversation.id, Date.now());
+          }
+          finish();
+        },
+        (error) => finish(error)
+      );
+      return promise;
+    };
+
+    const results = await Promise.allSettled(conversationsToLoad.map(loadConversation));
+    const failedLoad = results.find((result) => result.status === 'rejected');
+    if (failedLoad?.status === 'rejected') throw failedLoad.reason;
+  }, [firebaseUser, identityKey]);
 
   const contactsByUid = useMemo(() => {
     const map: Record<string, SavedContactRecord> = {};
@@ -1097,6 +1187,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     mutedConversationIds,
     conversationPreferences,
     conversationPreferencesLoaded,
+    loadMessagesForSearch,
     directoryVisible,
     unsavedPeerByConv,
     messagesByConv,

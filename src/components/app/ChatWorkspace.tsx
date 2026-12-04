@@ -106,6 +106,7 @@ interface ChatWorkspaceProps {
   onSetConversationMuted: (conversationId: string, muted: boolean) => Promise<void>;
   conversationPreferences: Record<string, FirestoreConversationPreference>;
   conversationPreferencesLoaded: boolean;
+  onLoadMessagesForSearch: () => Promise<void>;
   onSetConversationPreference: (
     conversationId: string,
     preference: FirestoreConversationPreference
@@ -257,6 +258,7 @@ export function ChatWorkspace({
   onSetConversationMuted,
   conversationPreferences,
   conversationPreferencesLoaded,
+  onLoadMessagesForSearch,
   onSetConversationPreference,
   onStartCall,
   onOpenJoinBarcode,
@@ -282,6 +284,11 @@ export function ChatWorkspace({
   onConsumeAkuAiPrompt,
 }: ChatWorkspaceProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
+  const [searchSessionId, setSearchSessionId] = useState(0);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [filterKind, setFilterKind] = useState<ChatFilterKind>('all');
   const [mobileShowThread, setMobileShowThread] = useState(false);
   const migratedPreferencesAccountsRef = useRef(new Set<string>());
@@ -349,6 +356,32 @@ export function ChatWorkspace({
   const voiceConversationIdRef = useRef<string | null>(null);
   const cancelVoiceRecordingRef = useRef(false);
   const componentMountedRef = useRef(true);
+
+  useEffect(() => {
+    if (searchSessionId === 0) return;
+    let cancelled = false;
+    const timeoutId = window.setTimeout(() => {
+      if (searchQueryRef.current.trim().length < 2) return;
+      setSearchLoading(true);
+      setSearchError(null);
+      void onLoadMessagesForSearch()
+        .catch((error: unknown) => {
+          if (cancelled) return;
+          console.error('Failed to load encrypted messages for local search:', error);
+          setSearchError(
+            error instanceof Error ? error.message : 'Pesan dari sebagian obrolan gagal dimuat.'
+          );
+        })
+        .finally(() => {
+          if (!cancelled) setSearchLoading(false);
+        });
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+    };
+  }, [searchSessionId, onLoadMessagesForSearch]);
 
   useEffect(() => {
     const objectUrl = mediaPreview?.objectUrl;
@@ -1134,14 +1167,21 @@ export function ChatWorkspace({
               aria-hidden="true"
             />
             <label htmlFor="chat-search-input" className="sr-only">
-              Cari nama obrolan, grup, atau pesan yang sudah dimuat
+              Cari nama obrolan, grup, atau isi pesan; isi pesan dicari di perangkat ini
             </label>
             <input
               id="chat-search-input"
               type="text"
               value={searchQuery}
               onChange={(e) => {
-                setSearchQuery(e.target.value);
+                const nextQuery = e.target.value;
+                if (searchQuery.trim().length < 2 && nextQuery.trim().length >= 2) {
+                  setSearchSessionId((current) => current + 1);
+                  setSearchError(null);
+                }
+                if (nextQuery.trim().length < 2) setSearchLoading(false);
+                setSearchQuery(nextQuery);
+                setSearchError(null);
                 setPendingSearchTarget(null);
                 setSearchHitId(null);
               }}
@@ -1151,7 +1191,11 @@ export function ChatWorkspace({
             {searchQuery.trim().length > 0 && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={() => {
+                  setSearchQuery('');
+                  setSearchLoading(false);
+                  setSearchError(null);
+                }}
                 aria-label="Hapus pencarian"
                 className="absolute right-3 p-1 text-slate-400 hover:text-white rounded-full transition-colors cursor-pointer"
               >
@@ -1159,6 +1203,15 @@ export function ChatWorkspace({
               </button>
             )}
           </div>
+          {(searchLoading || searchError) && searchQuery.trim().length >= 2 && (
+            <p
+              role={searchError ? 'alert' : 'status'}
+              aria-live="polite"
+              className={`-mt-2 px-3 text-[11px] ${searchError ? 'text-red-300' : 'text-slate-400'}`}
+            >
+              {searchError ?? 'Memuat dan mencari pesan terenkripsi di semua obrolan…'}
+            </p>
+          )}
 
           {/* Filter Chips: Semua, Belum dibaca N, Favorit, Grup */}
           <div
@@ -1195,7 +1248,14 @@ export function ChatWorkspace({
         >
           {filteredConversations.length === 0 ? (
             <div className="p-8 text-center space-y-2.5">
-              {conversations.length === 0 ? (
+              {searchLoading ? (
+                <>
+                  <p className="text-sm font-medium text-stone-100">Sedang mencari pesan…</p>
+                  <p className="text-xs text-slate-400">
+                    Isi pesan diproses di perangkat ini dan tidak dikirim sebagai teks pencarian.
+                  </p>
+                </>
+              ) : conversations.length === 0 ? (
                 <>
                   <p className="text-sm font-medium text-stone-100">Belum ada obrolan</p>
                   <p className="text-xs text-slate-400">

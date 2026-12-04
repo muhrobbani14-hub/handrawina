@@ -1232,6 +1232,7 @@ export default function App() {
             onSetConversationMuted={cloud.setConversationMuted}
             conversationPreferences={cloud.conversationPreferences}
             conversationPreferencesLoaded={cloud.conversationPreferencesLoaded}
+            onLoadMessagesForSearch={cloud.loadMessagesForSearch}
             onSetConversationPreference={cloud.setConversationPreference}
             onStartCall={handleStartCall}
             onOpenJoinBarcode={handleOpenJoinBarcode}

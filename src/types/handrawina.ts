@@ -68,6 +68,8 @@ export interface ChatMessage {
   product?: ProductAttachment;
   envelope?: EncryptedEnvelope;
   timestamp: string;
+  createdAtMs?: number;
+  deletedForEveryone?: boolean;
   status: MessageStatus;
 }
 

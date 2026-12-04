@@ -224,6 +224,8 @@ export interface FirestoreMessageRecord {
   status: 'sent' | 'delivered' | 'read';
   timestampLabel: string;
   clientTimestampMs: number;
+  createdAtMs?: number;
+  deletedForEveryone?: boolean;
 }
 
 export function sortMessagesChronologically(
@@ -266,6 +268,8 @@ export function mapMessageRecordToUi(
         }
       : undefined,
     timestamp: rec.timestampLabel,
+    createdAtMs: rec.createdAtMs ?? rec.clientTimestampMs,
+    ...(rec.deletedForEveryone ? { deletedForEveryone: true } : {}),
     status: rec.status,
   };
 }

@@ -27,6 +27,7 @@ import {
   ShoppingBag,
   Square,
   Star,
+  Trash2,
   UserPlus,
   Video,
   X,
@@ -96,6 +97,7 @@ interface ChatWorkspaceProps {
     senderUid: string;
     attachment: EncryptedMediaAttachment;
   }) => Promise<Blob>;
+  onDeleteMessageForEveryone?: (message: ChatMessage) => Promise<void>;
   onCreateConversation: (params: {
     name: string;
     kind: ConversationKind;
@@ -253,6 +255,7 @@ export function ChatWorkspace({
   onSelectConversation,
   onSendMessage,
   onDownloadAttachment,
+  onDeleteMessageForEveryone,
   onCreateConversation,
   onTypingChange,
   typingByConv,
@@ -330,6 +333,7 @@ export function ChatWorkspace({
   const [sharedMediaFilter, setSharedMediaFilter] = useState<'media' | 'documents' | 'voice'>('media');
   const [showStarredMessages, setShowStarredMessages] = useState(false);
   const [starSavingMessageId, setStarSavingMessageId] = useState<string | null>(null);
+  const [deletingMessageId, setDeletingMessageId] = useState<string | null>(null);
 
   // Voice recording state
   const [recordingVoice, setRecordingVoice] = useState(false);
@@ -519,6 +523,25 @@ export function ChatWorkspace({
     }
   };
 
+  const handleDeleteMessageForEveryone = async (message: ChatMessage) => {
+    if (!onDeleteMessageForEveryone || deletingMessageId) return;
+    const confirmed = window.confirm(
+      'Hapus pesan ini untuk semua orang? Pesan dan lampiran terenkripsinya akan dihapus dari obrolan.'
+    );
+    if (!confirmed) return;
+    setChatActionError(null);
+    setDeletingMessageId(message.id);
+    try {
+      await onDeleteMessageForEveryone(message);
+    } catch (error) {
+      setChatActionError(
+        error instanceof Error ? error.message : 'Pesan gagal dihapus untuk semua orang.'
+      );
+    } finally {
+      setDeletingMessageId(null);
+    }
+  };
+
   const handleToggleArchive = async (conversationId: string) => {
     const conversation = conversationsWithFavorites.find((item) => item.id === conversationId);
     if (!conversation) return;
@@ -677,7 +700,10 @@ export function ChatWorkspace({
     : [];
   const starredMessageIdSet = useMemo(() => new Set(starredMessageIds), [starredMessageIds]);
   const starredMessages = useMemo(
-    () => activeMessages.filter((message) => starredMessageIdSet.has(message.id)),
+    () =>
+      activeMessages.filter(
+        (message) => !message.deletedForEveryone && starredMessageIdSet.has(message.id)
+      ),
     [activeMessages, starredMessageIdSet]
   );
   const sharedAttachments = useMemo(
@@ -732,10 +758,12 @@ export function ChatWorkspace({
   const activeSearchMatches = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
     if (!query) return [];
-    return activeMessages.filter((message) =>
-      `${message.plaintext} ${message.mediaLabel ?? ''}`
-        .toLocaleLowerCase()
-        .includes(query)
+    return activeMessages.filter(
+      (message) =>
+        !message.deletedForEveryone &&
+        `${message.plaintext} ${message.mediaLabel ?? ''}`
+          .toLocaleLowerCase()
+          .includes(query)
     );
   }, [activeMessages, searchQuery]);
   const activeSearchMatchIndex = activeSearchMatches.findIndex(
@@ -1904,6 +1932,12 @@ export function ChatWorkspace({
                 }
 
                 const isSelf = msg.senderId === 'self' || msg.senderId === account.accountId;
+                const canDeleteForEveryone = Boolean(
+                  onDeleteMessageForEveryone &&
+                    isSelf &&
+                    msg.createdAtMs &&
+                    Date.now() - msg.createdAtMs <= 48 * 60 * 60 * 1000
+                );
                 const isStarred = starredMessageIdSet.has(msg.id);
                 const isInspected = inspectedMsgId === msg.id;
                 const isPreviewableImage = Boolean(
@@ -2116,6 +2150,19 @@ export function ChatWorkspace({
                                 <Copy className="w-3 h-3" aria-hidden="true" />
                               )}
                               {copyFeedback?.messageId === msg.id ? copyFeedback.label : 'Salin'}
+                            </button>
+                          )}
+                          {canDeleteForEveryone && (
+                            <button
+                              type="button"
+                              onClick={() => void handleDeleteMessageForEveryone(msg)}
+                              disabled={deletingMessageId !== null}
+                              aria-label="Hapus pesan untuk semua orang"
+                              title="Hapus untuk semua orang · tersedia hingga 48 jam"
+                              className="inline-flex items-center gap-1 text-red-200/90 hover:text-red-100 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3 w-3" aria-hidden="true" />
+                              {deletingMessageId === msg.id ? 'Menghapus...' : 'Hapus'}
                             </button>
                           )}
                           {msg.envelope && (

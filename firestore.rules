@@ -360,7 +360,7 @@ service cloud.firestore {
           'participantIds', 'kind', 'plaintext', 'cipherAlgorithm',
           'cipherProtocol', 'cipherIvBase64', 'ciphertextBase64', 'cipherAad',
           'ratchetStep', 'encryptionMode', 'voiceDurationSec', 'mediaLabel',
-          'mediaSizeKb', 'status', 'timestampLabel', 'clientTimestampMs',
+          'mediaSizeKb', 'status', 'timestampLabel', 'clientTimestampMs', 'deletedForEveryone',
           'createdAt', 'updatedAt', 'encryptionVersion', 'keyEnvelopes'
         ])
         && isValidId(data.id)
@@ -383,18 +383,35 @@ service cloud.firestore {
         && data.mediaSizeKb is int && data.mediaSizeKb >= 0 && data.mediaSizeKb <= 1048576
         && data.status in ['sent', 'delivered', 'read']
         && isNonEmptyStr(data.timestampLabel, 20)
+        && (!('deletedForEveryone' in data) || data.deletedForEveryone is bool)
         && data.clientTimestampMs is int && data.clientTimestampMs > 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && (
-          (!('encryptionVersion' in data) && data.plaintext is string)
+          (!('encryptionVersion' in data) && data.plaintext is string
+            && (!('deletedForEveryone' in data) || data.deletedForEveryone == false))
           || (
             data.encryptionVersion == 2
             && data.plaintext == ''
             && data.cipherProtocol == 'ECDH-ES+A256GCM'
             && data.keyEnvelopes is list
-            && data.keyEnvelopes.size() >= 1
-            && data.keyEnvelopes.size() <= 10
+            && (
+              (
+                (!('deletedForEveryone' in data) || data.deletedForEveryone == false)
+                && data.keyEnvelopes.size() >= 1
+                && data.keyEnvelopes.size() <= 10
+              )
+              || (
+                data.deletedForEveryone == true
+                && data.cipherIvBase64 == ''
+                && data.ciphertextBase64 == ''
+                && data.cipherAad == ''
+                && data.keyEnvelopes.size() == 0
+                && data.mediaLabel == ''
+                && data.mediaSizeKb == 0
+                && data.voiceDurationSec == 0
+              )
+            )
           )
         );
     }
@@ -1282,6 +1299,7 @@ service cloud.firestore {
           && incoming().conversationId == convId
           && incoming().senderId == request.auth.uid
           && incoming().encryptionVersion == 2
+          && !('deletedForEveryone' in incoming())
           && incoming().plaintext == ''
           && incoming().keyEnvelopes.size() == incoming().participantIds.size()
           && incoming().createdAt == request.time
@@ -1293,17 +1311,44 @@ service cloud.firestore {
           && isValidId(convId)
           && isValidId(messageId)
           && isValidMessage(incoming())
-          && existing().status != 'read'
-          && existing().senderId != request.auth.uid
           && request.auth.uid in existing().participantIds
           && incoming().id == existing().id
           && incoming().conversationId == existing().conversationId
           && incoming().senderId == existing().senderId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && incoming().status in ['delivered', 'read']
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+          && request.auth.uid in existing().participantIds
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
+          && (
+            (
+              existing().status != 'read'
+              && existing().senderId != request.auth.uid
+              && incoming().status in ['delivered', 'read']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+            || (
+              existing().senderId == request.auth.uid
+              && (!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false)
+              && existing().createdAt > request.time - duration.value(2, 'd')
+              && incoming().deletedForEveryone == true
+              && incoming().status == existing().status
+              && incoming().kind == existing().kind
+              && incoming().participantIds == existing().participantIds
+              && incoming().senderName == existing().senderName
+              && incoming().plaintext == ''
+              && incoming().cipherIvBase64 == ''
+              && incoming().ciphertextBase64 == ''
+              && incoming().cipherAad == ''
+              && incoming().keyEnvelopes.size() == 0
+              && incoming().mediaLabel == ''
+              && incoming().mediaSizeKb == 0
+              && incoming().voiceDurationSec == 0
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'deletedForEveryone', 'plaintext', 'ciphertextBase64', 'cipherIvBase64',
+                'cipherAad', 'keyEnvelopes', 'mediaLabel', 'mediaSizeKb', 'voiceDurationSec', 'updatedAt'
+              ])
+            )
+          );
         allow delete: if false;
 
         match /attachmentChunks/{chunkId} {
@@ -1326,7 +1371,15 @@ service cloud.firestore {
             && request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
             && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
               == get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
-          allow update, delete: if false;
+          allow update: if false;
+          allow delete: if isVerifiedUser()
+            && isValidId(convId)
+            && isValidId(messageId)
+            && chunkId.matches('^chunk_(0|[1-9][0-9]?|1[01][0-9]|12[0-7])$')
+            && exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
+            && get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.senderId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.deletedForEveryone == true
+            && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
         }
       }
     }

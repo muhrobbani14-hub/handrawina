@@ -46,6 +46,7 @@ import { AkuAiEmblem } from './components/app/AkuAiEmblem';
 import { AuthGateScreen } from './components/app/AuthGateScreen';
 import { useFirebaseHandrawina } from './hooks/useFirebaseHandrawina';
 import { connectLiveKitDirectCall } from './services/liveKitDirectCall';
+import { deleteFirestoreMessageForEveryone } from './services/handrawinaFirestore';
 import { endCallRoom } from './services/webrtcSignaling';
 import { parseHandrawinaJoinInput } from './utils/barcodeGenerator';
 import { DEFAULT_APP_SETTINGS } from './utils/settingsAndDialer';
@@ -1262,6 +1263,16 @@ export default function App() {
             onSelectConversation={handleSelectConversation}
             onSendMessage={handleSendMessage}
             onDownloadAttachment={cloud.downloadAttachment}
+            onDeleteMessageForEveryone={
+              cloud.firebaseUser
+                ? (message) =>
+                    deleteFirestoreMessageForEveryone({
+                      uid: cloud.firebaseUser!.uid,
+                      conversationId: message.conversationId,
+                      messageId: message.id,
+                    })
+                : undefined
+            }
             onCreateConversation={handleCreateConversation}
             onTypingChange={handleTypingChange}
             typingByConv={effectiveTypingByConv}

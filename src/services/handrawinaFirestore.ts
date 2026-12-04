@@ -1411,6 +1411,13 @@ export async function decryptMessageRecord(
   currentUid: string,
   identityKey: PersistentIdentityKey
 ): Promise<ChatMessage> {
+  if (rec.deletedForEveryone) {
+    return mapMessageRecordToUi(
+      { ...rec, kind: 'system' },
+      'Pesan ini dihapus oleh pengirim.',
+      'encrypted'
+    );
+  }
   if (!rec.ciphertextBase64 || !rec.cipherIvBase64) {
     return mapMessageRecordToUi(rec, undefined, 'legacy');
   }
@@ -1681,6 +1688,11 @@ export function subscribeConversationMessages(
             status: (data.status as 'sent' | 'delivered' | 'read') ?? 'sent',
             timestampLabel: String(data.timestampLabel ?? '00:00'),
             clientTimestampMs: Number(data.clientTimestampMs ?? 0),
+            createdAtMs:
+              typeof data.createdAt?.toMillis === 'function'
+                ? data.createdAt.toMillis()
+                : Number(data.clientTimestampMs ?? 0),
+            deletedForEveryone: data.deletedForEveryone === true,
           };
         });
         const sorted = sortMessagesChronologically(rawRecords);
@@ -1698,6 +1710,84 @@ export function subscribeConversationMessages(
       else handleFirestoreError(error, OperationType.LIST, path);
     }
   );
+}
+
+export async function deleteFirestoreMessageForEveryone(params: {
+  uid: string;
+  conversationId: string;
+  messageId: string;
+}): Promise<void> {
+  const safeUid = sanitizeFirestoreId(params.uid, 'user');
+  const safeConversationId = sanitizeFirestoreId(params.conversationId, 'conversation');
+  const safeMessageId = sanitizeFirestoreId(params.messageId, 'message');
+  const messageRef = doc(
+    db,
+    'conversations',
+    safeConversationId,
+    'messages',
+    safeMessageId
+  );
+  const messagePath = `conversations/${safeConversationId}/messages/${safeMessageId}`;
+  let snapshot;
+  try {
+    snapshot = await getDoc(messageRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, messagePath);
+  }
+  if (!snapshot.exists()) throw new Error('Pesan sudah tidak tersedia.');
+  const message = snapshot.data();
+  if (message.senderId !== safeUid) {
+    throw new Error('Kamu hanya dapat menghapus pesan yang kamu kirim.');
+  }
+  if (message.deletedForEveryone === true) return;
+  const createdAtMs =
+    typeof message.createdAt?.toMillis === 'function'
+      ? message.createdAt.toMillis()
+      : 0;
+  if (!createdAtMs || Date.now() - createdAtMs > 48 * 60 * 60 * 1000) {
+    throw new Error('Pesan hanya bisa dihapus untuk semua orang dalam 48 jam setelah dikirim.');
+  }
+  if (message.encryptionVersion !== 2 || !Array.isArray(message.keyEnvelopes)) {
+    throw new Error('Pesan lama ini belum mendukung penghapusan untuk semua orang.');
+  }
+
+  const chunksRef = collection(
+    db,
+    'conversations',
+    safeConversationId,
+    'messages',
+    safeMessageId,
+    'attachmentChunks'
+  );
+  let chunkSnapshot;
+  try {
+    chunkSnapshot = await getDocs(chunksRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `${messagePath}/attachmentChunks`);
+  }
+  if (chunkSnapshot.size > MAX_ATTACHMENT_CHUNK_COUNT) {
+    throw new Error('Jumlah bagian lampiran tidak valid; pesan tidak diubah.');
+  }
+
+  const batch = writeBatch(db);
+  batch.update(messageRef, {
+    deletedForEveryone: true,
+    plaintext: '',
+    ciphertextBase64: '',
+    cipherIvBase64: '',
+    cipherAad: '',
+    keyEnvelopes: [],
+    mediaLabel: '',
+    mediaSizeKb: 0,
+    voiceDurationSec: 0,
+    updatedAt: serverTimestamp(),
+  });
+  chunkSnapshot.docs.forEach((chunk) => batch.delete(chunk.ref));
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, messagePath);
+  }
 }
 
 export function subscribeUserDevices(

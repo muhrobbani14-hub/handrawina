@@ -303,6 +303,7 @@ export function ChatWorkspace({
 
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
+  const [newMessagesWhileReading, setNewMessagesWhileReading] = useState(0);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [forwardingMessage, setForwardingMessage] = useState<ChatMessage | null>(null);
   const [forwarding, setForwarding] = useState(false);
@@ -338,6 +339,7 @@ export function ChatWorkspace({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const isNearMessageFeedBottomRef = useRef(true);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const voiceChunksRef = useRef<Blob[]>([]);
@@ -502,6 +504,10 @@ export function ChatWorkspace({
     conversationsWithFavorites[0] ??
     null;
   const activeMessages = activeConv ? messagesByConv[activeConv.id] ?? [] : [];
+  const previousFeedSnapshotRef = useRef({
+    conversationId: activeConvId,
+    messageCount: activeMessages.length,
+  });
   const activeSearchMatches = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
     if (!query) return [];
@@ -527,8 +533,38 @@ export function ChatWorkspace({
   };
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeMessages.length, activeConvId]);
+    const previous = previousFeedSnapshotRef.current;
+    const conversationChanged = previous.conversationId !== activeConvId;
+    const messageListShrank = activeMessages.length < previous.messageCount;
+    const addedMessages = conversationChanged || messageListShrank
+      ? []
+      : activeMessages.slice(previous.messageCount);
+    previousFeedSnapshotRef.current = {
+      conversationId: activeConvId,
+      messageCount: activeMessages.length,
+    };
+
+    const hasOwnMessage = addedMessages.some(
+      (message) => message.senderId === 'self' || message.senderId === account.accountId
+    );
+    const newIncomingCount = addedMessages.filter(
+      (message) =>
+        message.senderId !== 'self' &&
+        message.senderId !== account.accountId &&
+        message.senderId !== 'system'
+    ).length;
+
+    if (conversationChanged || isNearMessageFeedBottomRef.current || hasOwnMessage) {
+      isNearMessageFeedBottomRef.current = true;
+      setNewMessagesWhileReading(0);
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+
+    if (newIncomingCount > 0) {
+      setNewMessagesWhileReading((count) => count + newIncomingCount);
+    }
+  }, [activeMessages.length, activeConvId, account.accountId]);
 
   useEffect(() => {
     if (
@@ -1454,10 +1490,17 @@ export function ChatWorkspace({
             )}
 
             {/* Message Feed */}
-            <div
-              className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-3"
-              data-testid="message-feed"
-            >
+            <div className="relative flex-1 min-h-0">
+              <div
+                onScroll={(event) => {
+                  const feed = event.currentTarget;
+                  const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120;
+                  isNearMessageFeedBottomRef.current = nearBottom;
+                  if (nearBottom) setNewMessagesWhileReading(0);
+                }}
+                className="h-full overflow-y-auto px-4 sm:px-6 py-5 space-y-3"
+                data-testid="message-feed"
+              >
               {activeMessages.map((msg) => {
                 if (msg.kind === 'system') {
                   return (
@@ -1686,6 +1729,21 @@ export function ChatWorkspace({
                 );
               })}
               <div ref={messagesEndRef} />
+              </div>
+              {newMessagesWhileReading > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    isNearMessageFeedBottomRef.current = true;
+                    setNewMessagesWhileReading(0);
+                    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                  className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-[#FDBA74]/45 bg-[#0B1D3A] px-4 py-2 text-xs font-semibold text-[#FFEDD5] shadow-lg hover:bg-[#102A54]"
+                  aria-label={`Tampilkan ${newMessagesWhileReading} pesan baru`}
+                >
+                  {newMessagesWhileReading} pesan baru ↓
+                </button>
+              )}
             </div>
 
             {/* Product Picker Popover for Business Chats */}

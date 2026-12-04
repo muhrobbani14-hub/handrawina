@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowLeft,
   ChevronDown,
   ChevronUp,
@@ -58,6 +59,7 @@ import {
 const MAX_VOICE_DURATION_SECONDS = 120;
 const VOICE_RECORDING_BITRATE = 32_000;
 const FAVORITES_STORAGE_KEY = 'handrawina:conversation-favorites:v1';
+const ARCHIVED_STORAGE_KEY = 'handrawina:archived-conversations:v1';
 
 interface ChatWorkspaceProps {
   account: AccountProfile;
@@ -275,6 +277,20 @@ export function ChatWorkspace({
       return {};
     }
   });
+  const [archivedByAccount, setArchivedByAccount] = useState<Record<string, string[]>>(() => {
+    try {
+      const saved = window.localStorage.getItem(ARCHIVED_STORAGE_KEY);
+      const parsed: unknown = saved ? JSON.parse(saved) : {};
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      return Object.fromEntries(
+        Object.entries(parsed).filter(
+          ([, ids]) => Array.isArray(ids) && ids.every((id) => typeof id === 'string')
+        )
+      ) as Record<string, string[]>;
+    } catch {
+      return {};
+    }
+  });
   const [pendingSearchTarget, setPendingSearchTarget] = useState<{
     conversationId: string;
     messageId: string;
@@ -320,13 +336,15 @@ export function ChatWorkspace({
   const componentMountedRef = useRef(true);
 
   const favoriteIds = favoritesByAccount[account.accountId] ?? [];
+  const archivedIds = archivedByAccount[account.accountId] ?? [];
   const conversationsWithFavorites = useMemo(
     () =>
       conversations.map((conversation) => ({
         ...conversation,
         pinned: Boolean(conversation.pinned || favoriteIds.includes(conversation.id)),
+        archived: archivedIds.includes(conversation.id),
       })),
-    [conversations, favoriteIds]
+    [conversations, favoriteIds, archivedIds]
   );
 
   useEffect(() => {
@@ -337,12 +355,30 @@ export function ChatWorkspace({
     }
   }, [favoritesByAccount]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ARCHIVED_STORAGE_KEY, JSON.stringify(archivedByAccount));
+    } catch {
+      // Keep archive choices available for this session if storage is unavailable.
+    }
+  }, [archivedByAccount]);
+
   const handleToggleFavorite = async (conversationId: string) => {
     if (onToggleFavorite) {
       await onToggleFavorite(conversationId);
       return;
     }
     setFavoritesByAccount((current) => {
+      const currentIds = current[account.accountId] ?? [];
+      const updatedIds = currentIds.includes(conversationId)
+        ? currentIds.filter((id) => id !== conversationId)
+        : [...currentIds, conversationId];
+      return { ...current, [account.accountId]: updatedIds };
+    });
+  };
+
+  const handleToggleArchive = (conversationId: string) => {
+    setArchivedByAccount((current) => {
       const currentIds = current[account.accountId] ?? [];
       const updatedIds = currentIds.includes(conversationId)
         ? currentIds.filter((id) => id !== conversationId)
@@ -760,6 +796,7 @@ export function ChatWorkspace({
     },
     { id: 'favorite', label: 'Favorit' },
     { id: 'group', label: 'Grup' },
+    { id: 'archived', label: 'Diarsipkan' },
   ];
 
   return (
@@ -1112,6 +1149,24 @@ export function ChatWorkspace({
                   <Star
                     className={`w-4 h-4 ${activeConv.pinned ? 'fill-amber-300' : ''}`}
                   />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleToggleArchive(activeConv.id)}
+                  aria-label={
+                    activeConv.archived
+                      ? `Keluarkan ${activeConv.name} dari arsip`
+                      : `Arsipkan ${activeConv.name}`
+                  }
+                  title={activeConv.archived ? 'Keluarkan dari arsip' : 'Arsipkan obrolan'}
+                  className={`p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer ${
+                    activeConv.archived
+                      ? 'text-amber-300 bg-amber-400/14'
+                      : 'text-slate-300 hover:text-amber-200 hover:bg-white/8'
+                  }`}
+                >
+                  <Archive className="w-4 h-4" aria-hidden="true" />
                 </button>
 
                 <button

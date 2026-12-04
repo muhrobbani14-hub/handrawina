@@ -80,6 +80,7 @@ export interface Conversation {
   peerPublicKeyFingerprint: string;
   labels: string[];
   pinned?: boolean;
+  archived?: boolean;
 }
 
 export interface PairedDevice {

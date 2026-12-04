@@ -1,6 +1,6 @@
 import type { ChatMessage, Conversation } from '../types/handrawina';
 
-export type ChatFilterKind = 'all' | 'unread' | 'favorite' | 'group' | 'business';
+export type ChatFilterKind = 'all' | 'unread' | 'favorite' | 'group' | 'business' | 'archived';
 
 /**
  * Filters conversations by search query, tab filter, and optional business customer label.
@@ -12,6 +12,7 @@ export function filterConversations(
   const normalizedQuery = options.query.trim().toLowerCase();
 
   return conversations.filter((conv) => {
+    if (options.filter === 'archived' ? !conv.archived : conv.archived) return false;
     if (options.filter === 'unread' && conv.unreadCount <= 0) return false;
     if (options.filter === 'favorite' && !conv.pinned) return false;
     if (options.filter === 'group' && conv.kind !== 'group') return false;

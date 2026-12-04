@@ -298,6 +298,7 @@ export function ChatWorkspace({
     messageId: string;
   } | null>(null);
   const [searchHitId, setSearchHitId] = useState<string | null>(null);
+  const [replyJumpedMessageId, setReplyJumpedMessageId] = useState<string | null>(null);
 
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
@@ -672,7 +673,13 @@ export function ChatWorkspace({
   useEffect(() => {
     setShowSharedMedia(false);
     setSharedMediaFilter('media');
+    setReplyJumpedMessageId(null);
   }, [activeConvId]);
+  useEffect(() => {
+    if (!replyJumpedMessageId) return;
+    const timeoutId = window.setTimeout(() => setReplyJumpedMessageId(null), 2200);
+    return () => window.clearTimeout(timeoutId);
+  }, [replyJumpedMessageId]);
   const previousFeedSnapshotRef = useRef({
     conversationId: activeConvId,
     messageCount: activeMessages.length,
@@ -1125,7 +1132,13 @@ export function ChatWorkspace({
       const target = Array.from(
         document.querySelectorAll<HTMLElement>('[data-message-id]')
       ).find((element) => element.dataset.messageId === messageId);
-      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (!target) {
+        setChatActionError('Pesan asal tidak ditemukan di obrolan ini.');
+        return;
+      }
+      setChatActionError(null);
+      setReplyJumpedMessageId(messageId);
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
   };
 
@@ -1852,21 +1865,26 @@ export function ChatWorkspace({
                     className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
                   >
                     <div
-                      className={`max-w-[86%] sm:max-w-[70%] rounded-2xl px-4 py-2.5 border shadow-lg ${searchHitId === msg.id ? 'ring-2 ring-[#FDBA74] ring-offset-2 ring-offset-[#071329]' : ''} ${
+                      className={`max-w-[86%] sm:max-w-[70%] rounded-2xl px-4 py-2.5 border shadow-lg ${searchHitId === msg.id || replyJumpedMessageId === msg.id ? 'ring-2 ring-[#FDBA74] ring-offset-2 ring-offset-[#071329]' : ''} ${
                         isSelf
                           ? 'bg-gradient-to-br from-[#3B2318]/94 to-[#291812]/94 text-stone-50 border-[#FDBA74]/28 rounded-tr-sm'
                           : 'bg-[#0B1D3A]/90 text-stone-100 border-sky-200/16 rounded-tl-sm'
                       }`}
                     >
                       {msg.replyTo && (
-                        <div className="mb-2 border-l-2 border-[#FDBA74]/75 pl-2.5 py-0.5 text-left">
+                        <button
+                          type="button"
+                          onClick={() => handleJumpToMessage(msg.replyTo!.messageId)}
+                          aria-label={`Lompat ke pesan asal dari ${msg.replyTo.senderName}`}
+                          className="mb-2 block w-full border-l-2 border-[#FDBA74]/75 py-0.5 pl-2.5 text-left hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#FDBA74]"
+                        >
                           <div className="text-[10px] font-semibold text-[#FDBA74] truncate">
                             {msg.replyTo.senderName}
                           </div>
                           <p className="text-[11px] text-slate-300/90 line-clamp-2 break-words">
                             {msg.replyTo.excerpt}
                           </p>
-                        </div>
+                        </button>
                       )}
                       {!isSelf && (
                         <div className="text-[11px] font-semibold text-[#FDBA74] mb-1">

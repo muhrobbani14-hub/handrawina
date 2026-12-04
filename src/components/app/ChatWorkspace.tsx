@@ -298,8 +298,29 @@ export function ChatWorkspace({
   const componentMountedRef = useRef(true);
 
   const filteredConversations = useMemo(
-    () => filterConversations(conversations, { query: searchQuery, filter: filterKind }),
-    [conversations, searchQuery, filterKind]
+    () => {
+      const query = searchQuery.trim().toLocaleLowerCase();
+      const matchingFilter = filterConversations(conversations, {
+        query: '',
+        filter: filterKind,
+      });
+      if (!query) return matchingFilter;
+
+      return matchingFilter.filter((conversation) => {
+        const matchesNameOrLabel = filterConversations([conversation], {
+          query,
+          filter: 'all',
+        }).length > 0;
+        if (matchesNameOrLabel) return true;
+
+        return (messagesByConv[conversation.id] ?? []).some((message) =>
+          `${message.plaintext} ${message.mediaLabel ?? ''}`
+            .toLocaleLowerCase()
+            .includes(query)
+        );
+      });
+    },
+    [conversations, searchQuery, filterKind, messagesByConv]
   );
 
   const totalUnread = useMemo(() => getTotalUnreadCount(conversations), [conversations]);
@@ -672,14 +693,14 @@ export function ChatWorkspace({
               aria-hidden="true"
             />
             <label htmlFor="chat-search-input" className="sr-only">
-              Cari nama obrolan atau grup
+              Cari nama obrolan, grup, atau pesan yang sudah dimuat
             </label>
             <input
               id="chat-search-input"
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari obrolan"
+              placeholder="Cari obrolan atau pesan"
               className="w-full pl-11 pr-11 py-2.5 text-sm bg-[#0B1D3A]/90 border border-amber-200/18 rounded-full text-stone-100 placeholder:text-slate-400 focus:outline-none focus:bg-[#102A54] focus:border-[#FDBA74]/60 transition-colors"
             />
             {searchQuery.trim().length > 0 && (

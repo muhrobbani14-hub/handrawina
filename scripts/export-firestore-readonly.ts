@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
-import { applicationDefault, initializeApp } from 'firebase-admin/app';
+import { applicationDefault, deleteApp, initializeApp } from 'firebase-admin/app';
 import {
   DocumentReference,
   FieldPath,
@@ -187,7 +187,7 @@ async function main(): Promise<void> {
     stream.destroy();
     throw error;
   } finally {
-    await app.delete();
+    await deleteApp(app);
   }
 }
 

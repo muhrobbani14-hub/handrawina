@@ -1081,7 +1081,7 @@ export function ChatWorkspace({
                 ? conv.kind === 'group' && lastMsg.senderId !== 'system'
                   ? `~ ${lastMsg.senderName}: ${lastMsg.plaintext}`
                   : lastMsg.plaintext
-                : conv.handle;
+                : conv.lastMessagePreview || conv.handle;
 
               return (
                 <button
@@ -1130,7 +1130,7 @@ export function ChatWorkspace({
                           hasUnread ? 'text-[#FDBA74] font-semibold' : 'text-slate-400'
                         }`}
                       >
-                        {lastMsg?.timestamp ?? ''}
+                        {lastMsg?.timestamp ?? conv.lastActiveText}
                       </span>
                     </div>
 

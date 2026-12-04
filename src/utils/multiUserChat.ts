@@ -189,6 +189,7 @@ export function mapConversationDocToUi(
     kind: doc.kind,
     initials: isDirect ? peer.peerInitials : doc.initials,
     unreadCount,
+    lastMessagePreview: doc.lastMessageText ? 'Pesan terenkripsi' : '',
     lastActiveText: doc.lastActiveText || 'Aktif',
     online: true,
     participantCount: Math.max(doc.participantIds.length, isDirect ? 2 : 1),

@@ -77,6 +77,7 @@ export interface Conversation {
   kind: ConversationKind;
   initials: string;
   unreadCount: number;
+  lastMessagePreview?: string;
   lastActiveText: string;
   online: boolean;
   participantCount: number;

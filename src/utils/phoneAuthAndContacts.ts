@@ -254,6 +254,7 @@ export function resolveWhatsAppConversationMeta(
       kind: doc.kind,
       initials: displayInitials,
       unreadCount,
+      lastMessagePreview: doc.lastMessageText ? 'Pesan terenkripsi' : '',
       lastActiveText: doc.lastActiveText || 'Aktif',
       online: true,
       participantCount: Math.max(doc.participantIds.length, isDirect ? 2 : 1),

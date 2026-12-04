@@ -1264,14 +1264,20 @@ service cloud.firestore {
           allow get, list: if isSignedIn()
             && isValidId(convId)
             && isValidId(messageId)
-            && chunkId in ['chunk_0', 'chunk_1', 'chunk_2', 'chunk_3', 'chunk_4']
+            && chunkId in [
+              'chunk_0', 'chunk_1', 'chunk_2', 'chunk_3', 'chunk_4', 'chunk_5', 'chunk_6', 'chunk_7',
+              'chunk_8', 'chunk_9', 'chunk_10', 'chunk_11', 'chunk_12', 'chunk_13', 'chunk_14', 'chunk_15'
+            ]
             && exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
             && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
             && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
           allow create: if isVerifiedUser()
             && isValidId(convId)
             && isValidId(messageId)
-            && chunkId in ['chunk_0', 'chunk_1', 'chunk_2', 'chunk_3', 'chunk_4']
+            && chunkId in [
+              'chunk_0', 'chunk_1', 'chunk_2', 'chunk_3', 'chunk_4', 'chunk_5', 'chunk_6', 'chunk_7',
+              'chunk_8', 'chunk_9', 'chunk_10', 'chunk_11', 'chunk_12', 'chunk_13', 'chunk_14', 'chunk_15'
+            ]
             && request.resource.data.keys().hasOnly(['ciphertextBase64'])
             && isNonEmptyStr(request.resource.data.ciphertextBase64, 350000)
             && !exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))

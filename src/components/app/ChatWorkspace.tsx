@@ -884,7 +884,7 @@ export function ChatWorkspace({
     const file = e.target.files?.[0];
     if (!file || !activeConv) return;
     if (file.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-      setAttachmentError('Ukuran lampiran maksimal 1,25 MiB.');
+      setAttachmentError('Ukuran lampiran maksimal hampir 4 MiB.');
       e.target.value = '';
       return;
     }

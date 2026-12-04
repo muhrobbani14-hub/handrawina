@@ -2066,6 +2066,8 @@ export function subscribeUserCallLogs(
             startedAt: String(data.startedAtLabel ?? 'Baru saja'),
             durationSec: Number(data.durationSec ?? 0),
             direction: (data.direction as 'outgoing' | 'incoming') ?? 'outgoing',
+            outcome: (data.outcome as CallRecord['outcome']) ??
+              (Number(data.durationSec ?? 0) > 0 ? 'completed' : 'missed'),
           } satisfies CallRecord,
         };
       });
@@ -2101,6 +2103,7 @@ export async function logFirestoreCall(
       startedAtLabel,
       durationSec: Math.max(0, Math.min(86400, Math.round(params.durationSec))),
       direction: params.direction,
+      outcome: params.outcome ?? (params.durationSec > 0 ? 'completed' : 'missed'),
       createdAt: serverTimestamp(),
     });
   } catch (error) {

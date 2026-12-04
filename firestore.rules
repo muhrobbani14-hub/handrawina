@@ -146,12 +146,12 @@ service cloud.firestore {
       return data.keys().hasAll([
           'id', 'ownerUid', 'conversationId', 'peerName', 'mode',
           'topology', 'participants', 'startedAtLabel', 'durationSec',
-          'direction', 'createdAt'
+          'direction', 'createdAt', 'outcome'
         ])
         && data.keys().hasOnly([
           'id', 'ownerUid', 'conversationId', 'peerName', 'mode',
           'topology', 'participants', 'startedAtLabel', 'durationSec',
-          'direction', 'createdAt'
+          'direction', 'createdAt', 'outcome'
         ])
         && isValidId(data.id)
         && isValidId(data.ownerUid)
@@ -164,6 +164,7 @@ service cloud.firestore {
         && isNonEmptyStr(data.startedAtLabel, 32)
         && data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400
         && data.direction in ['outgoing', 'incoming']
+        && (!('outcome' in data) || data.outcome in ['completed', 'missed', 'declined', 'cancelled', 'failed'])
         && data.createdAt is timestamp;
     }
 

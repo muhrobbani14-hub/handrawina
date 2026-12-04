@@ -155,6 +155,7 @@ export interface CallRecord {
   startedAt: string;
   durationSec: number;
   direction: 'outgoing' | 'incoming';
+  outcome?: 'completed' | 'missed' | 'declined' | 'cancelled' | 'failed';
 }
 
 export type BackdropPresetId = 'obsidian-gold' | 'emerald-nocturne' | 'penthouse-dusk';

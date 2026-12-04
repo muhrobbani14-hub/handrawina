@@ -354,6 +354,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     if (!authReady || !firebaseUser) return;
     let cancelled = false;
     const unsubscribers: (() => void)[] = [];
+    let pendingIncomingCall: IncomingCallNotification | null = null;
 
     async function initCloudSession(user: User) {
       setCloudBootstrapping(true);
@@ -407,11 +408,38 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         unsubscribers.push(
           subscribeIncomingCalls(user.uid, (notif) => {
             if (cancelled) return;
+            const saveMissedCall = (call: IncomingCallNotification) => {
+              if (dismissedCallRoomRef.current === call.roomCode) return;
+              void logFirestoreCall(user.uid, {
+                conversationId: call.conversationId || call.roomCode,
+                peerName: call.hostName,
+                mode: call.mode,
+                topology: 'SFU-SFrame-E2EE',
+                participants: [call.hostName, hydrated.displayName || user.displayName || 'Anda'],
+                durationSec: 0,
+                direction: 'incoming',
+                outcome: 'missed',
+              }).catch((error) => {
+                console.error('Failed to save missed incoming call:', error);
+              });
+            };
+            if (
+              pendingIncomingCall &&
+              (!notif || notif.roomCode !== pendingIncomingCall.roomCode)
+            ) {
+              saveMissedCall(pendingIncomingCall);
+              pendingIncomingCall = null;
+            }
             if (!notif) {
               setIncomingCall(null);
               return;
             }
-            if (dismissedCallRoomRef.current === notif.roomCode) return;
+            if (dismissedCallRoomRef.current === notif.roomCode) {
+              pendingIncomingCall = null;
+              setIncomingCall(null);
+              return;
+            }
+            pendingIncomingCall = notif;
             setIncomingCall(notif);
           })
         );
@@ -1158,18 +1186,38 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
 
   const rejectIncomingCall = useCallback(async () => {
     if (!incomingCall) return { ok: false, error: 'Tidak ada panggilan masuk.' };
+    const previousDismissedRoom = dismissedCallRoomRef.current;
+    dismissedCallRoomRef.current = incomingCall.roomCode;
     try {
       await endCallRoom(incomingCall.roomCode);
-      dismissedCallRoomRef.current = incomingCall.roomCode;
       setIncomingCall(null);
+      if (firebaseUser) {
+        try {
+          await logFirestoreCall(firebaseUser.uid, {
+            conversationId: incomingCall.conversationId || incomingCall.roomCode,
+            peerName: incomingCall.hostName,
+            mode: incomingCall.mode,
+            topology: 'SFU-SFrame-E2EE',
+            participants: [incomingCall.hostName, displayName || 'Anda'],
+            durationSec: 0,
+            direction: 'incoming',
+            outcome: 'declined',
+          });
+        } catch (error) {
+          console.error('Failed to save declined incoming call:', error);
+        }
+      }
       return { ok: true };
     } catch (error) {
+      if (dismissedCallRoomRef.current === incomingCall.roomCode) {
+        dismissedCallRoomRef.current = previousDismissedRoom;
+      }
       return {
         ok: false,
         error: error instanceof Error ? error.message : 'Gagal menolak panggilan.',
       };
     }
-  }, [incomingCall]);
+  }, [incomingCall, firebaseUser, displayName]);
 
   return {
     authReady,

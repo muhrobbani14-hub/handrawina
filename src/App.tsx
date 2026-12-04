@@ -568,7 +568,7 @@ export default function App() {
         setWebrtcStatus(null);
         setCallConnected(false);
         setActiveCall(null);
-        if (endedCall && durationSec > 0) {
+        if (endedCall) {
           void cloud
             .logCall({
               conversationId: endedCall.conversation.id,
@@ -578,6 +578,7 @@ export default function App() {
               participants: endedCall.participants,
               durationSec,
               direction: endedCall.direction ?? 'outgoing',
+              outcome: durationSec > 0 ? 'completed' : 'missed',
             })
             .catch((error) => console.error('Failed to save call history:', error));
         }
@@ -647,7 +648,24 @@ export default function App() {
         setWebrtcStatus('Menunggu peserta · media E2EE aktif');
         if (call.direction !== 'incoming') {
           directCallRingTimerRef.current = window.setTimeout(
-            () => handleCallFailure('Panggilan tidak dijawab.'),
+            () => {
+              const unansweredCall = activeCallRef.current;
+              handleCallFailure('Panggilan tidak dijawab.');
+              if (unansweredCall) {
+                void cloud.logCall({
+                  conversationId: unansweredCall.conversation.id,
+                  peerName: unansweredCall.conversation.name,
+                  mode: unansweredCall.mode,
+                  topology: unansweredCall.topology,
+                  participants: unansweredCall.participants,
+                  durationSec: 0,
+                  direction: 'outgoing',
+                  outcome: 'missed',
+                }).catch((error) => {
+                  console.error('Failed to save unanswered outgoing call:', error);
+                });
+              }
+            },
             45_000
           );
         }
@@ -707,6 +725,11 @@ export default function App() {
       const endedCall = activeCallRef.current;
       if (!endedCall) return;
       const shouldLogCall = connectedAtRef.current !== null;
+      const outcome = shouldLogCall
+        ? 'completed'
+        : endedCall.direction === 'outgoing'
+          ? 'cancelled'
+          : 'failed';
       activeCallRef.current = null;
       setActiveCall(null);
       setRemoteStream(null);
@@ -749,22 +772,21 @@ export default function App() {
         }
       }
 
-      if (shouldLogCall) {
-        try {
-          await cloud.logCall({
-            conversationId: endedCall.conversation.id,
-            peerName: endedCall.conversation.name,
-            mode: endedCall.mode,
-            topology: endedCall.topology,
-            participants: endedCall.participants,
-            durationSec: Math.max(1, durationSec),
-            direction: endedCall.direction ?? 'outgoing',
-          });
-        } catch (error) {
-          setCloudBannerNotice(
-            error instanceof Error ? `Riwayat panggilan gagal disimpan: ${error.message}` : 'Riwayat panggilan gagal disimpan.'
-          );
-        }
+      try {
+        await cloud.logCall({
+          conversationId: endedCall.conversation.id,
+          peerName: endedCall.conversation.name,
+          mode: endedCall.mode,
+          topology: endedCall.topology,
+          participants: endedCall.participants,
+          durationSec: shouldLogCall ? Math.max(1, durationSec) : 0,
+          direction: endedCall.direction ?? 'outgoing',
+          outcome,
+        });
+      } catch (error) {
+        setCloudBannerNotice(
+          error instanceof Error ? `Riwayat panggilan gagal disimpan: ${error.message}` : 'Riwayat panggilan gagal disimpan.'
+        );
       }
     },
     [cloud.logCall]

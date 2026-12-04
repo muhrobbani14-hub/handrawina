@@ -743,6 +743,7 @@ export function CallsWorkspace({
                   <th className="py-3 px-4 font-medium">Arah</th>
                   <th className="py-3 px-4 font-medium">Mode</th>
                   <th className="py-3 px-4 font-medium">Topologi WebRTC</th>
+                  <th className="py-3 px-4 font-medium">Hasil</th>
                   <th className="py-3 px-4 font-medium">Waktu</th>
                   <th className="py-3 px-4 font-medium text-right">Durasi</th>
                 </tr>
@@ -750,7 +751,7 @@ export function CallsWorkspace({
               <tbody className="divide-y divide-amber-200/10">
                 {callRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-12 text-center text-sm text-stone-400">
+                    <td colSpan={7} className="px-4 py-12 text-center text-sm text-stone-400">
                       Belum ada riwayat panggilan.
                     </td>
                   </tr>
@@ -784,9 +785,18 @@ export function CallsWorkspace({
                       {rec.mode === 'video' ? 'Video HD' : 'Suara Opus'}
                     </td>
                     <td className="py-3 px-4 font-mono text-amber-200">{rec.topology}</td>
+                    <td className={`py-3 px-4 ${rec.outcome === 'missed' || rec.outcome === 'declined' ? 'text-red-300' : 'text-stone-300'}`}>
+                      {({
+                        completed: 'Selesai',
+                        missed: 'Tidak terjawab',
+                        declined: 'Ditolak',
+                        cancelled: 'Dibatalkan',
+                        failed: 'Gagal tersambung',
+                      } as const)[rec.outcome ?? (rec.durationSec > 0 ? 'completed' : 'missed')]}
+                    </td>
                     <td className="py-3 px-4 text-stone-400">{rec.startedAt}</td>
                     <td className="py-3 px-4 font-mono tabular-nums text-right text-stone-200">
-                      {formatDuration(rec.durationSec)}
+                      {rec.outcome && rec.outcome !== 'completed' ? '—' : formatDuration(rec.durationSec)}
                     </td>
                   </tr>
                 ))}

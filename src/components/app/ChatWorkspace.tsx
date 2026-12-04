@@ -358,21 +358,25 @@ export function ChatWorkspace({
         query: '',
         filter: filterKind,
       });
-      if (!query) return matchingFilter;
+      const searchMatches = !query
+        ? matchingFilter
+        : matchingFilter.filter((conversation) => {
+            const matchesNameOrLabel = filterConversations([conversation], {
+              query,
+              filter: 'all',
+            }).length > 0;
+            if (matchesNameOrLabel) return true;
 
-      return matchingFilter.filter((conversation) => {
-        const matchesNameOrLabel = filterConversations([conversation], {
-          query,
-          filter: 'all',
-        }).length > 0;
-        if (matchesNameOrLabel) return true;
+            return (messagesByConv[conversation.id] ?? []).some((message) =>
+              `${message.plaintext} ${message.mediaLabel ?? ''}`
+                .toLocaleLowerCase()
+                .includes(query)
+            );
+          });
 
-        return (messagesByConv[conversation.id] ?? []).some((message) =>
-          `${message.plaintext} ${message.mediaLabel ?? ''}`
-            .toLocaleLowerCase()
-            .includes(query)
-        );
-      });
+      return searchMatches.sort(
+        (left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned))
+      );
     },
     [conversationsWithFavorites, searchQuery, filterKind, messagesByConv]
   );

@@ -258,6 +258,11 @@ export function ChatWorkspace({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterKind, setFilterKind] = useState<ChatFilterKind>('all');
   const [mobileShowThread, setMobileShowThread] = useState(false);
+  const [pendingSearchTarget, setPendingSearchTarget] = useState<{
+    conversationId: string;
+    messageId: string;
+  } | null>(null);
+  const [searchHitId, setSearchHitId] = useState<string | null>(null);
 
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
@@ -332,6 +337,23 @@ export function ChatWorkspace({
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeMessages.length, activeConvId]);
+
+  useEffect(() => {
+    if (
+      !pendingSearchTarget ||
+      activeConvId !== pendingSearchTarget.conversationId ||
+      !activeMessages.some((message) => message.id === pendingSearchTarget.messageId)
+    ) {
+      return;
+    }
+
+    const target = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-message-id]')
+    ).find((element) => element.dataset.messageId === pendingSearchTarget.messageId);
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setSearchHitId(pendingSearchTarget.messageId);
+    setPendingSearchTarget(null);
+  }, [pendingSearchTarget, activeConvId, activeMessages]);
 
   useEffect(() => {
     if (!recordingVoice) {
@@ -699,7 +721,11 @@ export function ChatWorkspace({
               id="chat-search-input"
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPendingSearchTarget(null);
+                setSearchHitId(null);
+              }}
               placeholder="Cari obrolan atau pesan"
               className="w-full pl-11 pr-11 py-2.5 text-sm bg-[#0B1D3A]/90 border border-amber-200/18 rounded-full text-stone-100 placeholder:text-slate-400 focus:outline-none focus:bg-[#102A54] focus:border-[#FDBA74]/60 transition-colors"
             />
@@ -787,9 +813,19 @@ export function ChatWorkspace({
             filteredConversations.map((conv) => {
               const convMsgs = messagesByConv[conv.id] ?? [];
               const lastMsg = convMsgs[convMsgs.length - 1];
+              const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
+              const matchingMessage = normalizedQuery
+                ? convMsgs.find((message) =>
+                    `${message.plaintext} ${message.mediaLabel ?? ''}`
+                      .toLocaleLowerCase()
+                      .includes(normalizedQuery)
+                  )
+                : null;
               const isSelected = activeConv?.id === conv.id;
               const hasUnread = conv.unreadCount > 0;
-              const previewText = lastMsg
+              const previewText = matchingMessage
+                ? `Cocok: ${matchingMessage.plaintext || matchingMessage.mediaLabel || 'Lampiran'}`
+                : lastMsg
                 ? conv.kind === 'group' && lastMsg.senderId !== 'system'
                   ? `~ ${lastMsg.senderName}: ${lastMsg.plaintext}`
                   : lastMsg.plaintext
@@ -799,7 +835,15 @@ export function ChatWorkspace({
                 <button
                   key={conv.id}
                   type="button"
-                  onClick={() => handleSelectConv(conv.id)}
+                  onClick={() => {
+                    if (matchingMessage) {
+                      setPendingSearchTarget({
+                        conversationId: conv.id,
+                        messageId: matchingMessage.id,
+                      });
+                    }
+                    handleSelectConv(conv.id);
+                  }}
                   className={`w-full text-left px-3.5 py-3 flex items-center gap-3.5 transition-colors cursor-pointer min-h-[72px] ${
                     isSelected
                       ? 'bg-[#102A54]/75'
@@ -1114,7 +1158,7 @@ export function ChatWorkspace({
               {activeMessages.map((msg) => {
                 if (msg.kind === 'system') {
                   return (
-                    <div key={msg.id} className="flex justify-center my-2">
+                    <div key={msg.id} data-message-id={msg.id} className="flex justify-center my-2">
                       <div className="max-w-xl text-center text-xs text-amber-100/90 bg-[#281E0F]/85 border border-amber-300/20 px-3.5 py-2 rounded-xl">
                         {msg.plaintext}
                       </div>
@@ -1128,10 +1172,11 @@ export function ChatWorkspace({
                 return (
                   <div
                     key={msg.id}
+                    data-message-id={msg.id}
                     className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
                   >
                     <div
-                      className={`max-w-[86%] sm:max-w-[70%] rounded-2xl px-4 py-2.5 border shadow-lg ${
+                      className={`max-w-[86%] sm:max-w-[70%] rounded-2xl px-4 py-2.5 border shadow-lg ${searchHitId === msg.id ? 'ring-2 ring-[#FDBA74] ring-offset-2 ring-offset-[#071329]' : ''} ${
                         isSelf
                           ? 'bg-gradient-to-br from-[#3B2318]/94 to-[#291812]/94 text-stone-50 border-[#FDBA74]/28 rounded-tr-sm'
                           : 'bg-[#0B1D3A]/90 text-stone-100 border-sky-200/16 rounded-tl-sm'

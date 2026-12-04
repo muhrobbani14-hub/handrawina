@@ -11,6 +11,7 @@ import {
   Code2,
   Copy,
   Download,
+  FileText,
   Forward,
   Image as ImageIcon,
   Lock,
@@ -323,6 +324,8 @@ export function ChatWorkspace({
   const [chatActionError, setChatActionError] = useState<string | null>(null);
   const [changingMute, setChangingMute] = useState(false);
   const [inspectedMsgId, setInspectedMsgId] = useState<string | null>(null);
+  const [showSharedMedia, setShowSharedMedia] = useState(false);
+  const [sharedMediaFilter, setSharedMediaFilter] = useState<'media' | 'documents' | 'voice'>('media');
 
   // Voice recording state
   const [recordingVoice, setRecordingVoice] = useState(false);
@@ -632,6 +635,44 @@ export function ChatWorkspace({
     conversationsWithFavorites[0] ??
     null;
   const activeMessages = activeConv ? messagesByConv[activeConv.id] ?? [] : [];
+  const sharedAttachments = useMemo(
+    () => activeMessages.filter((message) => Boolean(message.mediaAttachment)),
+    [activeMessages]
+  );
+  const sharedMediaCounts = useMemo(() => {
+    const isPreviewable = (message: ChatMessage) => {
+      const contentType = message.mediaAttachment?.contentType.toLowerCase() ?? '';
+      return (
+        PREVIEWABLE_IMAGE_MIME_TYPES.includes(contentType) ||
+        PREVIEWABLE_VIDEO_MIME_TYPES.includes(contentType)
+      );
+    };
+    return {
+      media: sharedAttachments.filter(isPreviewable).length,
+      documents: sharedAttachments.filter((message) => message.kind !== 'voice' && !isPreviewable(message)).length,
+      voice: sharedAttachments.filter((message) => message.kind === 'voice').length,
+    };
+  }, [sharedAttachments]);
+  const filteredSharedAttachments = useMemo(
+    () =>
+      sharedAttachments
+        .filter((message) => {
+          const contentType = message.mediaAttachment?.contentType.toLowerCase() ?? '';
+          const isPreviewable =
+            PREVIEWABLE_IMAGE_MIME_TYPES.includes(contentType) ||
+            PREVIEWABLE_VIDEO_MIME_TYPES.includes(contentType);
+          if (sharedMediaFilter === 'voice') return message.kind === 'voice';
+          if (sharedMediaFilter === 'media') return isPreviewable;
+          return message.kind !== 'voice' && !isPreviewable;
+        })
+        .slice()
+        .reverse(),
+    [sharedAttachments, sharedMediaFilter]
+  );
+  useEffect(() => {
+    setShowSharedMedia(false);
+    setSharedMediaFilter('media');
+  }, [activeConvId]);
   const previousFeedSnapshotRef = useRef({
     conversationId: activeConvId,
     messageCount: activeMessages.length,
@@ -1076,6 +1117,16 @@ export function ChatWorkspace({
     } finally {
       setDownloadingAttachmentId(null);
     }
+  };
+
+  const handleJumpToMessage = (messageId: string) => {
+    setShowSharedMedia(false);
+    window.requestAnimationFrame(() => {
+      const target = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-message-id]')
+      ).find((element) => element.dataset.messageId === messageId);
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
   };
 
   const handleSendProductCard = async (prod: BusinessProduct) => {
@@ -1649,6 +1700,16 @@ export function ChatWorkspace({
                 </span>
               </div>
               <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setShowSharedMedia(true)}
+                  aria-label={`Buka media dan dokumen yang dibagikan${sharedAttachments.length ? `, ${sharedAttachments.length} lampiran` : ''}`}
+                  aria-expanded={showSharedMedia}
+                  className="inline-flex items-center gap-1 text-amber-200 hover:text-[#FFEDD5] cursor-pointer whitespace-nowrap"
+                >
+                  <Paperclip className="w-3 h-3" aria-hidden="true" />
+                  Media &amp; Dokumen ({sharedAttachments.length})
+                </button>
                 <button
                   type="button"
                   onClick={onOpenBackdropSettings}
@@ -2229,6 +2290,144 @@ export function ChatWorkspace({
           </>
         )}
       </section>
+
+      {showSharedMedia && activeConv && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Media dan dokumen di obrolan ${activeConv.name}`}
+          className="fixed inset-0 z-50 flex justify-end bg-black/65"
+          onClick={() => setShowSharedMedia(false)}
+        >
+          <section
+            className="flex h-full w-full max-w-xl flex-col border-l border-[#FDBA74]/25 bg-[#071329] text-stone-100 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-4 sm:px-6">
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-semibold">Media &amp; Dokumen</h2>
+                <p className="mt-0.5 truncate text-xs text-slate-400">{activeConv.name} · {sharedAttachments.length} lampiran</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSharedMedia(false)}
+                aria-label="Tutup media dan dokumen"
+                className="rounded-full p-2 text-slate-300 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </header>
+
+            <div className="flex gap-2 overflow-x-auto border-b border-white/10 px-4 py-3 sm:px-6">
+              {([
+                ['media', 'Foto & Video', sharedMediaCounts.media],
+                ['documents', 'Dokumen', sharedMediaCounts.documents],
+                ['voice', 'Pesan Suara', sharedMediaCounts.voice],
+              ] as const).map(([filter, label, count]) => (
+                <button
+                  key={filter}
+                  type="button"
+                  aria-pressed={sharedMediaFilter === filter}
+                  onClick={() => setSharedMediaFilter(filter)}
+                  className={`shrink-0 rounded-full border px-3 py-1.5 text-xs transition-colors ${
+                    sharedMediaFilter === filter
+                      ? 'border-[#FDBA74]/60 bg-[#FDBA74]/15 text-[#FFEDD5]'
+                      : 'border-white/10 text-slate-300 hover:bg-white/5'
+                  }`}
+                >
+                  {label} ({count})
+                </button>
+              ))}
+            </div>
+
+            {attachmentError && (
+              <p role="alert" className="mx-4 mt-3 rounded-lg border border-red-400/25 bg-red-950/50 px-3 py-2 text-xs text-red-200 sm:mx-6">
+                {attachmentError}
+              </p>
+            )}
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:p-6">
+              {filteredSharedAttachments.length === 0 ? (
+                <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-center text-sm text-slate-400">
+                  <Paperclip className="h-6 w-6 text-slate-500" aria-hidden="true" />
+                  <p>Belum ada {sharedMediaFilter === 'media' ? 'foto atau video' : sharedMediaFilter === 'voice' ? 'pesan suara' : 'dokumen'} di obrolan ini.</p>
+                </div>
+              ) : (
+                filteredSharedAttachments.map((message) => {
+                  const attachment = message.mediaAttachment;
+                  if (!attachment) return null;
+                  const contentType = attachment.contentType.toLowerCase();
+                  const isImage = PREVIEWABLE_IMAGE_MIME_TYPES.includes(contentType);
+                  const isVideo = PREVIEWABLE_VIDEO_MIME_TYPES.includes(contentType);
+                  const sizeLabel = attachment.sizeBytes >= 1024 * 1024
+                    ? `${(attachment.sizeBytes / (1024 * 1024)).toFixed(1)} MiB`
+                    : `${Math.max(1, Math.round(attachment.sizeBytes / 1024))} KB`;
+
+                  return (
+                    <article key={message.id} className="rounded-xl border border-white/10 bg-white/[0.035] p-3 sm:p-4">
+                      <div className="flex items-start gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[#FDBA74]/20 bg-[#FDBA74]/10 text-[#FDBA74]">
+                          {message.kind === 'voice' ? (
+                            <Mic className="h-4 w-4" aria-hidden="true" />
+                          ) : isImage ? (
+                            <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                          ) : isVideo ? (
+                            <Video className="h-4 w-4" aria-hidden="true" />
+                          ) : (
+                            <FileText className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="break-all text-sm font-medium text-stone-100">{attachment.fileName}</p>
+                          <p className="mt-0.5 text-[11px] text-slate-400">
+                            {message.senderName} · {message.timestamp} · {sizeLabel} · terenkripsi
+                          </p>
+                        </div>
+                      </div>
+
+                      {message.kind === 'voice' && (
+                        <div className="mt-3 rounded-lg bg-black/20 px-3 py-2">
+                          <EncryptedVoiceNote message={message} onDownloadAttachment={onDownloadAttachment} />
+                        </div>
+                      )}
+
+                      <div className="mt-3 flex flex-wrap justify-end gap-2">
+                        {(isImage || isVideo) && (
+                          <button
+                            type="button"
+                            onClick={() => void handlePreviewAttachment(message)}
+                            disabled={downloadingAttachmentId !== null}
+                            className="rounded-lg border border-[#FDBA74]/25 px-3 py-2 text-xs text-amber-100 hover:bg-[#FDBA74]/10 disabled:opacity-50"
+                          >
+                            {downloadingAttachmentId === message.id ? 'Membuka…' : isImage ? 'Lihat foto' : 'Putar video'}
+                          </button>
+                        )}
+                        {message.kind !== 'voice' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDownloadAttachment(message)}
+                            disabled={downloadingAttachmentId !== null}
+                            className="rounded-lg border border-white/10 px-3 py-2 text-xs text-stone-200 hover:bg-white/8 disabled:opacity-50"
+                          >
+                            {downloadingAttachmentId === message.id ? 'Mengunduh…' : 'Unduh'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleJumpToMessage(message.id)}
+                          className="rounded-lg px-3 py-2 text-xs text-slate-300 hover:bg-white/8 hover:text-white"
+                        >
+                          Lihat di obrolan
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          </section>
+        </div>
+      )}
 
       {mediaPreview && (
         <div

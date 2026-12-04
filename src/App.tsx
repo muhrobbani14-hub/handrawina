@@ -98,6 +98,10 @@ export default function App() {
   const [activeConvId, setActiveConvId] = useState<string>('');
   const [activeCall, setActiveCall] = useState<ActiveCallSession | null>(null);
   const [groupCallActive, setGroupCallActive] = useState(false);
+  const [callOverlayMinimized, setCallOverlayMinimized] = useState(false);
+  useEffect(() => {
+    if (activeTab === 'calls') setCallOverlayMinimized(false);
+  }, [activeTab]);
   const activeCallRef = useRef(activeCall);
   activeCallRef.current = activeCall;
   const [joinModalOpen, setJoinModalOpen] = useState<boolean>(false);
@@ -1187,7 +1191,11 @@ export default function App() {
 
         <div
           className={
-            activeTab === 'calls' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'
+            activeTab === 'calls'
+              ? 'flex-1 min-h-0 flex flex-col'
+              : (activeCall || groupCallActive) && !callOverlayMinimized
+                ? 'fixed inset-x-2 top-14 bottom-20 md:inset-x-8 md:top-20 md:bottom-8 z-40 flex flex-col min-h-0 rounded-2xl border border-amber-300/30 shadow-2xl'
+                : 'hidden'
           }
         >
           <CallsWorkspace
@@ -1233,8 +1241,41 @@ export default function App() {
             firebaseUser={cloud.firebaseUser}
             displayName={effectiveSnapshot.account.displayName}
             onGroupCallActiveChange={setGroupCallActive}
+            callOverlay={activeTab !== 'calls'}
+            onMinimizeCall={() => setCallOverlayMinimized(true)}
           />
         </div>
+
+        {(activeCall || groupCallActive) && activeTab !== 'calls' && callOverlayMinimized && (
+          <aside
+            aria-label="Panggilan aktif"
+            className="fixed z-40 bottom-[5.25rem] md:bottom-6 right-3 md:right-6 max-w-[calc(100vw-1.5rem)] rounded-xl border border-amber-300/35 bg-stone-950/95 p-3 shadow-2xl backdrop-blur-xl"
+          >
+            <div className="flex items-center gap-3">
+              <span className="relative flex h-2.5 w-2.5 shrink-0">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-60" />
+                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-green-400" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-amber-50">
+                  {activeCall && !callConnected ? 'Menghubungkan panggilan' : 'Panggilan aktif'}
+                </p>
+                <p className="max-w-44 truncate text-[11px] text-stone-300">
+                  {activeCall
+                    ? `${activeCall.conversation.name} · ${activeCall.mode === 'video' ? 'Video' : 'Suara'}`
+                    : 'Panggilan grup'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveTab('calls')}
+                className="shrink-0 rounded-lg bg-amber-400 px-3 py-2 text-xs font-semibold text-stone-950 hover:bg-amber-300"
+              >
+                Buka
+              </button>
+            </div>
+          </aside>
+        )}
 
         {activeTab === 'security' && (
           <SecurityDevicesWorkspace

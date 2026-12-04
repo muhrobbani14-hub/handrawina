@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import {
   Camera,
   Lock,
+  Minimize2,
   Mic,
   MicOff,
   MonitorUp,
@@ -10,6 +11,7 @@ import {
   PhoneIncoming,
   PhoneOff,
   PhoneOutgoing,
+  RefreshCw,
   Users,
   Video,
   VideoOff,
@@ -60,6 +62,8 @@ interface CallsWorkspaceProps {
   firebaseUser: User | null;
   displayName: string;
   onGroupCallActiveChange: (active: boolean) => void;
+  callOverlay: boolean;
+  onMinimizeCall: () => void;
 }
 
 export function CallsWorkspace({
@@ -86,9 +90,12 @@ export function CallsWorkspace({
   firebaseUser,
   displayName,
   onGroupCallActiveChange,
+  callOverlay,
+  onMinimizeCall,
 }: CallsWorkspaceProps) {
   const [muted, setMuted] = useState(false);
   const [cameraOn, setCameraOn] = useState(true);
+  const [cameraSwitching, setCameraSwitching] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [remoteAudioBlocked, setRemoteAudioBlocked] = useState(false);
@@ -389,6 +396,63 @@ export function CallsWorkspace({
     }
   };
 
+  const handleRotateCamera = async () => {
+    const currentStream = cameraStreamRef.current;
+    const currentTrack = currentStream?.getVideoTracks()[0];
+    if (!currentTrack || !cameraOn || screenSharing || cameraSwitching) return;
+
+    setCameraSwitching(true);
+    setMediaNotice(null);
+    let nextStream: MediaStream | null = null;
+    try {
+      const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(
+        (device) => device.kind === 'videoinput'
+      );
+      if (cameras.length < 2) {
+        setMediaNotice(
+          cameras.length === 0
+            ? 'Tidak ada kamera lain yang tersedia.'
+            : 'Perangkat ini hanya memiliki satu kamera.'
+        );
+        return;
+      }
+
+      const currentDeviceId = currentTrack.getSettings().deviceId;
+      const currentIndex = cameras.findIndex((device) => device.deviceId === currentDeviceId);
+      const nextCamera = cameras[(currentIndex + 1) % cameras.length];
+      if (!nextCamera) throw new Error('Kamera berikutnya tidak ditemukan.');
+
+      nextStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          deviceId: { exact: nextCamera.deviceId },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+      });
+      const nextTrack = nextStream.getVideoTracks()[0];
+      if (!nextTrack) throw new Error('Kamera baru tidak mengirim video.');
+
+      const updatedStream = new MediaStream([
+        ...currentStream.getAudioTracks(),
+        nextTrack,
+      ]);
+      onReplaceVideoTrack?.(nextTrack);
+      currentTrack.stop();
+      cameraStreamRef.current = updatedStream;
+      if (localVideoRef.current) localVideoRef.current.srcObject = updatedStream;
+      setHasLiveVideoTrack(true);
+      nextStream = null;
+    } catch (error) {
+      nextStream?.getTracks().forEach((track) => track.stop());
+      setMediaNotice(
+        error instanceof Error ? `Gagal mengganti kamera: ${error.message}` : 'Gagal mengganti kamera.'
+      );
+    } finally {
+      setCameraSwitching(false);
+    }
+  };
+
   const handleJoinRoomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = parseHandrawinaJoinInput(joinRoomInput);
@@ -402,8 +466,30 @@ export function CallsWorkspace({
   };
 
   return (
-    <div className="flex-1 overflow-y-auto bg-stone-950/42 backdrop-blur-md px-5 sm:px-8 py-8 text-stone-100">
+    <div className="flex-1 min-h-0 overflow-y-auto bg-stone-950/95 backdrop-blur-xl px-4 sm:px-8 py-5 sm:py-8 text-stone-100 rounded-2xl">
       <div className="max-w-5xl mx-auto space-y-8">
+        {callOverlay && (
+          <div className="sticky top-0 z-20 -mx-1 flex items-center justify-between gap-3 border-b border-amber-200/15 bg-stone-950/95 px-1 py-3 backdrop-blur-xl">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-amber-50">
+                {activeCall ? activeCall.conversation.name : 'Panggilan grup'}
+              </p>
+              <p className="text-xs text-stone-300">
+                {activeCall && !callConnected ? 'Menghubungkan panggilan…' : 'Panggilan aktif'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onMinimizeCall}
+              className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-stone-600 px-3 py-2 text-xs font-medium text-stone-100 hover:bg-stone-800"
+            >
+              <Minimize2 className="h-4 w-4" aria-hidden="true" />
+              Minimalkan
+            </button>
+          </div>
+        )}
+
+        {!callOverlay && (
         <header className="pb-5 border-b border-amber-200/15 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-2xl font-display font-bold text-amber-50">
@@ -427,6 +513,7 @@ export function CallsWorkspace({
             </div>
           </div>
         </header>
+        )}
 
         <LiveKitGroupCallPanel
           contacts={contacts}
@@ -621,6 +708,16 @@ export function CallsWorkspace({
 
                     <button
                       type="button"
+                      onClick={() => void handleRotateCamera()}
+                      disabled={!cameraOn || screenSharing || cameraSwitching}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border border-stone-700 bg-stone-800 text-stone-100 hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${cameraSwitching ? 'animate-spin' : ''}`} aria-hidden="true" />
+                      {cameraSwitching ? 'Mengganti kamera...' : 'Balik Kamera'}
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={handleToggleScreenShare}
                       className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
                         screenSharing
@@ -650,6 +747,7 @@ export function CallsWorkspace({
           </section>
         )}
 
+        {!callOverlay && <>
         {/* Join Video Call Room by Barcode / Room Code */}
         <section
           aria-label="Gabung ruang video call dengan kode"
@@ -821,6 +919,7 @@ export function CallsWorkspace({
             </table>
           </div>
         </div>
+        </>}
       </div>
     </div>
   );

@@ -1181,7 +1181,7 @@ export async function sendFirestoreEncryptedMessage(params: {
     throw new Error('Lampiran hanya dapat dikirim sebagai pesan media atau suara.');
   }
   if (params.attachment && params.attachment.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-    throw new Error('Ukuran lampiran maksimal 1 MiB.');
+    throw new Error('Ukuran lampiran maksimal 1,25 MiB.');
   }
   if (params.attachment && !params.attachment.name.trim()) {
     throw new Error('Nama lampiran tidak valid.');

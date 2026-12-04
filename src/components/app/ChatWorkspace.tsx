@@ -293,6 +293,10 @@ export function ChatWorkspace({
 
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
+  const [sendingAttachment, setSendingAttachment] = useState<{
+    name: string;
+    sizeBytes: number;
+  } | null>(null);
   const [newMessagesWhileReading, setNewMessagesWhileReading] = useState(0);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [forwardingMessage, setForwardingMessage] = useState<ChatMessage | null>(null);
@@ -804,7 +808,7 @@ export function ChatWorkspace({
         if (voiceBytesRef.current + event.data.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
           cancelVoiceRecordingRef.current = true;
           if (componentMountedRef.current) {
-            setAttachmentError('Rekaman mencapai batas lampiran 1,25 MiB dan dihentikan.');
+            setAttachmentError('Rekaman mencapai batas lampiran hampir 16 MiB dan dihentikan.');
           }
           if (recorder.state === 'recording') recorder.stop();
           return;
@@ -848,7 +852,7 @@ export function ChatWorkspace({
           return;
         }
         if (recorded.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-          setAttachmentError('Rekaman melebihi batas lampiran 1,25 MiB.');
+          setAttachmentError('Rekaman melebihi batas lampiran hampir 16 MiB.');
           return;
         }
 
@@ -942,6 +946,7 @@ export function ChatWorkspace({
     const sizeKb = Math.max(1, Math.round(file.size / 1024));
     setAttachmentError(null);
     setSending(true);
+    setSendingAttachment({ name: file.name, sizeBytes: file.size });
     try {
       await onSendMessage({
         conversationId: activeConv.id,
@@ -972,6 +977,7 @@ export function ChatWorkspace({
       );
     } finally {
       setSending(false);
+      setSendingAttachment(null);
       e.target.value = '';
     }
   };
@@ -2028,6 +2034,22 @@ export function ChatWorkspace({
                   {attachmentError}
                 </p>
               )}
+              {sendingAttachment && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="mb-2 flex min-w-0 items-center gap-2 text-xs text-amber-100"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-amber-200/30 border-t-amber-200"
+                  />
+                  <span className="truncate">
+                    Mengenkripsi dan mengirim {sendingAttachment.name} (
+                    {(sendingAttachment.sizeBytes / (1024 * 1024)).toFixed(1)} MiB)…
+                  </span>
+                </div>
+              )}
               {replyingTo && (
                 <div className="mb-2 flex items-center gap-2 rounded-xl border border-[#FDBA74]/25 bg-[#102A54]/75 px-3 py-2">
                   <Reply className="w-4 h-4 shrink-0 text-[#FDBA74]" aria-hidden="true" />
@@ -2085,8 +2107,8 @@ export function ChatWorkspace({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    aria-label="Lampirkan berkas terenkripsi, maksimal 1,25 MiB"
-                    title="Maksimal 1,25 MiB; isi file dienkripsi sebelum disimpan"
+                    aria-label="Lampirkan berkas terenkripsi, maksimal hampir 16 MiB"
+                    title="Maksimal hampir 16 MiB; isi file dienkripsi sebelum disimpan"
                     className="p-2 text-slate-300 hover:text-white hover:bg-white/10 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <Paperclip className="w-4 h-4" />

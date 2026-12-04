@@ -650,56 +650,49 @@ export function ChatWorkspace({
           mobileShowThread || akuAiOpen ? 'hidden lg:flex' : 'flex'
         } relative flex-col w-full lg:w-[368px] xl:w-[396px] shrink-0 border-r border-[#FDBA74]/18 bg-[#071329]/80 backdrop-blur-md min-h-0`}
       >
-        {/* Top Search Pill ("Tanya Aku AI atau cari") + Horizontal Filter Chips */}
-        <div className="px-3.5 pt-3 pb-2.5 space-y-2.5 shrink-0">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (searchQuery.trim()) {
-                onOpenAkuAi(searchQuery.trim());
-                setSearchQuery('');
-              } else {
-                onOpenAkuAi();
-              }
-            }}
-            className="relative flex items-center"
-          >
+        {/* Familiar chat-list heading, new-chat action, and conversation search */}
+        <div className="px-3.5 pt-3.5 pb-2.5 space-y-3 shrink-0">
+          <div className="flex items-center justify-between gap-3 px-1">
+            <h1 className="text-xl font-display font-bold text-stone-50">Obrolan</h1>
+            <button
+              type="button"
+              onClick={() => handleOpenContactModal('list')}
+              aria-label="Obrolan baru"
+              title="Buat obrolan atau grup baru"
+              data-testid="fab-new-chat"
+              className="w-10 h-10 rounded-full bg-gradient-to-br from-[#FFEDD5] via-[#FDBA74] to-[#FB923C] hover:brightness-105 text-[#071329] flex items-center justify-center shadow-[0_6px_18px_rgba(251,146,60,0.28)] transition-all active:scale-95 cursor-pointer shrink-0"
+            >
+              <MessageSquarePlus className="w-5 h-5" strokeWidth={2.2} aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="relative flex items-center">
             <Search
               className="w-[18px] h-[18px] text-slate-400 absolute left-4 pointer-events-none"
               aria-hidden="true"
             />
             <label htmlFor="chat-search-input" className="sr-only">
-              Tanya Aku AI atau cari percakapan
+              Cari nama obrolan atau grup
             </label>
             <input
               id="chat-search-input"
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Tanya Aku AI atau cari"
-              className="w-full pl-11 pr-20 py-2.5 text-sm bg-[#0B1D3A]/90 border border-amber-200/18 rounded-full text-stone-100 placeholder:text-slate-400 focus:outline-none focus:bg-[#102A54] focus:border-[#FDBA74]/60 transition-colors"
+              placeholder="Cari obrolan"
+              className="w-full pl-11 pr-11 py-2.5 text-sm bg-[#0B1D3A]/90 border border-amber-200/18 rounded-full text-stone-100 placeholder:text-slate-400 focus:outline-none focus:bg-[#102A54] focus:border-[#FDBA74]/60 transition-colors"
             />
-            <div className="absolute right-2 flex items-center gap-1">
-              {searchQuery.trim().length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  aria-label="Hapus pencarian"
-                  className="p-1 text-slate-400 hover:text-white rounded-full transition-colors cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              )}
+            {searchQuery.trim().length > 0 && (
               <button
-                type="submit"
-                aria-label="Tanya Aku AI"
-                title="Tanya Aku AI"
-                className="p-1 rounded-full hover:bg-white/10 transition-colors cursor-pointer"
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Hapus pencarian"
+                className="absolute right-3 p-1 text-slate-400 hover:text-white rounded-full transition-colors cursor-pointer"
               >
-                <AkuAiEmblem size="sm" />
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
-            </div>
-          </form>
+            )}
+          </div>
 
           {/* Filter Chips: Semua, Belum dibaca N, Favorit, Grup */}
           <div
@@ -736,22 +729,38 @@ export function ChatWorkspace({
         >
           {filteredConversations.length === 0 ? (
             <div className="p-8 text-center space-y-2.5">
-              <p className="text-sm font-medium text-stone-100">Tidak ada percakapan cocok</p>
-              <p className="text-xs text-slate-400">
-                Ubah kata kunci pencarian atau atur ulang filter untuk melihat seluruh percakapan.
-              </p>
-              <div className="flex items-center justify-center gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setFilterKind('all');
-                  }}
-                  className="px-3 py-1.5 text-xs font-medium text-[#FDBA74] border border-[#FDBA74]/40 bg-[#3A2B14]/85 rounded-full hover:bg-[#3A2B14] cursor-pointer"
-                >
-                  Reset Filter
-                </button>
-              </div>
+              {conversations.length === 0 ? (
+                <>
+                  <p className="text-sm font-medium text-stone-100">Belum ada obrolan</p>
+                  <p className="text-xs text-slate-400">
+                    Mulai percakapan dengan kontak Handrawina atau buat grup baru.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenContactModal('list')}
+                    className="mt-1 px-3.5 py-2 text-xs font-semibold text-[#071329] bg-gradient-to-r from-[#FFEDD5] via-[#FDBA74] to-[#FB923C] rounded-full hover:brightness-105 cursor-pointer"
+                  >
+                    Obrolan Baru
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-medium text-stone-100">Tidak ada obrolan yang cocok</p>
+                  <p className="text-xs text-slate-400">
+                    Coba kata kunci lain atau atur ulang filter untuk melihat seluruh obrolan.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setFilterKind('all');
+                    }}
+                    className="mt-1 px-3.5 py-2 text-xs font-medium text-[#FDBA74] border border-[#FDBA74]/40 bg-[#3A2B14]/85 rounded-full hover:bg-[#3A2B14] cursor-pointer"
+                  >
+                    Reset Filter
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             filteredConversations.map((conv) => {
@@ -840,8 +849,8 @@ export function ChatWorkspace({
           )}
         </div>
 
-        {/* Floating Action Buttons: Aku AI (Sunflower Logo) + New Chat */}
-        <div className="absolute right-4 bottom-4 z-20 flex flex-col items-center gap-3">
+        {/* Keep Aku AI available as a separate assistant action */}
+        <div className="absolute right-4 bottom-4 z-20 flex flex-col items-center">
           <button
             type="button"
             onClick={() => onOpenAkuAi()}
@@ -855,16 +864,6 @@ export function ChatWorkspace({
             <AkuAiEmblem size="md" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => handleOpenContactModal('list')}
-            aria-label="Buat obrolan atau grup baru"
-            title="Obrolan Baru & Kontak"
-            data-testid="fab-new-chat"
-            className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#FFEDD5] via-[#FDBA74] to-[#FB923C] hover:brightness-105 text-[#071329] flex items-center justify-center shadow-[0_10px_28px_rgba(251,146,60,0.38)] transition-all active:scale-95 cursor-pointer"
-          >
-            <MessageSquarePlus className="w-6 h-6" strokeWidth={2.2} aria-hidden="true" />
-          </button>
         </div>
       </aside>
 

@@ -1391,6 +1391,8 @@ export async function downloadFirestoreEncryptedAttachment(params: {
     'audio/webm',
     'audio/ogg',
     'audio/mp4',
+    'video/mp4',
+    'video/webm',
     'image/jpeg',
     'image/png',
     'image/webp',

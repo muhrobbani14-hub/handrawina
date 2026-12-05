@@ -1,5 +1,6 @@
 import type { User } from 'firebase/auth';
 import {
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -1334,6 +1335,7 @@ export async function sendFirestoreEncryptedMessage(params: {
     mediaLabel: '',
     mediaSizeKb: 0,
     status: 'sent',
+    ...(params.conversation.kind === 'group' ? { readByUids: [] } : {}),
     timestampLabel,
     clientTimestampMs: Date.now(),
     ...(expiresAt ? { expiresAt } : {}),
@@ -1570,19 +1572,32 @@ export async function decryptMessageRecord(
 export async function markFirestoreMessagesRead(
   convId: string,
   messages: ChatMessage[],
-  currentUid: string
+  currentUid: string,
+  isGroupConversation = false
 ): Promise<void> {
   const unreadIncoming = messages.filter(
-    (m) => m.senderId !== currentUid && m.senderId !== 'system' && m.status !== 'read'
+    (message) =>
+      message.senderId !== currentUid &&
+      message.senderId !== 'system' &&
+      (isGroupConversation
+        ? !message.readByUids?.includes(currentUid)
+        : message.status !== 'read')
   );
   if (unreadIncoming.length === 0) return;
 
   const batch = writeBatch(db);
   for (const msg of unreadIncoming.slice(0, 25)) {
-    batch.update(doc(db, 'conversations', convId, 'messages', msg.id), {
-      status: 'read',
-      updatedAt: serverTimestamp(),
-    });
+    if (isGroupConversation) {
+      batch.update(doc(db, 'conversations', convId, 'messages', msg.id), {
+        readByUids: arrayUnion(currentUid),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.update(doc(db, 'conversations', convId, 'messages', msg.id), {
+        status: 'read',
+        updatedAt: serverTimestamp(),
+      });
+    }
   }
   try {
     await batch.commit();
@@ -1773,6 +1788,13 @@ export function subscribeConversationMessages(
             mediaLabel: String(data.mediaLabel ?? ''),
             mediaSizeKb: Number(data.mediaSizeKb ?? 0),
             status: (data.status as 'sent' | 'delivered' | 'read') ?? 'sent',
+            ...(Array.isArray(data.readByUids)
+              ? {
+                  readByUids: Array.from(new Set(data.readByUids.filter(
+                    (uid): uid is string => typeof uid === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(uid)
+                  ))).slice(0, 10),
+                }
+              : {}),
             timestampLabel: String(data.timestampLabel ?? '00:00'),
             clientTimestampMs: Number(data.clientTimestampMs ?? 0),
             createdAtMs:

@@ -2218,6 +2218,12 @@ export function ChatWorkspace({
                 }
 
                 const isSelf = msg.senderId === 'self' || msg.senderId === account.accountId;
+                const isGroupMessage = activeConv.kind === 'group';
+                const groupRecipientCount = Math.max(0, activeConv.participantCount - 1);
+                const groupReadCount = msg.readByUids?.length ?? 0;
+                const groupReadComplete = msg.readByUids
+                  ? groupReadCount >= groupRecipientCount
+                  : msg.status === 'read';
                 const canDeleteForEveryone = Boolean(
                   onDeleteMessageForEveryone &&
                     isSelf &&
@@ -2528,13 +2534,26 @@ export function ChatWorkspace({
                             </span>
                           )}
                           {isSelf && (
-                            <span aria-label={`Status pesan: ${msg.status}`}>
-                              {msg.status === 'read' ? (
+                            <span
+                              aria-label={isGroupMessage
+                                ? `Dibaca ${groupReadCount} dari ${groupRecipientCount} anggota`
+                                : `Status pesan: ${msg.status}`}
+                              title={isGroupMessage
+                                ? `Dibaca ${groupReadCount} dari ${groupRecipientCount} anggota`
+                                : undefined}
+                              className="inline-flex items-center gap-0.5"
+                            >
+                              {(isGroupMessage ? groupReadComplete : msg.status === 'read') ? (
                                 <CheckCheck className="w-3.5 h-3.5 text-[#FDBA74]" />
-                              ) : msg.status === 'delivered' ? (
+                              ) : (isGroupMessage ? groupReadCount > 0 : msg.status === 'delivered') ? (
                                 <CheckCheck className="w-3.5 h-3.5 opacity-80" />
                               ) : (
                                 <Check className="w-3.5 h-3.5 opacity-80" />
+                              )}
+                              {isGroupMessage && msg.readByUids && (
+                                <span className="text-[9px] text-stone-300">
+                                  {groupReadCount}/{groupRecipientCount}
+                                </span>
                               )}
                             </span>
                           )}

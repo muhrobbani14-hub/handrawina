@@ -73,6 +73,7 @@ export interface ChatMessage {
   deletedForEveryone?: boolean;
   edited?: boolean;
   status: MessageStatus;
+  readByUids?: string[];
 }
 
 export interface Conversation {

@@ -501,9 +501,12 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
           [activeCloudConv.id]: msgs,
         }));
         if (settings.readReceiptsEnabled) {
-          void markFirestoreMessagesRead(activeCloudConv.id, msgs, firebaseUser.uid).catch(
-            () => {}
-          );
+          void markFirestoreMessagesRead(
+            activeCloudConv.id,
+            msgs,
+            firebaseUser.uid,
+            activeCloudConv.kind === 'group'
+          ).catch(() => {});
         }
       }
     );
@@ -610,7 +613,12 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     for (const rec of rawConversations) {
       const msgs = messagesByConv[rec.id] ?? [];
       const unread = msgs.filter(
-        (m) => m.senderId !== firebaseUser.uid && m.senderId !== 'system' && m.status !== 'read'
+        (message) =>
+          message.senderId !== firebaseUser.uid &&
+          message.senderId !== 'system' &&
+          (rec.kind === 'group'
+            ? !message.readByUids?.includes(firebaseUser.uid)
+            : message.status !== 'read')
       ).length;
       const meta = resolveWhatsAppConversationMeta(rec, firebaseUser.uid, unread, contactsByUid);
       convList.push(meta.conversation);
@@ -1105,9 +1113,15 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     (conversationId: string) => {
       if (!firebaseUser || !settings.readReceiptsEnabled) return;
       const msgs = messagesByConv[conversationId] ?? [];
-      void markFirestoreMessagesRead(conversationId, msgs, firebaseUser.uid).catch(() => {});
+      const conversation = rawConversations.find((item) => item.id === conversationId);
+      void markFirestoreMessagesRead(
+        conversationId,
+        msgs,
+        firebaseUser.uid,
+        conversation?.kind === 'group'
+      ).catch(() => {});
     },
-    [firebaseUser, messagesByConv, settings.readReceiptsEnabled]
+    [firebaseUser, messagesByConv, rawConversations, settings.readReceiptsEnabled]
   );
 
   const createStatus = useCallback(

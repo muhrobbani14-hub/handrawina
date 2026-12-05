@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Check,
   CheckCheck,
+  Clock,
   Code2,
   Copy,
   Download,
@@ -2411,6 +2412,15 @@ export function ChatWorkspace({
                             <span className="font-sans text-[10px] text-stone-400">diedit</span>
                           )}
                           <span>{msg.timestamp}</span>
+                          {msg.expiresAtMs && (
+                            <span
+                              className="inline-flex items-center text-amber-200/85"
+                              title={`Pesan dan lampiran ini akan dihapus otomatis pada ${new Date(msg.expiresAtMs).toLocaleString('id-ID')}`}
+                              aria-label="Pesan sementara dengan timer penghapusan"
+                            >
+                              <Clock className="h-3 w-3" aria-hidden="true" />
+                            </span>
+                          )}
                           {isSelf && (
                             <span aria-label={`Status pesan: ${msg.status}`}>
                               {msg.status === 'read' ? (

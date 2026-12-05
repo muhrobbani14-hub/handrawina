@@ -69,6 +69,7 @@ export interface ChatMessage {
   envelope?: EncryptedEnvelope;
   timestamp: string;
   createdAtMs?: number;
+  expiresAtMs?: number;
   deletedForEveryone?: boolean;
   edited?: boolean;
   status: MessageStatus;
@@ -169,6 +170,7 @@ export interface AppSettings {
   aboutText: string;
   readReceiptsEnabled: boolean;
   typingIndicatorsEnabled: boolean;
+  disappearingMessages: 'off' | '24h' | '7d' | '90d';
   defaultVideoQuality: '720p' | '480p' | '360p';
   lowDataCalls: boolean;
   backdropPreset: BackdropPresetId;

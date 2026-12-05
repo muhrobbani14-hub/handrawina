@@ -340,6 +340,9 @@ export async function bootstrapAuthenticatedUser(
         aboutText: clampStr(String(data.aboutText ?? DEFAULT_APP_SETTINGS.aboutText), 200, DEFAULT_APP_SETTINGS.aboutText),
         readReceiptsEnabled: Boolean(data.readReceiptsEnabled ?? DEFAULT_APP_SETTINGS.readReceiptsEnabled),
         typingIndicatorsEnabled: Boolean(data.typingIndicatorsEnabled ?? DEFAULT_APP_SETTINGS.typingIndicatorsEnabled),
+        disappearingMessages: ['off', '24h', '7d', '90d'].includes(String(data.disappearingMessages))
+          ? (data.disappearingMessages as AppSettings['disappearingMessages'])
+          : DEFAULT_APP_SETTINGS.disappearingMessages,
         defaultVideoQuality: ['720p', '480p', '360p'].includes(String(data.defaultVideoQuality))
           ? (data.defaultVideoQuality as AppSettings['defaultVideoQuality'])
           : DEFAULT_APP_SETTINGS.defaultVideoQuality,
@@ -578,6 +581,9 @@ export async function updateUserPrivateSettings(
     if (s.backdropMotion !== undefined) patch.backdropMotion = Boolean(s.backdropMotion);
     if (s.readReceiptsEnabled !== undefined) patch.readReceiptsEnabled = Boolean(s.readReceiptsEnabled);
     if (s.typingIndicatorsEnabled !== undefined) patch.typingIndicatorsEnabled = Boolean(s.typingIndicatorsEnabled);
+    if (s.disappearingMessages === 'off' || s.disappearingMessages === '24h' || s.disappearingMessages === '7d' || s.disappearingMessages === '90d') {
+      patch.disappearingMessages = s.disappearingMessages;
+    }
     if (s.defaultVideoQuality === '720p' || s.defaultVideoQuality === '480p' || s.defaultVideoQuality === '360p') {
       patch.defaultVideoQuality = s.defaultVideoQuality;
     }
@@ -1175,6 +1181,7 @@ export async function sendFirestoreEncryptedMessage(params: {
   mediaSizeKb?: number;
   attachment?: File;
   replyTo?: NonNullable<ChatMessage['replyTo']>;
+  expiresInSec?: number;
   ratchetStep: number;
 }): Promise<string | null> {
   const convId = sanitizeFirestoreId(params.conversation.id, 'conv');
@@ -1202,6 +1209,10 @@ export async function sendFirestoreEncryptedMessage(params: {
     : (params.kind ?? 'text');
 
   const messageId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const allowedExpiryDurations = new Set([24 * 60 * 60, 7 * 24 * 60 * 60, 90 * 24 * 60 * 60]);
+  const expiresAt = allowedExpiryDurations.has(params.expiresInSec ?? 0)
+    ? Timestamp.fromMillis(Date.now() + (params.expiresInSec ?? 0) * 1000)
+    : undefined;
   const participantIds = params.conversation.participantIds.slice(0, BLUEPRINT_LIMITS.maxParticipants);
   if (!participantIds.includes(senderUid)) {
     throw new Error('Pengirim tidak terdaftar sebagai anggota percakapan.');
@@ -1321,6 +1332,7 @@ export async function sendFirestoreEncryptedMessage(params: {
     status: 'sent',
     timestampLabel,
     clientTimestampMs: Date.now(),
+    ...(expiresAt ? { expiresAt } : {}),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
@@ -1696,12 +1708,39 @@ export function subscribeConversationMessages(
     collection(db, 'conversations', conv.id, 'messages'),
     where('participantIds', 'array-contains', safeUid)
   );
-  return onSnapshot(
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let latestMessages: ChatMessage[] = [];
+  const publishActiveMessages = () => {
+    if (expiryTimer) clearTimeout(expiryTimer);
+    const now = Date.now();
+    const active = latestMessages.filter((message) => !message.expiresAtMs || message.expiresAtMs > now);
+    onChange(active);
+    latestMessages
+      .filter((message) => Boolean(message.expiresAtMs && message.expiresAtMs <= now))
+      .forEach((message) => void deleteExpiredFirestoreMessage(conv.id, message.id));
+    const nextExpiry = active.reduce<number | null>(
+      (nearest, message) => message.expiresAtMs && (nearest === null || message.expiresAtMs < nearest)
+        ? message.expiresAtMs
+        : nearest,
+      null
+    );
+    if (nextExpiry !== null) {
+      expiryTimer = setTimeout(publishActiveMessages, Math.max(0, nextExpiry - Date.now() + 25));
+    }
+  };
+  const unsubscribe = onSnapshot(
     q,
     async (snapshot) => {
       try {
-        const rawRecords: FirestoreMessageRecord[] = snapshot.docs.map((d) => {
+        const rawRecords = snapshot.docs.map((d) => {
           const data = d.data();
+          const expiresAtMs = typeof data.expiresAt?.toMillis === 'function'
+            ? data.expiresAt.toMillis()
+            : undefined;
+          if (expiresAtMs && expiresAtMs <= Date.now()) {
+            void deleteExpiredFirestoreMessage(conv.id, d.id);
+            return null;
+          }
           return {
             id: String(data.id ?? d.id),
             conversationId: String(data.conversationId ?? conv.id),
@@ -1734,15 +1773,17 @@ export function subscribeConversationMessages(
               typeof data.createdAt?.toMillis === 'function'
                 ? data.createdAt.toMillis()
                 : Number(data.clientTimestampMs ?? 0),
+            expiresAtMs,
             deletedForEveryone: data.deletedForEveryone === true,
             edited: data.edited === true,
-          };
-        });
+          } as FirestoreMessageRecord;
+        }).filter((record): record is FirestoreMessageRecord => record !== null);
         const sorted = sortMessagesChronologically(rawRecords);
         const decrypted = await Promise.all(
           sorted.map((rec) => decryptMessageRecord(rec, conv, safeUid, identityKey))
         );
-        onChange(decrypted);
+        latestMessages = decrypted;
+        publishActiveMessages();
       } catch (error) {
         if (onError) onError(error);
         else handleFirestoreError(error, OperationType.LIST, path);
@@ -1753,6 +1794,47 @@ export function subscribeConversationMessages(
       else handleFirestoreError(error, OperationType.LIST, path);
     }
   );
+  return () => {
+    if (expiryTimer) clearTimeout(expiryTimer);
+    unsubscribe();
+  };
+}
+
+async function deleteExpiredFirestoreMessage(conversationId: string, messageId: string): Promise<void> {
+  const safeConversationId = sanitizeFirestoreId(conversationId, 'conversation');
+  const safeMessageId = sanitizeFirestoreId(messageId, 'message');
+  if (!safeConversationId || !safeMessageId) return;
+  const messageRef = doc(db, 'conversations', safeConversationId, 'messages', safeMessageId);
+  try {
+    const messageSnapshot = await getDoc(messageRef);
+    if (!messageSnapshot.exists()) return;
+    const expiresAt = messageSnapshot.data().expiresAt as { toMillis?: () => number } | undefined;
+    if (!expiresAt?.toMillis || expiresAt.toMillis() > Date.now()) return;
+
+    const chunksRef = collection(db, 'conversations', safeConversationId, 'messages', safeMessageId, 'attachmentChunks');
+    const chunks = await getDocs(chunksRef);
+    if (chunks.size > MAX_ATTACHMENT_CHUNK_COUNT) {
+      console.warn('Expired message attachment has too many chunks to clean safely.');
+      return;
+    }
+    const conversationRef = doc(db, 'conversations', safeConversationId);
+    const conversationSnapshot = await getDoc(conversationRef);
+    const pinnedMessageIds = Array.isArray(conversationSnapshot.data()?.pinnedMessageIds)
+      ? (conversationSnapshot.data()?.pinnedMessageIds as unknown[]).filter((id): id is string => typeof id === 'string')
+      : [];
+    const batch = writeBatch(db);
+    chunks.docs.forEach((chunk) => batch.delete(chunk.ref));
+    batch.delete(messageRef);
+    if (pinnedMessageIds.includes(safeMessageId)) {
+      batch.update(conversationRef, {
+        pinnedMessageIds: pinnedMessageIds.filter((id) => id !== safeMessageId),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `conversations/${safeConversationId}/messages/${safeMessageId}`);
+  }
 }
 
 export async function editFirestoreTextMessage(params: {

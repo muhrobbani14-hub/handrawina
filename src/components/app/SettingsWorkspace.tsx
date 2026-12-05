@@ -71,7 +71,7 @@ const CATEGORIES: {
   {
     id: 'privacy',
     label: 'Privasi & E2EE',
-    desc: 'Laporan dibaca dan indikator mengetik.',
+    desc: 'Laporan dibaca, pesan sementara, dan indikator mengetik.',
     icon: Lock,
   },
   {
@@ -552,7 +552,7 @@ export function SettingsWorkspace({
                       Privasi &amp; Enkripsi E2EE
                     </h2>
                     <p className="text-xs text-stone-300 mt-0.5">
-                      Kendalikan laporan dibaca dan indikator mengetik pada percakapan.
+                      Kendalikan laporan dibaca, timer pesan, dan indikator mengetik.
                     </p>
                   </div>
 
@@ -574,6 +574,23 @@ export function SettingsWorkspace({
                         }
                         className="w-4 h-4 accent-amber-400 cursor-pointer shrink-0"
                       />
+                    </label>
+
+                    <label className="p-4 flex items-center justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-medium text-stone-100">Timer pesan sementara</span>
+                        <span className="mt-0.5 block text-xs text-stone-400">Berlaku untuk pesan yang kamu kirim setelah pengaturan ini disimpan. Lampiran ikut dihapus saat waktunya habis.</span>
+                      </span>
+                      <select
+                        value={draft.disappearingMessages}
+                        onChange={(event) => setDraft({ ...draft, disappearingMessages: event.target.value as AppSettings['disappearingMessages'] })}
+                        className="rounded-md border border-amber-200/20 bg-stone-950 px-3 py-2 text-sm text-stone-100"
+                      >
+                        <option value="off">Mati</option>
+                        <option value="24h">24 jam</option>
+                        <option value="7d">7 hari</option>
+                        <option value="90d">90 hari</option>
+                      </select>
                     </label>
 
                     <label className="p-4 flex items-center justify-between gap-4 cursor-pointer">

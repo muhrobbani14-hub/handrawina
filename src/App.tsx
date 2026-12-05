@@ -327,13 +327,19 @@ export default function App() {
         mediaSizeKb: params.mediaSizeKb,
         attachment: params.attachment,
         replyTo: params.replyTo,
+        expiresInSec: {
+          off: 0,
+          '24h': 24 * 60 * 60,
+          '7d': 7 * 24 * 60 * 60,
+          '90d': 90 * 24 * 60 * 60,
+        }[effectiveSnapshot?.settings.disappearingMessages ?? 'off'],
       });
       if (result.notificationError) {
         setCloudBannerNotice(result.notificationError);
         window.setTimeout(() => setCloudBannerNotice(null), 8000);
       }
     },
-    [cloud.sendMessage]
+    [cloud.sendMessage, effectiveSnapshot?.settings.disappearingMessages]
   );
 
   const handleTypingChange = useCallback(

@@ -396,7 +396,7 @@ service cloud.firestore {
           'cipherProtocol', 'cipherIvBase64', 'ciphertextBase64', 'cipherAad',
           'ratchetStep', 'encryptionMode', 'voiceDurationSec', 'mediaLabel',
           'mediaSizeKb', 'status', 'timestampLabel', 'clientTimestampMs', 'deletedForEveryone', 'edited', 'editedAt',
-          'createdAt', 'updatedAt', 'encryptionVersion', 'keyEnvelopes'
+          'createdAt', 'updatedAt', 'expiresAt', 'encryptionVersion', 'keyEnvelopes'
         ])
         && isValidId(data.id)
         && isValidId(data.conversationId)
@@ -421,6 +421,7 @@ service cloud.firestore {
         && (!('deletedForEveryone' in data) || data.deletedForEveryone is bool)
         && (!('edited' in data) || data.edited is bool)
         && (!('editedAt' in data) || data.editedAt is timestamp)
+        && (!('expiresAt' in data) || data.expiresAt is timestamp)
         && (
           (!('edited' in data) && !('editedAt' in data))
           || (data.edited == true && data.editedAt is timestamp)
@@ -1402,6 +1403,14 @@ service cloud.firestore {
           && incoming().keyEnvelopes.size() == incoming().participantIds.size()
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
+          && (
+            !('expiresAt' in incoming())
+            || (
+              incoming().expiresAt is timestamp
+              && incoming().expiresAt > request.time
+              && incoming().expiresAt <= request.time + duration.value(90, 'd')
+            )
+          )
           && exists(/databases/$(database)/documents/conversations/$(convId))
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
           && incoming().participantIds == get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
@@ -1415,6 +1424,10 @@ service cloud.firestore {
           && incoming().senderId == existing().senderId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
+          && (
+            ('expiresAt' in existing() && incoming().expiresAt == existing().expiresAt)
+            || (!('expiresAt' in existing()) && !('expiresAt' in incoming()))
+          )
           && request.auth.uid in existing().participantIds
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
           && (
@@ -1465,7 +1478,12 @@ service cloud.firestore {
               ])
             )
           );
-        allow delete: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(convId)
+          && isValidId(messageId)
+          && request.auth.uid in existing().participantIds
+          && 'expiresAt' in existing()
+          && existing().expiresAt <= request.time;
 
         match /attachmentChunks/{chunkId} {
           allow get, list: if isSignedIn()
@@ -1493,8 +1511,16 @@ service cloud.firestore {
             && isValidId(messageId)
             && chunkId.matches('^chunk_(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])$')
             && exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
-            && get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.senderId == request.auth.uid
-            && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.deletedForEveryone == true
+            && (
+              (
+                get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.senderId == request.auth.uid
+                && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.deletedForEveryone == true
+              )
+              || (
+                'expiresAt' in get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data
+                && get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.expiresAt <= request.time
+              )
+            )
             && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
         }
       }

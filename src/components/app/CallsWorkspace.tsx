@@ -462,7 +462,17 @@ export function CallsWorkspace({
       const cameras = (await navigator.mediaDevices.enumerateDevices()).filter(
         (device) => device.kind === 'videoinput'
       );
-      if (cameras.length < 2) {
+      const currentSettings = currentTrack.getSettings();
+      const currentDeviceId = currentSettings.deviceId;
+      const currentIndex = cameras.findIndex((device) => device.deviceId === currentDeviceId);
+      const oppositeFacingMode =
+        currentSettings.facingMode === 'user'
+          ? 'environment'
+          : currentSettings.facingMode === 'environment'
+            ? 'user'
+            : null;
+
+      if (cameras.length < 2 && !oppositeFacingMode) {
         setMediaNotice(
           cameras.length === 0
             ? 'Tidak ada kamera lain yang tersedia.'
@@ -471,15 +481,20 @@ export function CallsWorkspace({
         return;
       }
 
-      const currentDeviceId = currentTrack.getSettings().deviceId;
-      const currentIndex = cameras.findIndex((device) => device.deviceId === currentDeviceId);
-      const nextCamera = cameras[(currentIndex + 1) % cameras.length];
-      if (!nextCamera) throw new Error('Kamera berikutnya tidak ditemukan.');
+      const nextCamera =
+        currentIndex >= 0 && cameras.length > 1
+          ? cameras[(currentIndex + 1) % cameras.length]
+          : !oppositeFacingMode && cameras.length > 1
+            ? cameras[0]
+            : null;
+      if (!nextCamera && !oppositeFacingMode) throw new Error('Kamera berikutnya tidak ditemukan.');
 
       nextStream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
-          deviceId: { exact: nextCamera.deviceId },
+          ...(nextCamera
+            ? { deviceId: { exact: nextCamera.deviceId } }
+            : { facingMode: { ideal: oppositeFacingMode ?? undefined } }),
           width: { ideal: Math.round(((lowDataCalls ? 360 : Number.parseInt(defaultVideoQuality, 10)) * 16) / 9) },
           height: { ideal: lowDataCalls ? 360 : Number.parseInt(defaultVideoQuality, 10) },
           frameRate: { ideal: lowDataCalls ? 20 : 30, max: lowDataCalls ? 20 : 30 },

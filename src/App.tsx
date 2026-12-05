@@ -1390,6 +1390,7 @@ export default function App() {
               setActiveTab('settings');
             }}
             businessProducts={effectiveSnapshot.businessProducts}
+            autoDownloadMedia={effectiveSnapshot.settings.autoDownloadMedia}
             contacts={cloud.contacts}
             blockedUserIds={cloud.blockedUserIds}
             onSetUserBlocked={cloud.setUserBlocked}

@@ -89,6 +89,8 @@ const MAX_PINNED_MESSAGES_PER_CONVERSATION = 3;
 const MAX_CHAT_ATTACHMENT_FILES_PER_BATCH = 10;
 const MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES = MAX_CHAT_ATTACHMENT_SIZE_BYTES + 16;
 const STREAM_TO_FILE_DOWNLOAD_THRESHOLD_BYTES = 32 * 1024 * 1024;
+const AUTO_PREVIEW_IMAGE_SIZE_LIMIT_BYTES = 2 * 1024 * 1024;
+const AUTO_PREVIEW_IMAGES_PER_CONVERSATION = 5;
 const VOICE_RECORDING_BITRATE = 32_000;
 const PREVIEWABLE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 const PREVIEWABLE_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm'];
@@ -181,6 +183,7 @@ interface ChatWorkspaceProps {
   onOpenJoinBarcode: (mode: JoinBarcodeMode) => void;
   onOpenBackdropSettings: () => void;
   businessProducts: BusinessProduct[];
+  autoDownloadMedia: boolean;
   contacts?: SavedContactRecord[];
   blockedUserIds: string[];
   onSetUserBlocked: (blockedUid: string, blocked: boolean) => Promise<void>;
@@ -409,6 +412,7 @@ export function ChatWorkspace({
   onOpenJoinBarcode,
   onOpenBackdropSettings,
   businessProducts,
+  autoDownloadMedia,
   contacts = [],
   blockedUserIds,
   onSetUserBlocked,
@@ -499,6 +503,11 @@ export function ChatWorkspace({
     fileName: string;
     mediaKind: 'image' | 'video';
   } | null>(null);
+  const [autoDownloadedPreviewUrls, setAutoDownloadedPreviewUrls] = useState<Record<string, string>>({});
+  const autoDownloadedPreviewUrlsRef = useRef(new Map<string, string>());
+  const autoDownloadedPreviewBlobsRef = useRef(new Map<string, Blob>());
+  const autoPreviewAttemptedByConversationRef = useRef(new Map<string, Set<string>>());
+  const autoPreviewConversationIdRef = useRef<string | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [chatActionError, setChatActionError] = useState<string | null>(null);
   const [changingMute, setChangingMute] = useState(false);
@@ -1023,6 +1032,10 @@ export function ChatWorkspace({
     conversationsWithFavorites.find((c) => c.id === activeConvId) ??
     conversationsWithFavorites[0] ??
     null;
+  const autoPreviewActiveConversationIdRef = useRef<string | null>(null);
+  autoPreviewActiveConversationIdRef.current = activeConv?.id ?? null;
+  const autoPreviewEnabledRef = useRef(autoDownloadMedia);
+  autoPreviewEnabledRef.current = autoDownloadMedia;
   const activePeerUid = activeConv?.kind === 'direct'
     ? activeConv.participantIds?.find((participantUid) => participantUid !== account.accountId) ?? ''
     : '';
@@ -1033,6 +1046,113 @@ export function ChatWorkspace({
   );
   const activeMessages = (activeConv ? messagesByConv[activeConv.id] ?? [] : []).filter(
     (message) => !hiddenMessageIdSet.has(message.id)
+  );
+  const autoPreviewMessageSignature = activeMessages
+    .map((message) => `${message.id}:${message.attachmentUploadState ?? ''}:${message.mediaAttachment?.sizeBytes ?? ''}:${message.mediaAttachment?.contentType ?? ''}`)
+    .join('|');
+
+  useEffect(() => {
+    if (autoPreviewConversationIdRef.current !== activeConv?.id) {
+      for (const objectUrl of autoDownloadedPreviewUrlsRef.current.values()) {
+        URL.revokeObjectURL(objectUrl);
+      }
+      autoDownloadedPreviewUrlsRef.current.clear();
+      autoDownloadedPreviewBlobsRef.current.clear();
+      setAutoDownloadedPreviewUrls({});
+      autoPreviewConversationIdRef.current = activeConv?.id ?? null;
+    }
+  }, [activeConv?.id]);
+
+  useEffect(() => {
+    if (!autoDownloadMedia || !activeConv) {
+      if (!autoDownloadMedia) {
+        for (const objectUrl of autoDownloadedPreviewUrlsRef.current.values()) {
+          URL.revokeObjectURL(objectUrl);
+        }
+        autoDownloadedPreviewUrlsRef.current.clear();
+        autoDownloadedPreviewBlobsRef.current.clear();
+        setAutoDownloadedPreviewUrls({});
+      }
+      return;
+    }
+
+    const attemptedIds = autoPreviewAttemptedByConversationRef.current.get(activeConv.id) ?? new Set<string>();
+    autoPreviewAttemptedByConversationRef.current.set(activeConv.id, attemptedIds);
+    const remainingPreviewSlots = AUTO_PREVIEW_IMAGES_PER_CONVERSATION - attemptedIds.size;
+    if (remainingPreviewSlots <= 0) return;
+
+    const eligibleMessages = activeMessages
+      .filter((message) => {
+        const attachment = message.mediaAttachment;
+        return Boolean(
+          !message.deletedForEveryone &&
+          message.kind === 'media' &&
+          message.attachmentUploadState !== 'uploading' &&
+          message.attachmentUploadState !== 'failed' &&
+          attachment &&
+          attachment.sizeBytes <= AUTO_PREVIEW_IMAGE_SIZE_LIMIT_BYTES &&
+          PREVIEWABLE_IMAGE_MIME_TYPES.includes(attachment.contentType.toLowerCase())
+        );
+      })
+      .slice(-AUTO_PREVIEW_IMAGES_PER_CONVERSATION)
+      .filter((message) => !attemptedIds.has(message.id))
+      .slice(0, remainingPreviewSlots);
+    if (eligibleMessages.length === 0) return;
+
+    const controller = new AbortController();
+    void (async () => {
+      for (const message of eligibleMessages) {
+        const attachment = message.mediaAttachment;
+        if (!attachment || controller.signal.aborted) break;
+        if (attemptedIds.has(message.id)) continue;
+        if (attemptedIds.size >= AUTO_PREVIEW_IMAGES_PER_CONVERSATION) break;
+        attemptedIds.add(message.id);
+        try {
+          const blob = await onDownloadAttachment({
+            conversationId: activeConv.id,
+            messageId: message.id,
+            senderUid: message.senderId,
+            attachment,
+            signal: controller.signal,
+          });
+          if (controller.signal.aborted || autoPreviewActiveConversationIdRef.current !== activeConv.id) {
+            attemptedIds.delete(message.id);
+            continue;
+          }
+          if (!blob.type.toLowerCase().startsWith('image/')) continue;
+          const objectUrl = URL.createObjectURL(blob);
+          autoDownloadedPreviewUrlsRef.current.set(message.id, objectUrl);
+          autoDownloadedPreviewBlobsRef.current.set(message.id, blob);
+          setAutoDownloadedPreviewUrls((current) => ({ ...current, [message.id]: objectUrl }));
+        } catch (error) {
+          if (controller.signal.aborted || autoPreviewActiveConversationIdRef.current !== activeConv.id) {
+            attemptedIds.delete(message.id);
+          } else {
+            console.warn('Automatic encrypted photo preview failed:', error);
+          }
+        }
+      }
+    })();
+
+    return () => {
+      if (
+        autoPreviewActiveConversationIdRef.current !== activeConv.id ||
+        !autoPreviewEnabledRef.current
+      ) {
+        controller.abort();
+      }
+    };
+  }, [activeConv?.id, autoPreviewMessageSignature, autoDownloadMedia, onDownloadAttachment]);
+
+  useEffect(
+    () => () => {
+      for (const objectUrl of autoDownloadedPreviewUrlsRef.current.values()) {
+        URL.revokeObjectURL(objectUrl);
+      }
+      autoDownloadedPreviewUrlsRef.current.clear();
+      autoDownloadedPreviewBlobsRef.current.clear();
+    },
+    []
   );
   const pinnedMessageIds = activeConv?.pinnedMessageIds ?? [];
   const pinnedMessages = useMemo(
@@ -2942,6 +3062,29 @@ export function ChatWorkspace({
                         </div>
                       ) : msg.kind === 'media' && msg.mediaAttachment ? (
                         <div className="space-y-2 py-1">
+                          {autoDownloadedPreviewUrls[msg.id] && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const blob = autoDownloadedPreviewBlobsRef.current.get(msg.id);
+                                if (!blob) return;
+                                setMediaPreview({
+                                  objectUrl: URL.createObjectURL(blob),
+                                  fileName: msg.mediaAttachment!.fileName,
+                                  mediaKind: 'image',
+                                });
+                              }}
+                              aria-label={`Buka pratinjau foto ${msg.mediaAttachment.fileName}`}
+                              className="block max-w-full overflow-hidden rounded-xl border border-white/10"
+                            >
+                              <img
+                                src={autoDownloadedPreviewUrls[msg.id]}
+                                alt={`Pratinjau ${msg.mediaAttachment.fileName}`}
+                                loading="lazy"
+                                className="max-h-72 max-w-full object-contain"
+                              />
+                            </button>
+                          )}
                           <div className="flex items-center gap-3">
                           {isPreviewableImage ? (
                             <ImageIcon className="w-4 h-4 shrink-0 text-[#FDBA74]" aria-hidden="true" />

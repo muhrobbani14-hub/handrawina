@@ -760,8 +760,22 @@ export function SettingsWorkspace({
                   </div>
                   <div className="rounded-md border border-amber-200/15 bg-stone-950/40 p-4">
                     <h3 className="text-sm font-medium text-stone-100">Unduhan media</h3>
-                    <p className="mt-1 text-xs text-stone-400">
-                      Lampiran tidak diunduh otomatis. File tetap terenkripsi saat disimpan; tekan Unduh pada pesan untuk membuka dan menyimpannya di perangkat.
+                    <label className="mt-3 flex cursor-pointer items-start justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-medium text-stone-100">Unduh pratinjau foto kecil otomatis</span>
+                        <span className="mt-0.5 block text-xs text-stone-400">
+                          Hanya foto sampai 2 MiB saat obrolan dibuka, maksimal lima foto terbaru per obrolan setiap kali membuka Obrolan. Video dan dokumen tetap manual.
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={draft.autoDownloadMedia}
+                        onChange={(event) => setDraft({ ...draft, autoDownloadMedia: event.target.checked })}
+                        className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-amber-400"
+                      />
+                    </label>
+                    <p className="mt-3 text-xs text-stone-400">
+                      Isi file tetap terenkripsi saat disimpan. Pratinjau foto didekripsi hanya di perangkat ini.
                     </p>
                   </div>
                 </div>

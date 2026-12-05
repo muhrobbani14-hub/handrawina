@@ -7,6 +7,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   disappearingMessages: 'off',
   defaultVideoQuality: '720p',
   lowDataCalls: false,
+  autoDownloadMedia: false,
   backdropPreset: 'obsidian-gold',
   backdropIntensity: 'balanced',
   backdropMotion: true,
@@ -57,6 +58,9 @@ export function mergeSettingsPatch(
   }
   if (typeof patch.lowDataCalls === 'boolean') {
     next.lowDataCalls = patch.lowDataCalls;
+  }
+  if (typeof patch.autoDownloadMedia === 'boolean') {
+    next.autoDownloadMedia = patch.autoDownloadMedia;
   }
   if (patch.backdropPreset && VALID_BACKDROP_PRESETS.has(patch.backdropPreset)) {
     next.backdropPreset = patch.backdropPreset;

@@ -447,6 +447,7 @@ export async function bootstrapAuthenticatedUser(
           ? (data.defaultVideoQuality as AppSettings['defaultVideoQuality'])
           : DEFAULT_APP_SETTINGS.defaultVideoQuality,
         lowDataCalls: Boolean(data.lowDataCalls ?? DEFAULT_APP_SETTINGS.lowDataCalls),
+        autoDownloadMedia: Boolean(data.autoDownloadMedia ?? DEFAULT_APP_SETTINGS.autoDownloadMedia),
         backdropPreset: (data.backdropPreset as AppSettings['backdropPreset']) ?? DEFAULT_APP_SETTINGS.backdropPreset,
         backdropIntensity: (data.backdropIntensity as AppSettings['backdropIntensity']) ?? DEFAULT_APP_SETTINGS.backdropIntensity,
         backdropMotion: Boolean(data.backdropMotion ?? DEFAULT_APP_SETTINGS.backdropMotion),
@@ -688,6 +689,7 @@ export async function updateUserPrivateSettings(
       patch.defaultVideoQuality = s.defaultVideoQuality;
     }
     if (s.lowDataCalls !== undefined) patch.lowDataCalls = Boolean(s.lowDataCalls);
+    if (s.autoDownloadMedia !== undefined) patch.autoDownloadMedia = Boolean(s.autoDownloadMedia);
   }
 
   try {

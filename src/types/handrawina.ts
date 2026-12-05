@@ -190,6 +190,7 @@ export interface AppSettings {
   disappearingMessages: 'off' | '24h' | '7d' | '90d';
   defaultVideoQuality: '720p' | '480p' | '360p';
   lowDataCalls: boolean;
+  autoDownloadMedia: boolean;
   backdropPreset: BackdropPresetId;
   backdropIntensity: BackdropIntensity;
   backdropMotion: boolean;

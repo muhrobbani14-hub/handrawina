@@ -95,6 +95,7 @@ export interface Conversation {
   id: string;
   creatorUid?: string;
   participantIds?: string[];
+  adminUids?: string[];
   pinnedMessageIds?: string[];
   name: string;
   handle: string;

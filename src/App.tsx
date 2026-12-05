@@ -1373,6 +1373,7 @@ export default function App() {
             onCreateConversation={handleCreateConversation}
             onManageGroupMember={cloud.manageGroupMember}
             onUpdateGroupName={cloud.updateGroupName}
+            onSetGroupAdmin={cloud.setGroupAdmin}
             onTransferGroupOwnership={cloud.transferGroupOwnership}
             onTypingChange={handleTypingChange}
             typingByConv={effectiveTypingByConv}

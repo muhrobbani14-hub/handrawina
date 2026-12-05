@@ -1355,6 +1355,7 @@ export async function createFirestoreGroupConversation(params: {
       initials: deriveInitials(cleanName),
       creatorUid: safeUid,
       participantIds: uniqueParticipants,
+      ...(params.kind === 'group' ? { adminUids: [safeUid] } : {}),
       userAUid: safeUid,
       userAName: cleanCreator,
       userAInitials: deriveInitials(cleanCreator),
@@ -1395,8 +1396,11 @@ export async function updateFirestoreGroupMember(params: {
   const conversation = params.conversation;
   if (conversation.kind !== 'group') throw new Error('Obrolan ini bukan grup.');
   const isLeaving = params.action === 'leave';
-  if (!isLeaving && conversation.creatorUid !== actorUid) {
-    throw new Error('Hanya pembuat grup yang dapat mengelola anggota.');
+  const currentAdmins = Array.from(new Set(conversation.adminUids?.length
+    ? conversation.adminUids
+    : [conversation.creatorUid]));
+  if (!isLeaving && !currentAdmins.includes(actorUid)) {
+    throw new Error('Hanya admin grup yang dapat mengelola anggota.');
   }
   if (isLeaving && (conversation.creatorUid === actorUid || memberUid !== actorUid)) {
     throw new Error('Pembuat grup harus tetap menjadi anggota.');
@@ -1421,11 +1425,15 @@ export async function updateFirestoreGroupMember(params: {
     });
   } else {
     if (!currentUids.includes(memberUid)) throw new Error('Kontak ini bukan anggota grup.');
+    if (params.action === 'remove' && currentAdmins.includes(memberUid) && actorUid !== conversation.creatorUid) {
+      throw new Error('Hanya pembuat grup yang dapat mengeluarkan admin lain.');
+    }
     nextUids = currentUids.filter((uid) => uid !== memberUid);
-    if (nextUids.length < 1 || (params.action === 'remove' && !nextUids.includes(actorUid))) {
+    if (nextUids.length < 1 || !nextUids.includes(conversation.creatorUid)) {
       throw new Error('Pembuat grup harus tetap menjadi anggota.');
     }
   }
+  const nextAdminUids = currentAdmins.filter((uid) => nextUids.includes(uid));
 
   const conversationRef = doc(db, 'conversations', sanitizeFirestoreId(conversation.id, 'conv'));
   await runTransaction(db, async (transaction) => {
@@ -1435,17 +1443,24 @@ export async function updateFirestoreGroupMember(params: {
     const latestUids = Array.isArray(latest.participantIds)
       ? latest.participantIds.filter((uid): uid is string => typeof uid === 'string')
       : [];
+    const latestAdmins = Array.isArray(latest.adminUids)
+      ? latest.adminUids.filter((uid): uid is string => typeof uid === 'string')
+      : [String(latest.creatorUid ?? '')];
     if (
       latest.kind !== 'group' ||
-      JSON.stringify(latestUids) !== JSON.stringify(currentUids)
+      JSON.stringify(latestUids) !== JSON.stringify(currentUids) ||
+      JSON.stringify(latestAdmins) !== JSON.stringify(currentAdmins)
     ) {
       throw new Error('Daftar anggota berubah. Muat ulang grup lalu coba lagi.');
     }
     if (isLeaving && (latest.creatorUid === actorUid || memberUid !== actorUid)) {
       throw new Error('Pembuat grup harus tetap menjadi anggota.');
     }
-    if (!isLeaving && latest.creatorUid !== actorUid) {
-      throw new Error('Hanya pembuat grup yang dapat mengelola anggota.');
+    if (!isLeaving && !latestAdmins.includes(actorUid)) {
+      throw new Error('Hanya admin grup yang dapat mengelola anggota.');
+    }
+    if (params.action === 'remove' && latestAdmins.includes(memberUid) && actorUid !== latest.creatorUid) {
+      throw new Error('Hanya pembuat grup yang dapat mengeluarkan admin lain.');
     }
     if (params.action === 'add' && latestUids.includes(memberUid)) {
       throw new Error('Kontak ini sudah ditambahkan ke grup.');
@@ -1459,9 +1474,56 @@ export async function updateFirestoreGroupMember(params: {
 
     transaction.update(conversationRef, {
       participantIds: nextUids,
+      adminUids: nextAdminUids,
       updatedAt: serverTimestamp(),
     });
   });
+}
+
+export async function updateFirestoreGroupAdmin(params: {
+  actorUid: string;
+  conversationId: string;
+  memberUid: string;
+  action: 'promote' | 'demote';
+}): Promise<void> {
+  const actorUid = sanitizeFirestoreId(params.actorUid, 'user');
+  const memberUid = sanitizeFirestoreId(params.memberUid, 'user');
+  const conversationId = sanitizeFirestoreId(params.conversationId, 'conv');
+  if (!memberUid || memberUid === actorUid) throw new Error('Pilih anggota lain untuk mengubah peran.');
+
+  const conversationRef = doc(db, 'conversations', conversationId);
+  try {
+    await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(conversationRef);
+      if (!snapshot.exists()) throw new Error('Grup sudah tidak tersedia.');
+      const conversation = snapshot.data();
+      const participantIds = Array.isArray(conversation.participantIds)
+        ? conversation.participantIds.filter((uid): uid is string => typeof uid === 'string')
+        : [];
+      const adminUids = Array.isArray(conversation.adminUids)
+        ? conversation.adminUids.filter((uid): uid is string => typeof uid === 'string')
+        : [String(conversation.creatorUid ?? '')];
+      if (conversation.kind !== 'group' || conversation.creatorUid !== actorUid) {
+        throw new Error('Hanya pembuat grup yang dapat mengubah peran admin.');
+      }
+      if (!participantIds.includes(memberUid)) throw new Error('Anggota tersebut sudah tidak ada di grup.');
+      const isAdmin = adminUids.includes(memberUid);
+      if (params.action === 'promote' && isAdmin) throw new Error('Anggota ini sudah menjadi admin.');
+      if (params.action === 'demote' && !isAdmin) throw new Error('Anggota ini bukan admin.');
+      const nextAdminUids = params.action === 'promote'
+        ? [...adminUids, memberUid]
+        : adminUids.filter((uid) => uid !== memberUid);
+      if (!nextAdminUids.includes(String(conversation.creatorUid))) {
+        throw new Error('Pembuat grup harus tetap menjadi admin.');
+      }
+      transaction.update(conversationRef, {
+        adminUids: nextAdminUids,
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `conversations/${conversationId}`);
+  }
 }
 
 export async function updateFirestoreGroupName(params: {
@@ -1480,8 +1542,11 @@ export async function updateFirestoreGroupName(params: {
       const snapshot = await transaction.get(conversationRef);
       if (!snapshot.exists()) throw new Error('Grup sudah tidak tersedia.');
       const conversation = snapshot.data();
-      if (conversation.kind !== 'group' || conversation.creatorUid !== actorUid) {
-        throw new Error('Hanya pembuat grup yang dapat mengubah nama grup.');
+      const adminUids = Array.isArray(conversation.adminUids)
+        ? conversation.adminUids.filter((uid): uid is string => typeof uid === 'string')
+        : [String(conversation.creatorUid ?? '')];
+      if (conversation.kind !== 'group' || !adminUids.includes(actorUid)) {
+        throw new Error('Hanya admin grup yang dapat mengubah nama grup.');
       }
       transaction.update(conversationRef, {
         name,
@@ -1522,6 +1587,12 @@ export async function transferFirestoreGroupOwnership(params: {
     }
     transaction.update(conversationRef, {
       creatorUid: newOwnerUid,
+      adminUids: Array.from(new Set([
+        ...(Array.isArray(conversation.adminUids)
+          ? conversation.adminUids.filter((uid): uid is string => typeof uid === 'string')
+          : [actorUid]),
+        newOwnerUid,
+      ])),
       updatedAt: serverTimestamp(),
     });
   });
@@ -2297,6 +2368,9 @@ export function subscribeUserConversations(
           initials: String(data.initials ?? 'HN'),
           creatorUid: String(data.creatorUid ?? ''),
           participantIds: Array.isArray(data.participantIds) ? data.participantIds.map(String) : [],
+          adminUids: Array.isArray(data.adminUids)
+            ? Array.from(new Set(data.adminUids.filter((uid): uid is string => typeof uid === 'string')))
+            : [String(data.creatorUid ?? '')],
           pinnedMessageIds: Array.isArray(data.pinnedMessageIds)
             ? Array.from(new Set(data.pinnedMessageIds.filter((id): id is string => typeof id === 'string'))).slice(0, 3)
             : [],

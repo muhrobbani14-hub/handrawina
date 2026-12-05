@@ -85,6 +85,7 @@ export interface FirestoreConversationRecord {
   initials: string;
   creatorUid: string;
   participantIds: string[];
+  adminUids?: string[];
   pinnedMessageIds?: string[];
   userAUid: string;
   userAName: string;
@@ -185,6 +186,7 @@ export function mapConversationDocToUi(
     id: doc.id,
     creatorUid: doc.creatorUid,
     participantIds: doc.participantIds,
+    adminUids: doc.adminUids?.length ? doc.adminUids : [doc.creatorUid],
     name: isDirect ? peer.peerName : doc.name,
     handle: isDirect
       ? peer.peerUid

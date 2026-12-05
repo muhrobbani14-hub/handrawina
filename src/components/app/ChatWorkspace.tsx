@@ -167,6 +167,7 @@ interface ChatWorkspaceProps {
   }) => Promise<void>;
   onManageGroupMember: (conversationId: string, memberUid: string, action: 'add' | 'remove' | 'leave') => Promise<void>;
   onUpdateGroupName: (conversationId: string, name: string) => Promise<void>;
+  onSetGroupAdmin: (conversationId: string, memberUid: string, action: 'promote' | 'demote') => Promise<void>;
   onTransferGroupOwnership: (conversationId: string, newOwnerUid: string) => Promise<void>;
   onTypingChange: (conversationId: string, isTyping: boolean) => void;
   typingByConv: Record<string, string | null>;
@@ -402,6 +403,7 @@ export function ChatWorkspace({
   onCreateConversation,
   onManageGroupMember,
   onUpdateGroupName,
+  onSetGroupAdmin,
   onTransferGroupOwnership,
   onTypingChange,
   typingByConv,
@@ -1044,6 +1046,10 @@ export function ChatWorkspace({
     conversationsWithFavorites.find((c) => c.id === activeConvId) ??
     conversationsWithFavorites[0] ??
     null;
+  const isGroupCreator = activeConv?.kind === 'group' && activeConv.creatorUid === account.accountId;
+  const isGroupAdmin = activeConv?.kind === 'group' && (
+    isGroupCreator || activeConv.adminUids?.includes(account.accountId) === true
+  );
   const autoPreviewActiveConversationIdRef = useRef<string | null>(null);
   autoPreviewActiveConversationIdRef.current = activeConv?.id ?? null;
   const autoPreviewEnabledRef = useRef(autoDownloadMedia);
@@ -4147,6 +4153,7 @@ export function ChatWorkspace({
                   {(activeConv.participantIds ?? []).map((uid) => {
                     const contact = contacts.find((item) => item.contactUid === uid);
                     const isCreator = uid === activeConv.creatorUid;
+                    const isAdmin = isCreator || activeConv.adminUids?.includes(uid) === true;
                     const isSelf = uid === account.accountId;
                     const displayName = isSelf
                       ? 'Anda'
@@ -4159,10 +4166,31 @@ export function ChatWorkspace({
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium">{displayName}</span>
                           <span className="block text-[11px] text-slate-400">
-                            {isCreator ? 'Pembuat grup' : isSelf ? 'Anggota' : 'Anggota'}
+                            {isCreator ? 'Pembuat grup · Admin' : isAdmin ? 'Admin grup' : 'Anggota'}
                           </span>
                         </span>
-                        {account.accountId === activeConv.creatorUid && !isCreator && !isSelf && (
+                        {isGroupCreator && !isCreator && !isSelf && (
+                          <button
+                            type="button"
+                            disabled={groupMemberBusyUid !== null}
+                            onClick={() => {
+                              const action = isAdmin ? 'demote' : 'promote';
+                              const prompt = isAdmin
+                                ? `Turunkan ${displayName} dari admin menjadi anggota?`
+                                : `Jadikan ${displayName} admin grup?`;
+                              if (!window.confirm(prompt)) return;
+                              setGroupMemberError(null);
+                              setGroupMemberBusyUid(uid);
+                              void onSetGroupAdmin(activeConv.id, uid, action)
+                                .catch((error: unknown) => setGroupMemberError(error instanceof Error ? error.message : 'Peran admin gagal diubah.'))
+                                .finally(() => setGroupMemberBusyUid(null));
+                            }}
+                            className="rounded-lg px-3 py-2 text-xs font-medium text-amber-100 hover:bg-amber-300/10 disabled:opacity-50"
+                          >
+                            {groupMemberBusyUid === uid ? 'Memproses…' : isAdmin ? 'Turunkan' : 'Jadikan admin'}
+                          </button>
+                        )}
+                        {isGroupAdmin && !isCreator && !isSelf && (!isAdmin || isGroupCreator) && (
                           <button
                             type="button"
                             disabled={groupMemberBusyUid !== null}
@@ -4185,7 +4213,7 @@ export function ChatWorkspace({
                 </ul>
               </div>
 
-              {account.accountId === activeConv.creatorUid && (
+              {isGroupAdmin && (
                 <div className="space-y-4 border-t border-white/10 pt-4">
                   <form
                     onSubmit={(event) => {
@@ -4217,7 +4245,7 @@ export function ChatWorkspace({
                       </button>
                     </div>
                   </form>
-                  <div className="border-t border-white/10 pt-4">
+                  {isGroupCreator && <div className="border-t border-white/10 pt-4">
                     <h3 className="mb-2 text-sm font-semibold">Serahkan pengelolaan grup</h3>
                     <p className="mb-3 text-xs leading-relaxed text-slate-300">
                       Anggota yang dipilih akan menjadi pengelola baru. Setelah itu kamu bisa keluar dari grup.
@@ -4260,7 +4288,7 @@ export function ChatWorkspace({
                         {transferOwnerBusy ? 'Menyerahkan…' : 'Jadikan pengelola'}
                       </button>
                     </div>
-                  </div>
+                  </div>}
                   <h3 className="mb-2 text-sm font-semibold">Tambah anggota</h3>
                   <p className="mb-3 text-xs leading-relaxed text-slate-300">
                     Pilih dari kontak tersimpan. Kontak baru hanya menerima pesan setelah mereka ditambahkan; riwayat lama tetap terlindungi E2EE.

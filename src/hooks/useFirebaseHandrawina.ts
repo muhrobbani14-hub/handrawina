@@ -80,6 +80,7 @@ import {
   updateFirestoreTyping,
   updateFirestoreGroupMember,
   updateFirestoreGroupName,
+  updateFirestoreGroupAdmin,
   transferFirestoreGroupOwnership,
   updateUserDirectoryVisibility,
   updateUserPrivateSettings,
@@ -245,6 +246,7 @@ export interface FirebaseHandrawinaState {
   }) => Promise<string | null>;
   manageGroupMember: (conversationId: string, memberUid: string, action: 'add' | 'remove' | 'leave') => Promise<void>;
   updateGroupName: (conversationId: string, name: string) => Promise<void>;
+  setGroupAdmin: (conversationId: string, memberUid: string, action: 'promote' | 'demote') => Promise<void>;
   transferGroupOwnership: (conversationId: string, newOwnerUid: string) => Promise<void>;
   setTyping: (conversationId: string, isTyping: boolean) => void;
   markConversationRead: (conversationId: string) => void;
@@ -1343,6 +1345,19 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     [firebaseUser]
   );
 
+  const setGroupAdmin = useCallback(
+    async (conversationId: string, memberUid: string, action: 'promote' | 'demote') => {
+      if (!firebaseUser) throw new Error('Masuk akun sebelum mengubah peran admin grup.');
+      await updateFirestoreGroupAdmin({
+        actorUid: firebaseUser.uid,
+        conversationId,
+        memberUid,
+        action,
+      });
+    },
+    [firebaseUser]
+  );
+
   const transferGroupOwnership = useCallback(
     async (conversationId: string, newOwnerUid: string) => {
       if (!firebaseUser) throw new Error('Masuk akun sebelum menyerahkan pengelolaan grup.');
@@ -1630,6 +1645,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     createConversation,
     manageGroupMember,
     updateGroupName,
+    setGroupAdmin,
     transferGroupOwnership,
     setTyping,
     markConversationRead,

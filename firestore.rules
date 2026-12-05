@@ -323,7 +323,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'kind', 'name', 'handle', 'initials', 'creatorUid',
-          'participantIds', 'userAUid', 'userAName', 'userAInitials',
+          'participantIds', 'adminUids', 'userAUid', 'userAName', 'userAInitials',
           'userAPhone', 'userAFingerprint', 'userAPublicKeyX', 'userAPublicKeyY',
           'userBUid', 'userBName', 'userBInitials', 'userBPhone',
           'userBFingerprint', 'userBPublicKeyX', 'userBPublicKeyY', 'senderKeyEpoch',
@@ -337,6 +337,12 @@ service cloud.firestore {
         && isNonEmptyStr(data.initials, 4)
         && isValidId(data.creatorUid)
         && isUniqueParticipantList(data.participantIds, 1, 50)
+        && (!('adminUids' in data) || (
+          data.kind == 'group'
+          && isUniqueParticipantList(data.adminUids, 1, 50)
+          && data.adminUids.toSet().hasAll([data.creatorUid].toSet())
+          && data.participantIds.toSet().hasAll(data.adminUids.toSet())
+        ))
         && isValidId(data.userAUid)
         && isNonEmptyStr(data.userAName, 80)
         && isNonEmptyStr(data.userAInitials, 4)
@@ -368,12 +374,61 @@ service cloud.firestore {
         && ids.toSet().size() == ids.size();
     }
 
+    function groupAdminUids(data) {
+      return 'adminUids' in data ? data.adminUids : [data.creatorUid];
+    }
+
+    function isGroupAdminList(data) {
+      let admins = groupAdminUids(data);
+      return data.kind == 'group'
+        && isUniqueParticipantList(admins, 1, 50)
+        && admins.toSet().hasAll([data.creatorUid].toSet())
+        && data.participantIds.toSet().hasAll(admins.toSet());
+    }
+
+    function isGroupAdminRoleChange(existingData, incomingData, ownerUid) {
+      let oldAdmins = groupAdminUids(existingData);
+      let newAdmins = groupAdminUids(incomingData);
+      return existingData.kind == 'group'
+        && existingData.creatorUid == ownerUid
+        && existingData.participantIds == incomingData.participantIds
+        && isGroupAdminList(existingData)
+        && isGroupAdminList(incomingData)
+        && (
+          (newAdmins.size() == oldAdmins.size() + 1
+            && newAdmins.toSet().hasAll(oldAdmins.toSet()))
+          ||
+          (newAdmins.size() + 1 == oldAdmins.size()
+            && oldAdmins.toSet().hasAll(newAdmins.toSet()))
+        );
+    }
+
+    function isAllowedGroupAdminListAfterRemoval(existingData, incomingData, actorUid) {
+      let oldAdmins = groupAdminUids(existingData);
+      let newAdmins = groupAdminUids(incomingData);
+      return existingData.creatorUid == actorUid
+        ? oldAdmins.toSet().hasAll(newAdmins.toSet())
+        : (
+          request.auth.uid in incomingData.participantIds
+            ? oldAdmins.toSet().hasAll(newAdmins.toSet())
+              && newAdmins.toSet().hasAll(oldAdmins.toSet())
+            : oldAdmins.toSet().hasAll(newAdmins.toSet())
+              && newAdmins.size() == oldAdmins.size() - (actorUid in oldAdmins ? 1 : 0)
+        );
+    }
+
     function isGroupMemberAddition(existingData, incomingData, ownerUid) {
       let oldIds = existingData.participantIds;
       let newIds = incomingData.participantIds;
+      let oldAdmins = groupAdminUids(existingData);
+      let newAdmins = groupAdminUids(incomingData);
       return existingData.kind == 'group'
-        && existingData.creatorUid == ownerUid
+        && ownerUid in oldAdmins
         && ownerUid in oldIds
+        && isGroupAdminList(existingData)
+        && isGroupAdminList(incomingData)
+        && oldAdmins.toSet().hasAll(newAdmins.toSet())
+        && newAdmins.toSet().hasAll(oldAdmins.toSet())
         && isUniqueParticipantList(oldIds, 1, 50)
         && isUniqueParticipantList(newIds, 2, 50)
         && oldIds.size() < 50
@@ -389,6 +444,8 @@ service cloud.firestore {
       let newIds = incomingData.participantIds;
       return existingData.kind == 'group'
         && existingData.creatorUid in oldIds
+        && isGroupAdminList(existingData)
+        && isGroupAdminList(incomingData)
         && isUniqueParticipantList(oldIds, 2, 50)
         && isUniqueParticipantList(newIds, 1, 49)
         && newIds.size() == oldIds.size() - 1
@@ -1572,31 +1629,36 @@ service cloud.firestore {
             && isValidConversationPinChange(convId, existing(), incoming())
           )
           ||
-          // Action 5: Group creator manages members; other members may leave themselves
+          // Action 5: Group admins manage members; members may leave themselves
           (
             existing().kind == 'group'
-            && incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'adminUids', 'updatedAt'])
+            && isGroupAdminList(existing())
+            && isGroupAdminList(incoming())
             && (
               (
-                existing().creatorUid == request.auth.uid
+                request.auth.uid in groupAdminUids(existing())
                 && (
                   isGroupMemberAddition(existing(), incoming(), request.auth.uid)
-                  || isGroupMemberRemoval(existing(), incoming())
+                  || (
+                    isGroupMemberRemoval(existing(), incoming())
+                    && isAllowedGroupAdminListAfterRemoval(existing(), incoming(), request.auth.uid)
+                  )
                 )
               )
               || (
                 existing().creatorUid != request.auth.uid
                 && !(request.auth.uid in incoming().participantIds)
                 && isGroupMemberRemoval(existing(), incoming())
+                && isAllowedGroupAdminListAfterRemoval(existing(), incoming(), request.auth.uid)
               )
             )
           )
           ||
-          // Action 6: Group creator changes the group subject
+          // Action 6: Group admins change the group subject
           (
             existing().kind == 'group'
-            && existing().creatorUid == request.auth.uid
-            && request.auth.uid in existing().participantIds
+            && request.auth.uid in groupAdminUids(existing())
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'initials', 'updatedAt'])
           )
           ||
@@ -1606,7 +1668,16 @@ service cloud.firestore {
             && existing().creatorUid == request.auth.uid
             && incoming().creatorUid != request.auth.uid
             && incoming().creatorUid in existing().participantIds
-            && incoming().diff(existing()).affectedKeys().hasOnly(['creatorUid', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['creatorUid', 'adminUids', 'updatedAt'])
+            && isGroupAdminList(existing())
+            && isGroupAdminList(incoming())
+            && groupAdminUids(incoming()).toSet().hasAll(groupAdminUids(existing()).toSet())
+          )
+          ||
+          // Action 8: Group creator promotes or demotes one other member
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['adminUids', 'updatedAt'])
+            && isGroupAdminRoleChange(existing(), incoming(), request.auth.uid)
           )
         );
       allow delete: if false;

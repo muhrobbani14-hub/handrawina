@@ -1826,7 +1826,7 @@ service cloud.firestore {
           && existing().kind in ['media', 'voice']
           && existing().attachmentUploadState == 'uploading'
           && incoming().attachmentUploadState in ['ready', 'failed']
-          && incoming().updatedAt == request.time
+          && incoming().updatedAt is timestamp
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'attachmentUploadState', 'updatedAt'
           ])

@@ -319,7 +319,7 @@ service cloud.firestore {
           'userBUid', 'userBName', 'userBInitials', 'userBFingerprint',
           'userBPublicKeyX', 'userBPublicKeyY', 'senderKeyEpoch',
           'lastMessageText', 'lastMessageSenderUid', 'lastActiveText',
-          'typingUid', 'typingName', 'pinnedMessageIds', 'createdAt', 'updatedAt'
+          'typingUid', 'typingName', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'kind', 'name', 'handle', 'initials', 'creatorUid',

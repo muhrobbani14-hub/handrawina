@@ -1291,6 +1291,7 @@ export async function redeemFirestoreQrToken(params: {
       typingUid: '',
       typingName: '',
       typingExpiresAtMs: 0,
+      pinnedMessageIds: [],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1375,6 +1376,7 @@ export async function createFirestoreGroupConversation(params: {
       typingUid: '',
       typingName: '',
       typingExpiresAtMs: 0,
+      pinnedMessageIds: [],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -3877,6 +3879,7 @@ export async function saveContactAndStartDirectChat(params: {
       typingUid: '',
       typingName: '',
       typingExpiresAtMs: 0,
+      pinnedMessageIds: [],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

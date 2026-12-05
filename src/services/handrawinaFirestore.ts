@@ -2676,7 +2676,7 @@ export async function deleteFirestoreMessageForEveryone(params: {
   const messagePath = `conversations/${safeConversationId}/messages/${safeMessageId}`;
   let snapshot;
   try {
-    snapshot = await getDoc(messageRef);
+    snapshot = await getDocFromServer(messageRef);
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, messagePath);
   }
@@ -2709,7 +2709,7 @@ export async function deleteFirestoreMessageForEveryone(params: {
   );
   let chunkSnapshot;
   try {
-    chunkSnapshot = await getDocs(chunksRef);
+    chunkSnapshot = await getDocsFromServer(chunksRef);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `${messagePath}/attachmentChunks`);
   }
@@ -2719,57 +2719,64 @@ export async function deleteFirestoreMessageForEveryone(params: {
 
   const conversationRef = doc(db, 'conversations', safeConversationId);
   try {
-    const firstBatch = writeBatch(db);
-    let operationCount = 0;
+    let pinnedMessageIds: string[] = [];
     if (!alreadyDeleted) {
-      const conversationSnapshot = await getDoc(conversationRef);
-      const pinnedMessageIds = Array.isArray(conversationSnapshot.data()?.pinnedMessageIds)
+      const conversationSnapshot = await getDocFromServer(conversationRef);
+      pinnedMessageIds = Array.isArray(conversationSnapshot.data()?.pinnedMessageIds)
         ? (conversationSnapshot.data()?.pinnedMessageIds as unknown[]).filter(
             (id): id is string => typeof id === 'string'
           )
         : [];
-      if (pinnedMessageIds.includes(safeMessageId)) {
-        firstBatch.update(conversationRef, {
-          pinnedMessageIds: pinnedMessageIds.filter((id) => id !== safeMessageId),
-          updatedAt: serverTimestamp(),
-        });
-        operationCount += 1;
-      }
-      firstBatch.update(messageRef, {
-        deletedForEveryone: true,
-        plaintext: '',
-        ciphertextBase64: '',
-        cipherIvBase64: '',
-        cipherAad: '',
-        keyEnvelopes: [],
-        mediaLabel: '',
-        mediaSizeKb: 0,
-        voiceDurationSec: 0,
-        updatedAt: serverTimestamp(),
-      });
-      operationCount += 1;
     }
 
     const firstChunkPage = chunkSnapshot.docs.slice(0, ATTACHMENT_CHUNK_BATCH_SIZE);
-    firstChunkPage.forEach((chunk) => firstBatch.delete(chunk.ref));
-    operationCount += firstChunkPage.length;
-    if (operationCount > 0) await firstBatch.commit();
-
-    for (let offset = firstChunkPage.length; offset < chunkSnapshot.docs.length; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
-      const chunkBatch = writeBatch(db);
-      chunkSnapshot.docs
-        .slice(offset, offset + ATTACHMENT_CHUNK_BATCH_SIZE)
-        .forEach((chunk) => chunkBatch.delete(chunk.ref));
-      await chunkBatch.commit();
+    if (!alreadyDeleted || firstChunkPage.length > 0) {
+      await commitFirestoreBatchWithRetry(() => {
+        const firstBatch = writeBatch(db);
+        if (!alreadyDeleted) {
+          if (pinnedMessageIds.includes(safeMessageId)) {
+            firstBatch.update(conversationRef, {
+              pinnedMessageIds: pinnedMessageIds.filter((id) => id !== safeMessageId),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          firstBatch.update(messageRef, {
+            deletedForEveryone: true,
+            plaintext: '',
+            ciphertextBase64: '',
+            cipherIvBase64: '',
+            cipherAad: '',
+            keyEnvelopes: [],
+            mediaLabel: '',
+            mediaSizeKb: 0,
+            voiceDurationSec: 0,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        firstChunkPage.forEach((chunk) => firstBatch.delete(chunk.ref));
+        return firstBatch;
+      });
     }
 
-    const leftoverChunks = await getDocs(chunksRef);
+    for (let offset = firstChunkPage.length; offset < chunkSnapshot.docs.length; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
+      await commitFirestoreBatchWithRetry(() => {
+        const chunkBatch = writeBatch(db);
+        chunkSnapshot.docs
+          .slice(offset, offset + ATTACHMENT_CHUNK_BATCH_SIZE)
+          .forEach((chunk) => chunkBatch.delete(chunk.ref));
+        return chunkBatch;
+      });
+    }
+
+    const leftoverChunks = await getDocsFromServer(chunksRef);
     for (let offset = 0; offset < leftoverChunks.docs.length; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
-      const chunkBatch = writeBatch(db);
-      leftoverChunks.docs
-        .slice(offset, offset + ATTACHMENT_CHUNK_BATCH_SIZE)
-        .forEach((chunk) => chunkBatch.delete(chunk.ref));
-      await chunkBatch.commit();
+      await commitFirestoreBatchWithRetry(() => {
+        const chunkBatch = writeBatch(db);
+        leftoverChunks.docs
+          .slice(offset, offset + ATTACHMENT_CHUNK_BATCH_SIZE)
+          .forEach((chunk) => chunkBatch.delete(chunk.ref));
+        return chunkBatch;
+      });
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, messagePath);

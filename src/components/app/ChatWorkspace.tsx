@@ -76,6 +76,7 @@ const WhatsAppContactModal = lazy(() =>
 import {
   filterConversations,
   formatDuration,
+  formatFileSize,
   formatIdr,
   getTotalUnreadCount,
   type ChatFilterKind,
@@ -2820,8 +2821,7 @@ export function ChatWorkspace({
                           <div className="min-w-0 flex-1">
                             <div className="text-sm break-all">{msg.mediaAttachment.fileName}</div>
                             <div className="text-[11px] text-slate-300">
-                              {Math.max(1, Math.round(msg.mediaAttachment.sizeBytes / 1024))} KB ·
-                              terenkripsi
+                              {formatFileSize(msg.mediaAttachment.sizeBytes)} · terenkripsi
                             </div>
                             {msg.attachmentUploadState === 'uploading' && (
                               <div className="mt-1 text-[11px] text-amber-200" role="status">
@@ -3192,7 +3192,7 @@ export function ChatWorkspace({
                       uploading: 'Mengirim',
                       complete: 'Selesai',
                     } as const)[sendingAttachment.phase]} berkas {sendingAttachment.index}/{sendingAttachment.total}: {sendingAttachment.name} (
-                    {(sendingAttachment.sizeBytes / (1024 * 1024)).toFixed(1)} MiB)
+                    {formatFileSize(sendingAttachment.sizeBytes)})
                     {sendingAttachment.phase === 'uploading' && sendingAttachment.progressPercent !== null
                       ? ` · ${sendingAttachment.progressPercent}%`
                       : '…'}
@@ -3506,9 +3506,7 @@ export function ChatWorkspace({
                   const contentType = attachment.contentType.toLowerCase();
                   const isImage = PREVIEWABLE_IMAGE_MIME_TYPES.includes(contentType);
                   const isVideo = PREVIEWABLE_VIDEO_MIME_TYPES.includes(contentType);
-                  const sizeLabel = attachment.sizeBytes >= 1024 * 1024
-                    ? `${(attachment.sizeBytes / (1024 * 1024)).toFixed(1)} MiB`
-                    : `${Math.max(1, Math.round(attachment.sizeBytes / 1024))} KB`;
+                  const sizeLabel = formatFileSize(attachment.sizeBytes);
 
                   return (
                     <article key={message.id} className="rounded-xl border border-white/10 bg-white/[0.035] p-3 sm:p-4">

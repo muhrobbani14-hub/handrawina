@@ -66,3 +66,12 @@ export function formatDuration(seconds: number): string {
   const secs = safe % 60;
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
+
+/** Formats file sizes with binary units for chat attachments and transfer progress. */
+export function formatFileSize(bytes: number): string {
+  const safeBytes = Number.isFinite(bytes) ? Math.max(0, bytes) : 0;
+  if (safeBytes < 1024) return `${Math.round(safeBytes)} B`;
+  if (safeBytes < 1024 ** 2) return `${Math.max(1, Math.round(safeBytes / 1024))} KB`;
+  if (safeBytes < 1024 ** 3) return `${(safeBytes / (1024 ** 2)).toFixed(1)} MiB`;
+  return `${(safeBytes / (1024 ** 3)).toFixed(2)} GiB`;
+}

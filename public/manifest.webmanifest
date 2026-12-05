@@ -6,6 +6,15 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "description": "Pesan dan panggilan pribadi bersama orang terdekat.",
   "background_color": "#09090B",
-  "theme_color": "#0B1730"
+  "theme_color": "#0B1730",
+  "icons": [
+    {
+      "src": "/assets/aistudio/sunflower-7464119_1280_af08ffd1.png",
+      "sizes": "1280x1280",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
 }

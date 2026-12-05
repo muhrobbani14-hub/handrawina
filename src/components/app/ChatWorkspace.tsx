@@ -543,6 +543,8 @@ export function ChatWorkspace({
   const [unsavedDismissedFor, setUnsavedDismissedFor] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const retryAttachmentInputRef = useRef<HTMLInputElement | null>(null);
+  const retryAttachmentMessageIdRef = useRef<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const isNearMessageFeedBottomRef = useRef(true);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -1652,6 +1654,105 @@ export function ChatWorkspace({
     const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = '';
     void handleAttachFiles(files);
+  };
+
+  const handleRequestAttachmentRetry = (message: ChatMessage) => {
+    if (
+      sending ||
+      message.senderId !== account.accountId ||
+      message.attachmentUploadState !== 'failed' ||
+      !message.mediaAttachment
+    ) {
+      return;
+    }
+    retryAttachmentMessageIdRef.current = message.id;
+    if (retryAttachmentInputRef.current) {
+      retryAttachmentInputRef.current.value = '';
+      retryAttachmentInputRef.current.accept = message.kind === 'voice' ? 'audio/*' : '';
+    }
+    retryAttachmentInputRef.current?.click();
+  };
+
+  const handleRetryAttachmentFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0] ?? null;
+    const messageId = retryAttachmentMessageIdRef.current;
+    event.currentTarget.value = '';
+    retryAttachmentMessageIdRef.current = null;
+    if (!file || !messageId || !activeConv) return;
+    const message = activeMessages.find((item) => item.id === messageId);
+    if (!message || message.conversationId !== activeConv.id) {
+      setAttachmentError('Pesan gagal tidak lagi tersedia di obrolan ini.');
+      return;
+    }
+    if (message.senderId !== account.accountId || message.attachmentUploadState !== 'failed') return;
+    if (message.expiresAtMs && message.expiresAtMs <= Date.now()) {
+      setAttachmentError('Masa berlaku pesan sudah habis; lampiran tidak dapat dikirim ulang.');
+      return;
+    }
+    if (message.kind === 'voice' && !file.type.toLowerCase().startsWith('audio/')) {
+      setAttachmentError('Pilih berkas audio untuk mencoba ulang pesan suara.');
+      return;
+    }
+    if (file.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
+      setAttachmentError(`Berkas melebihi batas ${MAX_CHAT_ATTACHMENT_SIZE_MIB} MiB.`);
+      return;
+    }
+    if (activePeerBlocked) {
+      setChatActionError('Kontak ini diblokir. Buka blokir dulu untuk mengirim lampiran.');
+      return;
+    }
+
+    setSending(true);
+    setAttachmentError(null);
+    setSendingAttachment({
+      name: file.name,
+      sizeBytes: file.size,
+      index: 1,
+      total: 1,
+      conversationId: activeConv.id,
+      phase: 'preparing',
+      progressPercent: null,
+    });
+    void onSendMessage({
+      conversationId: activeConv.id,
+      plaintext: message.plaintext,
+      clientMessageId: message.id,
+      kind: message.kind === 'voice' ? 'voice' : 'media',
+      voiceDurationSec: message.voiceDurationSec,
+      mediaLabel: file.name,
+      mediaSizeKb: Math.max(1, Math.round(file.size / 1024)),
+      attachment: file,
+      ...(message.replyTo ? { replyTo: message.replyTo } : {}),
+      onAttachmentProgress: (phase, progress) => {
+        setSendingAttachment((current) =>
+          current?.conversationId === activeConv.id && current.index === 1
+            ? {
+                ...current,
+                phase,
+                progressPercent: progress && progress.totalBytes > 0
+                  ? Math.min(100, Math.round((progress.uploadedBytes / progress.totalBytes) * 100))
+                  : null,
+              }
+            : current
+        );
+      },
+    }).then(() => {
+      setFailedAttachmentRetries((current) => current.filter((item) => item.messageId !== message.id));
+    }).catch((error: unknown) => {
+      console.error('Failed to retry encrypted chat attachment from message:', error);
+      setFailedAttachmentRetries((current) => current.some((item) => item.messageId === message.id)
+        ? current
+        : [...current, {
+            file,
+            messageId: message.id,
+            conversationId: message.conversationId,
+            ...(message.replyTo ? { replyTo: message.replyTo } : {}),
+          }]);
+      setAttachmentError(error instanceof Error ? error.message : 'Lampiran gagal dikirim ulang.');
+    }).finally(() => {
+      setSending(false);
+      setSendingAttachment(null);
+    });
   };
 
   const handleThreadDragOver = (event: React.DragEvent<HTMLElement>) => {
@@ -2818,6 +2919,21 @@ export function ChatWorkspace({
                             message={msg}
                             onDownloadAttachment={onDownloadAttachment}
                           />
+                          {msg.attachmentUploadState === 'failed' && (
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-red-300" role="status">
+                              <span>Pengiriman pesan suara gagal.</span>
+                              {isSelf && (
+                                <button
+                                  type="button"
+                                  disabled={sending}
+                                  onClick={() => handleRequestAttachmentRetry(msg)}
+                                  className="rounded-md border border-red-300/25 px-2 py-1 text-red-100 hover:bg-red-300/10 disabled:opacity-50"
+                                >
+                                  Pilih audio dan coba lagi
+                                </button>
+                              )}
+                            </div>
+                          )}
                           {msg.plaintext.trim() && (
                             <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
                               {msg.plaintext}
@@ -2845,8 +2961,18 @@ export function ChatWorkspace({
                               </div>
                             )}
                             {msg.attachmentUploadState === 'failed' && (
-                              <div className="mt-1 text-[11px] text-red-300" role="status">
-                                Pengiriman gagal. Minta pengirim mencoba lagi.
+                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-red-300" role="status">
+                                <span>Pengiriman gagal.{!isSelf ? ' Minta pengirim mencoba lagi.' : ''}</span>
+                                {isSelf && (
+                                  <button
+                                    type="button"
+                                    disabled={sending}
+                                    onClick={() => handleRequestAttachmentRetry(msg)}
+                                    className="rounded-md border border-red-300/25 px-2 py-1 text-red-100 hover:bg-red-300/10 disabled:opacity-50"
+                                  >
+                                    Pilih berkas dan coba lagi
+                                  </button>
+                                )}
                               </div>
                             )}
                           </div>
@@ -3185,6 +3311,14 @@ export function ChatWorkspace({
                 disabled={sending}
                 className="hidden"
                 aria-label="Unggah berkas media terenkripsi"
+              />
+              <input
+                ref={retryAttachmentInputRef}
+                type="file"
+                onChange={handleRetryAttachmentFileChange}
+                disabled={sending}
+                className="hidden"
+                aria-label="Pilih ulang lampiran yang gagal dikirim"
               />
               {attachmentError && (
                 <p role="alert" className="mb-2 text-xs text-red-300">

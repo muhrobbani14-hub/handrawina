@@ -741,35 +741,9 @@ service cloud.firestore {
 
     function isValidLiveKitCallKeyEnvelope(envelope) {
         return isValidLiveKitCallKeyEnvelopeHeader(envelope)
+          && envelope.keyEnvelopes.size() == 2
           && isValidWrappedCallKey(envelope.keyEnvelopes[0])
-          && (
-            envelope.keyEnvelopes.size() < 2
-            || isValidWrappedCallKey(envelope.keyEnvelopes[1])
-          )
-          && (
-            envelope.keyEnvelopes.size() < 3
-            || isValidWrappedCallKey(envelope.keyEnvelopes[2])
-          )
-          && (
-            envelope.keyEnvelopes.size() < 4
-            || isValidWrappedCallKey(envelope.keyEnvelopes[3])
-          )
-          && (
-            envelope.keyEnvelopes.size() < 5
-            || isValidWrappedCallKey(envelope.keyEnvelopes[4])
-          )
-          && (
-            envelope.keyEnvelopes.size() < 6
-            || isValidWrappedCallKey(envelope.keyEnvelopes[5])
-          )
-          && (
-            envelope.keyEnvelopes.size() < 7
-            || isValidWrappedCallKey(envelope.keyEnvelopes[6])
-          )
-          && (
-            envelope.keyEnvelopes.size() < 8
-            || isValidWrappedCallKey(envelope.keyEnvelopes[7])
-          );
+          && isValidWrappedCallKey(envelope.keyEnvelopes[1]);
     }
 
     function isValidGroupCallWrappedKey(envelope, recipientUid) {

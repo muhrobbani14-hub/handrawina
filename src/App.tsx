@@ -697,6 +697,22 @@ export default function App() {
             setWebrtcStatus('Tersambung kembali · LiveKit E2EE aktif');
           }
         });
+        connection.room.on(RoomEvent.ConnectionQualityChanged, (quality, participant) => {
+          if (
+            activeCallRef.current?.roomCode !== call.roomCode ||
+            participant.identity !== connection.room.localParticipant.identity
+          ) {
+            return;
+          }
+          const qualityLabel: Record<string, string> = {
+            excellent: 'Jaringan sangat baik',
+            good: 'Jaringan baik',
+            poor: 'Jaringan lemah',
+            lost: 'Koneksi hilang · mencoba pulih',
+          };
+          const label = qualityLabel[String(quality)];
+          if (label) setWebrtcStatus(`${label} · LiveKit E2EE aktif`);
+        });
         connection.room.on(RoomEvent.Disconnected, () => {
           if (!intentionalDirectDisconnectRef.current) {
             handleCallFailure('Koneksi LiveKit terputus. Panggilan dihentikan.');

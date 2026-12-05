@@ -653,6 +653,17 @@ export function LiveKitGroupCallPanel({
       room.on(RoomEvent.Reconnected, () => {
         if (!leavingRef.current) setMeetingState('Tersambung kembali');
       });
+      room.on(RoomEvent.ConnectionQualityChanged, (quality, participant) => {
+        if (leavingRef.current || participant.identity !== room.localParticipant.identity) return;
+        const qualityLabel: Record<string, string> = {
+          excellent: 'Jaringan sangat baik',
+          good: 'Jaringan baik',
+          poor: 'Jaringan lemah',
+          lost: 'Koneksi hilang · mencoba pulih',
+        };
+        const label = qualityLabel[String(quality)];
+        if (label) setMeetingState(label);
+      });
       room.on(RoomEvent.Disconnected, () => {
         if (!leavingRef.current) {
           void finishCurrentCall(false).catch((error) => {

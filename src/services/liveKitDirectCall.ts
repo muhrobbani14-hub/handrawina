@@ -264,6 +264,11 @@ export async function connectLiveKitDirectCall(
         error instanceof Error ? error.message : 'Gagal memulai panggilan LiveKit E2EE.';
       throw new Error(`${primaryMessage} ${cleanupMessage}`);
     }
+    if (failureStage === 'create_call_room' && getErrorCode(error) === 'permission-denied') {
+      throw new Error(
+        'Panggilan ditolak oleh aturan keamanan. Pastikan kamu dan kontak tidak saling memblokir, lalu muat ulang aplikasi dan coba lagi.'
+      );
+    }
     throw error;
   }
 }

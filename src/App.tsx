@@ -435,6 +435,11 @@ export default function App() {
         window.setTimeout(() => setCloudBannerNotice(null), 8000);
         return;
       }
+      if (cloud.blockedUserIds.includes(peerUid)) {
+        setCloudBannerNotice('Buka blokir kontak ini sebelum memulai panggilan.');
+        window.setTimeout(() => setCloudBannerNotice(null), 8000);
+        return;
+      }
 
       failedRoomRef.current = null;
       connectedAtRef.current = null;
@@ -453,6 +458,7 @@ export default function App() {
     },
     [
       cloud.getPeerUidForConversation,
+      cloud.blockedUserIds,
       cloud.identityKeyLinked,
       effectiveSnapshot?.account.displayName,
       groupCallActive,

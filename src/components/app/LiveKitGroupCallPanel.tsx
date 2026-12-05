@@ -647,6 +647,12 @@ export function LiveKitGroupCallPanel({
           return remaining;
         });
       });
+      room.on(RoomEvent.Reconnecting, () => {
+        if (!leavingRef.current) setMeetingState('Jaringan terputus · mencoba menyambung ulang...');
+      });
+      room.on(RoomEvent.Reconnected, () => {
+        if (!leavingRef.current) setMeetingState('Tersambung kembali');
+      });
       room.on(RoomEvent.Disconnected, () => {
         if (!leavingRef.current) {
           void finishCurrentCall(false).catch((error) => {

@@ -687,6 +687,16 @@ export default function App() {
         directCallRoomCreatedRef.current = call.roomCode;
         intentionalDirectDisconnectRef.current = false;
         const { RoomEvent } = await import('livekit-client');
+        connection.room.on(RoomEvent.Reconnecting, () => {
+          if (activeCallRef.current?.roomCode === call.roomCode) {
+            setWebrtcStatus('Jaringan terputus sementara · mencoba menyambung ulang...');
+          }
+        });
+        connection.room.on(RoomEvent.Reconnected, () => {
+          if (activeCallRef.current?.roomCode === call.roomCode) {
+            setWebrtcStatus('Tersambung kembali · LiveKit E2EE aktif');
+          }
+        });
         connection.room.on(RoomEvent.Disconnected, () => {
           if (!intentionalDirectDisconnectRef.current) {
             handleCallFailure('Koneksi LiveKit terputus. Panggilan dihentikan.');

@@ -419,6 +419,67 @@ test('Firestore Rules allow phone-authenticated group calls with the maximum par
   );
 });
 
+test('Firestore Rules allow phone-authenticated direct calls from a direct conversation', async (t) => {
+  const environment = await initializeTestEnvironment({
+    projectId,
+    firestore: {
+      rules: readFileSync('firestore.rules', 'utf8'),
+    },
+  });
+  t.after(() => environment.cleanup());
+
+  const hostUid = 'phone_direct_host_uid';
+  const peerUid = 'phone_direct_peer_uid';
+  const conversationId = `dm_${hostUid}_${peerUid}`;
+  const roomCode = 'HND-VID-PHONE123';
+  const hostDb = environment
+    .authenticatedContext(hostUid, {
+      email: '6281328567263@phone.handrawina.app',
+      email_verified: false,
+    })
+    .firestore();
+  const [hostPublicKeyJwk, peerPublicKeyJwk] = await Promise.all([
+    createPublicKeyJwk(),
+    createPublicKeyJwk(),
+  ]);
+  const envelope = (
+    await createLiveKitCallKeyEnvelope(roomCode, [
+      { uid: hostUid, publicKeyJwk: hostPublicKeyJwk },
+      { uid: peerUid, publicKeyJwk: peerPublicKeyJwk },
+    ])
+  ).envelope;
+
+  await environment.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), 'conversations', conversationId), {
+      kind: 'direct',
+      participantIds: [hostUid, peerUid],
+    });
+  });
+
+  await assertSucceeds(
+    setDoc(doc(hostDb, 'callRooms', roomCode), {
+      roomCode,
+      mode: 'audio',
+      status: 'ringing',
+      conversationId,
+      hostUid,
+      hostName: 'Phone user',
+      calleeUid: '',
+      calleeName: '',
+      participantIds: [hostUid, peerUid],
+      offerSdp: '',
+      offerType: '',
+      answerSdp: '',
+      answerType: '',
+      protectIpViaTurn: false,
+      liveKitRoomName: '',
+      e2eeKeyEnvelope: envelope,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+});
+
 test('Firestore Rules allow monotonic delivery and read receipts on legacy messages', async (t) => {
   const environment = await initializeTestEnvironment({
     projectId,

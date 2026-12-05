@@ -1294,6 +1294,74 @@ export async function createFirestoreGroupConversation(params: {
   return convId;
 }
 
+export async function updateFirestoreGroupMember(params: {
+  actorUid: string;
+  memberUid: string;
+  conversation: FirestoreConversationRecord;
+  identityKey: PersistentIdentityKey;
+  action: 'add' | 'remove';
+}): Promise<void> {
+  const actorUid = sanitizeFirestoreId(params.actorUid, 'user');
+  const memberUid = sanitizeFirestoreId(params.memberUid, 'user');
+  const conversation = params.conversation;
+  if (conversation.kind !== 'group' || conversation.creatorUid !== actorUid) {
+    throw new Error('Hanya pembuat grup yang dapat mengelola anggota.');
+  }
+  if (!memberUid || memberUid === actorUid) {
+    throw new Error('Anggota grup yang dipilih tidak valid.');
+  }
+
+  const currentUids = [...conversation.participantIds];
+  let nextUids: string[];
+  if (params.action === 'add') {
+    if (currentUids.includes(memberUid)) throw new Error('Kontak ini sudah menjadi anggota grup.');
+    if (currentUids.length >= BLUEPRINT_LIMITS.maxParticipants) {
+      throw new Error(`Grup sudah mencapai batas ${BLUEPRINT_LIMITS.maxParticipants} anggota.`);
+    }
+    nextUids = [...currentUids, memberUid];
+    await loadE2eeRecipients({
+      recipientUids: nextUids,
+      ownerUid: actorUid,
+      identityKey: params.identityKey,
+      conversation,
+    });
+  } else {
+    if (!currentUids.includes(memberUid)) throw new Error('Kontak ini bukan anggota grup.');
+    nextUids = currentUids.filter((uid) => uid !== memberUid);
+    if (nextUids.length < 1 || !nextUids.includes(actorUid)) {
+      throw new Error('Pembuat grup harus tetap menjadi anggota.');
+    }
+  }
+
+  const conversationRef = doc(db, 'conversations', sanitizeFirestoreId(conversation.id, 'conv'));
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(conversationRef);
+    if (!snapshot.exists()) throw new Error('Grup sudah tidak tersedia.');
+    const latest = snapshot.data();
+    const latestUids = Array.isArray(latest.participantIds)
+      ? latest.participantIds.filter((uid): uid is string => typeof uid === 'string')
+      : [];
+    if (
+      latest.kind !== 'group' ||
+      latest.creatorUid !== actorUid ||
+      JSON.stringify(latestUids) !== JSON.stringify(currentUids)
+    ) {
+      throw new Error('Daftar anggota berubah. Muat ulang grup lalu coba lagi.');
+    }
+    if (params.action === 'add' && latestUids.includes(memberUid)) {
+      throw new Error('Kontak ini sudah ditambahkan ke grup.');
+    }
+    if (params.action === 'remove' && !latestUids.includes(memberUid)) {
+      throw new Error('Kontak ini sudah bukan anggota grup.');
+    }
+
+    transaction.update(conversationRef, {
+      participantIds: nextUids,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
 /**
  * Encrypts the complete message payload for each participant before writing it to Firestore.
  */

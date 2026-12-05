@@ -181,13 +181,16 @@ export function mapConversationDocToUi(
   const isDirect = doc.kind === 'direct';
   return {
     id: doc.id,
+    creatorUid: doc.creatorUid,
     participantIds: doc.participantIds,
     name: isDirect ? peer.peerName : doc.name,
     handle: isDirect
       ? peer.peerUid
         ? `E2EE Terverifikasi · ${peer.peerFingerprint.slice(0, 8).toUpperCase()}`
         : doc.handle
-      : doc.handle,
+      : doc.kind === 'group'
+        ? `Grup Terenkripsi · ${doc.participantIds.length} anggota`
+        : doc.handle,
     kind: doc.kind,
     initials: isDirect ? peer.peerInitials : doc.initials,
     unreadCount,

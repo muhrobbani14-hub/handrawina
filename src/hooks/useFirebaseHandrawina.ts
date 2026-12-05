@@ -72,6 +72,7 @@ import {
   subscribeUserDevices,
   subscribeUserStatuses,
   updateFirestoreTyping,
+  updateFirestoreGroupMember,
   updateUserDirectoryVisibility,
   updateUserPrivateSettings,
   type PersistentIdentityKey,
@@ -217,6 +218,7 @@ export interface FirebaseHandrawinaState {
     kind: ConversationKind;
     memberUids?: string[];
   }) => Promise<string | null>;
+  manageGroupMember: (conversationId: string, memberUid: string, action: 'add' | 'remove') => Promise<void>;
   setTyping: (conversationId: string, isTyping: boolean) => void;
   markConversationRead: (conversationId: string) => void;
   createStatus: (params: {
@@ -1138,6 +1140,24 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     [firebaseUser, identityKey, displayName]
   );
 
+  const manageGroupMember = useCallback(
+    async (conversationId: string, memberUid: string, action: 'add' | 'remove') => {
+      if (!firebaseUser || !identityKey) {
+        throw new Error('Masuk akun dan pastikan kunci E2EE siap sebelum mengelola anggota grup.');
+      }
+      const conversation = rawConversations.find((item) => item.id === conversationId);
+      if (!conversation) throw new Error('Grup tidak ditemukan.');
+      await updateFirestoreGroupMember({
+        actorUid: firebaseUser.uid,
+        memberUid,
+        conversation,
+        identityKey,
+        action,
+      });
+    },
+    [firebaseUser, identityKey, rawConversations]
+  );
+
   const setTyping = useCallback(
     (conversationId: string, isTyping: boolean) => {
       if (!firebaseUser || !settings.typingIndicatorsEnabled) return;
@@ -1367,6 +1387,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     setConversationPreference,
     setConversationPinnedMessages,
     createConversation,
+    manageGroupMember,
     setTyping,
     markConversationRead,
     createStatus,

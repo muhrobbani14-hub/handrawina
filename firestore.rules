@@ -336,7 +336,7 @@ service cloud.firestore {
         && isNonEmptyStr(data.handle, 100)
         && isNonEmptyStr(data.initials, 4)
         && isValidId(data.creatorUid)
-        && isBoundedStringList(data.participantIds, 1, 10)
+        && isUniqueParticipantList(data.participantIds, 1, 10)
         && isValidId(data.userAUid)
         && isNonEmptyStr(data.userAName, 80)
         && isNonEmptyStr(data.userAInitials, 4)
@@ -360,6 +360,39 @@ service cloud.firestore {
         && (!('pinnedMessageIds' in data) || isBoundedStringList(data.pinnedMessageIds, 0, 3))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isUniqueParticipantList(ids, minCount, maxCount) {
+      return isBoundedStringList(ids, minCount, maxCount)
+        && ids.toSet().size() == ids.size();
+    }
+
+    function isGroupMemberAddition(existingData, incomingData, ownerUid) {
+      let oldIds = existingData.participantIds;
+      let newIds = incomingData.participantIds;
+      return existingData.kind == 'group'
+        && existingData.creatorUid == ownerUid
+        && ownerUid in oldIds
+        && isUniqueParticipantList(oldIds, 1, 10)
+        && isUniqueParticipantList(newIds, 2, 10)
+        && oldIds.size() < 10
+        && newIds.size() == oldIds.size() + 1
+        && newIds.toSet().hasAll(oldIds.toSet())
+        && isValidId(newIds[newIds.size() - 1])
+        && !(newIds[newIds.size() - 1] in oldIds)
+        && isSavedContact(ownerUid, newIds[newIds.size() - 1]);
+    }
+
+    function isGroupMemberRemoval(existingData, incomingData) {
+      let oldIds = existingData.participantIds;
+      let newIds = incomingData.participantIds;
+      return existingData.kind == 'group'
+        && existingData.creatorUid in oldIds
+        && isUniqueParticipantList(oldIds, 2, 10)
+        && isUniqueParticipantList(newIds, 1, 9)
+        && newIds.size() == oldIds.size() - 1
+        && oldIds.toSet().hasAll(newIds.toSet())
+        && existingData.creatorUid in newIds;
     }
 
     function conversationPinnedMessageIds(data) {
@@ -1490,6 +1523,17 @@ service cloud.firestore {
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['pinnedMessageIds', 'updatedAt'])
             && isValidConversationPinChange(convId, existing(), incoming())
+          )
+          ||
+          // Action 5: Group creator adds a saved contact or removes a non-creator member
+          (
+            existing().kind == 'group'
+            && existing().creatorUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'updatedAt'])
+            && (
+              isGroupMemberAddition(existing(), incoming(), request.auth.uid)
+              || isGroupMemberRemoval(existing(), incoming())
+            )
           )
         );
       allow delete: if false;

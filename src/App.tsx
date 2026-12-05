@@ -1321,6 +1321,7 @@ export default function App() {
                 : undefined
             }
             onCreateConversation={handleCreateConversation}
+            onManageGroupMember={cloud.manageGroupMember}
             onTypingChange={handleTypingChange}
             typingByConv={effectiveTypingByConv}
             mutedConversationIds={cloud.mutedConversationIds}

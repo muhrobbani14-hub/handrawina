@@ -34,6 +34,7 @@ import {
   Star,
   Trash2,
   UserPlus,
+  Users,
   Video,
   X,
 } from 'lucide-react';
@@ -123,6 +124,7 @@ interface ChatWorkspaceProps {
     participantCount?: number;
     memberUids?: string[];
   }) => Promise<void>;
+  onManageGroupMember: (conversationId: string, memberUid: string, action: 'add' | 'remove') => Promise<void>;
   onTypingChange: (conversationId: string, isTyping: boolean) => void;
   typingByConv: Record<string, string | null>;
   mutedConversationIds: string[];
@@ -307,6 +309,7 @@ export function ChatWorkspace({
   onDeleteMessageForEveryone,
   onEditMessage,
   onCreateConversation,
+  onManageGroupMember,
   onTypingChange,
   typingByConv,
   mutedConversationIds,
@@ -413,6 +416,10 @@ export function ChatWorkspace({
   // WhatsApp-style Contacts / New Chat / New Group modal
   const [showNewModal, setShowNewModal] = useState(false);
   const [newModalView, setNewModalView] = useState<ContactModalView>('list');
+  const [showGroupInfo, setShowGroupInfo] = useState(false);
+  const [selectedGroupContactUid, setSelectedGroupContactUid] = useState('');
+  const [groupMemberBusyUid, setGroupMemberBusyUid] = useState<string | null>(null);
+  const [groupMemberError, setGroupMemberError] = useState<string | null>(null);
 
   // Inline quick-save banner state for unsaved senders
   const [unsavedNameDraft, setUnsavedNameDraft] = useState('');
@@ -2178,6 +2185,18 @@ export function ChatWorkspace({
                   <>
                     <button
                       type="button"
+                      onClick={() => {
+                        setGroupMemberError(null);
+                        setShowGroupInfo(true);
+                      }}
+                      aria-label={`Info dan anggota grup ${activeConv.name}`}
+                      title="Info dan anggota grup"
+                      className="p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
+                    >
+                      <Users className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => onStartCall(activeConv, 'audio')}
                       aria-label={`Mulai panggilan suara grup ${activeConv.name}`}
                       title="Panggilan suara grup"
@@ -3371,6 +3390,136 @@ export function ChatWorkspace({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {showGroupInfo && activeConv?.kind === 'group' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Info grup ${activeConv.name}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        >
+          <section className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-[#FDBA74]/25 bg-[#0B1D3A] text-stone-100 shadow-2xl">
+            <header className="flex items-start justify-between gap-3 border-b border-white/10 p-5">
+              <div className="min-w-0">
+                <h2 className="truncate text-lg font-semibold">{activeConv.name}</h2>
+                <p className="mt-1 text-xs text-slate-300">
+                  {activeConv.participantIds?.length ?? activeConv.participantCount} anggota · maksimal 10
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowGroupInfo(false)}
+                aria-label="Tutup info grup"
+                className="rounded-full p-2 text-slate-300 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </header>
+
+            <div className="min-h-0 space-y-4 overflow-y-auto p-5">
+              {groupMemberError && (
+                <p role="alert" className="rounded-lg border border-red-400/30 bg-red-950/50 p-3 text-xs text-red-200">
+                  {groupMemberError}
+                </p>
+              )}
+              <div>
+                <h3 className="mb-2 text-sm font-semibold">Anggota</h3>
+                <ul className="space-y-2">
+                  {(activeConv.participantIds ?? []).map((uid) => {
+                    const contact = contacts.find((item) => item.contactUid === uid);
+                    const isCreator = uid === activeConv.creatorUid;
+                    const isSelf = uid === account.accountId;
+                    const displayName = isSelf
+                      ? 'Anda'
+                      : contact?.contactName || contact?.profileName || `Pengguna ${uid.slice(0, 8)}`;
+                    return (
+                      <li key={uid} className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/15 p-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#3B2318] text-xs font-semibold text-[#FFEDD5]">
+                          {contact?.initials || displayName.slice(0, 2).toUpperCase()}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">{displayName}</span>
+                          <span className="block text-[11px] text-slate-400">
+                            {isCreator ? 'Pembuat grup' : isSelf ? 'Anggota' : 'Anggota'}
+                          </span>
+                        </span>
+                        {account.accountId === activeConv.creatorUid && !isCreator && !isSelf && (
+                          <button
+                            type="button"
+                            disabled={groupMemberBusyUid !== null}
+                            onClick={() => {
+                              if (!window.confirm(`Keluarkan ${displayName} dari grup? Pesan baru tidak akan bisa mereka baca.`)) return;
+                              setGroupMemberError(null);
+                              setGroupMemberBusyUid(uid);
+                              void onManageGroupMember(activeConv.id, uid, 'remove')
+                                .catch((error: unknown) => setGroupMemberError(error instanceof Error ? error.message : 'Anggota gagal dikeluarkan.'))
+                                .finally(() => setGroupMemberBusyUid(null));
+                            }}
+                            className="rounded-lg px-3 py-2 text-xs font-medium text-red-200 hover:bg-red-500/15 disabled:opacity-50"
+                          >
+                            {groupMemberBusyUid === uid ? 'Memproses…' : 'Keluarkan'}
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+
+              {account.accountId === activeConv.creatorUid && (
+                <div className="border-t border-white/10 pt-4">
+                  <h3 className="mb-2 text-sm font-semibold">Tambah anggota</h3>
+                  <p className="mb-3 text-xs leading-relaxed text-slate-300">
+                    Pilih dari kontak tersimpan. Kontak baru hanya menerima pesan setelah mereka ditambahkan; riwayat lama tetap terlindungi E2EE.
+                  </p>
+                  {(activeConv.participantIds?.length ?? activeConv.participantCount) >= 10 ? (
+                    <p className="rounded-lg bg-amber-300/10 p-3 text-xs text-amber-100">Grup sudah mencapai batas 10 anggota.</p>
+                  ) : contacts.filter((item) => !(activeConv.participantIds ?? []).includes(item.contactUid)).length === 0 ? (
+                    <p className="rounded-lg bg-white/5 p-3 text-xs text-slate-300">Tidak ada kontak tersimpan lain untuk ditambahkan.</p>
+                  ) : (
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <select
+                        value={selectedGroupContactUid}
+                        onChange={(event) => setSelectedGroupContactUid(event.target.value)}
+                        disabled={groupMemberBusyUid !== null}
+                        className="min-h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#071329] px-3 text-sm text-white"
+                        aria-label="Pilih kontak untuk ditambahkan ke grup"
+                      >
+                        <option value="">Pilih kontak…</option>
+                        {contacts.filter((item) => !(activeConv.participantIds ?? []).includes(item.contactUid)).map((contact) => (
+                          <option key={contact.contactUid} value={contact.contactUid}>
+                            {contact.contactName || contact.profileName}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!selectedGroupContactUid || groupMemberBusyUid !== null}
+                        onClick={() => {
+                          const uid = selectedGroupContactUid;
+                          setGroupMemberError(null);
+                          setGroupMemberBusyUid(uid);
+                          void onManageGroupMember(activeConv.id, uid, 'add')
+                            .then(() => setSelectedGroupContactUid(''))
+                            .catch((error: unknown) => setGroupMemberError(error instanceof Error ? error.message : 'Kontak gagal ditambahkan.'))
+                            .finally(() => setGroupMemberBusyUid(null));
+                        }}
+                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-[#FDBA74] px-4 text-sm font-semibold text-[#071329] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        <UserPlus className="h-4 w-4" aria-hidden="true" />
+                        Tambahkan
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              <p className="text-[11px] leading-relaxed text-slate-400">
+                Saat anggota dikeluarkan, pesan yang sudah pernah diterima mungkin masih tersimpan di perangkatnya. Pesan baru hanya dienkripsi untuk anggota yang masih ada di grup.
+              </p>
+            </div>
+          </section>
         </div>
       )}
 

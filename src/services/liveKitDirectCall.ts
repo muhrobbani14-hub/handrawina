@@ -223,10 +223,9 @@ export async function connectLiveKitDirectCall(
         }
       },
       (error) => {
-        console.error('LiveKit direct call failed at stage:', {
-          stage: 'listen_call_room',
-          code: getErrorCode(error),
-        });
+        console.error(
+          `LiveKit direct call failed: stage=listen_call_room; code=${getErrorCode(error) ?? 'unknown'}; message=${getErrorMessage(error) ?? 'unknown'}`
+        );
         params.onE2eeFailure(`Gagal memantau status panggilan: ${error.message}`);
       }
     );
@@ -245,12 +244,9 @@ export async function connectLiveKitDirectCall(
     }
     return { room, unsubscribe };
   } catch (error) {
-    console.error('LiveKit direct call failed at stage:', {
-      stage: failureStage,
-      code: getErrorCode(error),
-      errorName: getErrorName(error),
-      errorMessage: getErrorMessage(error),
-    });
+    console.error(
+      `LiveKit direct call failed: stage=${failureStage}; code=${getErrorCode(error) ?? 'unknown'}; name=${getErrorName(error) ?? 'unknown'}; message=${getErrorMessage(error) ?? 'unknown'}`
+    );
     unsubscribe();
     let cleanupMessage = '';
     if (room) {

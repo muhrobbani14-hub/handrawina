@@ -1491,7 +1491,10 @@ export async function sendFirestoreEncryptedMessage(params: {
   mediaLabel?: string;
   mediaSizeKb?: number;
   attachment?: File;
-  onAttachmentProgress?: (phase: 'reading' | 'encrypting' | 'uploading' | 'complete') => void;
+  onAttachmentProgress?: (
+    phase: 'reading' | 'encrypting' | 'uploading' | 'complete',
+    progress?: { uploadedBytes: number; totalBytes: number }
+  ) => void;
   replyTo?: NonNullable<ChatMessage['replyTo']>;
   expiresInSec?: number;
   ratchetStep: number;
@@ -1687,11 +1690,14 @@ export async function sendFirestoreEncryptedMessage(params: {
   });
 
   try {
-    if (params.attachment) params.onAttachmentProgress?.('uploading');
     await batch.commit();
     if (params.attachment && mediaAttachment && mediaChunkCryptoContext) {
       if (pendingUploadData) await clearAttachmentChunkDocuments(messageRef);
       const attachmentAad = `${convId}:attachment:${messageId}:sender:${senderUid}:v1`;
+      params.onAttachmentProgress?.('uploading', {
+        uploadedBytes: 0,
+        totalBytes: params.attachment.size,
+      });
       for (let offset = 0; offset < mediaAttachment.chunkCount; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
         const chunkBatch = writeBatch(db);
         const pageEnd = Math.min(offset + ATTACHMENT_CHUNK_BATCH_SIZE, mediaAttachment.chunkCount);
@@ -1712,14 +1718,20 @@ export async function sendFirestoreEncryptedMessage(params: {
             { ciphertextBase64: bytesToBase64(ciphertextChunk) }
           );
         }
-        params.onAttachmentProgress?.('uploading');
         await chunkBatch.commit();
+        params.onAttachmentProgress?.('uploading', {
+          uploadedBytes: Math.min(pageEnd * ATTACHMENT_CHUNK_SIZE_BYTES, params.attachment.size),
+          totalBytes: params.attachment.size,
+        });
       }
       await updateDoc(messageRef, {
         attachmentUploadState: 'ready',
         updatedAt: serverTimestamp(),
       });
-      params.onAttachmentProgress?.('complete');
+      params.onAttachmentProgress?.('complete', {
+        uploadedBytes: params.attachment.size,
+        totalBytes: params.attachment.size,
+      });
     }
   } catch (error) {
     handleFirestoreError(error, pendingUploadData ? OperationType.UPDATE : OperationType.CREATE, `conversations/${convId}/messages/${messageId}`);

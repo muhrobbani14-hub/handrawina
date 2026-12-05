@@ -109,7 +109,10 @@ interface ChatWorkspaceProps {
     mediaLabel?: string;
     mediaSizeKb?: number;
     attachment?: File;
-    onAttachmentProgress?: (phase: 'reading' | 'encrypting' | 'uploading' | 'complete') => void;
+    onAttachmentProgress?: (
+      phase: 'reading' | 'encrypting' | 'uploading' | 'complete',
+      progress?: { uploadedBytes: number; totalBytes: number }
+    ) => void;
     product?: ChatMessage['product'];
     replyTo?: NonNullable<ChatMessage['replyTo']>;
   }) => Promise<void>;
@@ -376,6 +379,7 @@ export function ChatWorkspace({
     total: number;
     conversationId: string;
     phase: 'preparing' | 'reading' | 'encrypting' | 'uploading' | 'complete';
+    progressPercent: number | null;
   } | null>(null);
   const [failedAttachmentRetries, setFailedAttachmentRetries] = useState<FailedAttachmentRetry[]>([]);
   const [isDraggingAttachment, setIsDraggingAttachment] = useState(false);
@@ -1275,6 +1279,7 @@ export function ChatWorkspace({
           total: 1,
           conversationId,
           phase: 'preparing',
+          progressPercent: null,
         });
         void onSendMessage({
           conversationId,
@@ -1282,9 +1287,15 @@ export function ChatWorkspace({
           kind: 'voice',
           voiceDurationSec: duration,
           attachment: file,
-          onAttachmentProgress: (phase) => {
+          onAttachmentProgress: (phase, progress) => {
             if (componentMountedRef.current) {
-              setSendingAttachment((current) => current ? { ...current, phase } : current);
+              setSendingAttachment((current) => current ? {
+                ...current,
+                phase,
+                progressPercent: progress && progress.totalBytes > 0
+                  ? Math.min(100, Math.round((progress.uploadedBytes / progress.totalBytes) * 100))
+                  : null,
+              } : current);
             }
           },
           ...(replyingTo
@@ -1408,6 +1419,7 @@ export function ChatWorkspace({
           total: files.length,
           conversationId,
           phase: 'preparing',
+          progressPercent: null,
         });
         try {
           await onSendMessage({
@@ -1418,10 +1430,16 @@ export function ChatWorkspace({
             mediaLabel: file.name,
             mediaSizeKb: Math.max(1, Math.round(file.size / 1024)),
             attachment: file,
-            onAttachmentProgress: (phase) => {
+            onAttachmentProgress: (phase, progress) => {
               setSendingAttachment((current) =>
                 current?.conversationId === conversationId && current.index === index + 1
-                  ? { ...current, phase }
+                  ? {
+                      ...current,
+                      phase,
+                      progressPercent: progress && progress.totalBytes > 0
+                        ? Math.min(100, Math.round((progress.uploadedBytes / progress.totalBytes) * 100))
+                        : null,
+                    }
                   : current
               );
             },
@@ -1501,6 +1519,7 @@ export function ChatWorkspace({
           total: retryItems.length,
           conversationId: item.conversationId,
           phase: 'preparing',
+          progressPercent: null,
         });
         try {
           await onSendMessage({
@@ -1512,10 +1531,16 @@ export function ChatWorkspace({
             mediaSizeKb: Math.max(1, Math.round(item.file.size / 1024)),
             attachment: item.file,
             ...(item.replyTo ? { replyTo: item.replyTo } : {}),
-            onAttachmentProgress: (phase) => {
+            onAttachmentProgress: (phase, progress) => {
               setSendingAttachment((current) =>
                 current?.conversationId === item.conversationId && current.index === index + 1
-                  ? { ...current, phase }
+                  ? {
+                      ...current,
+                      phase,
+                      progressPercent: progress && progress.totalBytes > 0
+                        ? Math.min(100, Math.round((progress.uploadedBytes / progress.totalBytes) * 100))
+                        : null,
+                    }
                   : current
               );
             },
@@ -2914,8 +2939,26 @@ export function ChatWorkspace({
                       uploading: 'Mengirim',
                       complete: 'Selesai',
                     } as const)[sendingAttachment.phase]} berkas {sendingAttachment.index}/{sendingAttachment.total}: {sendingAttachment.name} (
-                    {(sendingAttachment.sizeBytes / (1024 * 1024)).toFixed(1)} MiB)…
+                    {(sendingAttachment.sizeBytes / (1024 * 1024)).toFixed(1)} MiB)
+                    {sendingAttachment.phase === 'uploading' && sendingAttachment.progressPercent !== null
+                      ? ` · ${sendingAttachment.progressPercent}%`
+                      : '…'}
                   </span>
+                </div>
+              )}
+              {sendingAttachment?.phase === 'uploading' && activeConv.id === sendingAttachment.conversationId && (
+                <div
+                  className="mb-2 h-1 overflow-hidden rounded-full bg-white/10"
+                  role="progressbar"
+                  aria-label={`Progres pengiriman ${sendingAttachment.name}`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={sendingAttachment.progressPercent ?? 0}
+                >
+                  <div
+                    className="h-full rounded-full bg-amber-300 transition-[width] duration-200"
+                    style={{ width: `${sendingAttachment.progressPercent ?? 0}%` }}
+                  />
                 </div>
               )}
               {editingMessage && (

@@ -1043,7 +1043,10 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       mediaLabel?: string;
       mediaSizeKb?: number;
       attachment?: File;
-      onAttachmentProgress?: (phase: 'reading' | 'encrypting' | 'uploading' | 'complete') => void;
+      onAttachmentProgress?: (
+        phase: 'reading' | 'encrypting' | 'uploading' | 'complete',
+        progress?: { uploadedBytes: number; totalBytes: number }
+      ) => void;
       replyTo?: NonNullable<ChatMessage['replyTo']>;
       expiresInSec?: number;
     }) => {

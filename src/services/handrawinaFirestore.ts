@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  getDocsFromServer,
   documentId,
   limit,
   onSnapshot,
@@ -171,7 +172,7 @@ async function clearAttachmentChunkDocuments(
   const chunksRef = collection(messageRef, 'attachmentChunks');
   let removedCount = 0;
   while (true) {
-    const page = await getDocs(
+    const page = await getDocsFromServer(
       query(chunksRef, orderBy(documentId()), limit(ATTACHMENT_CHUNK_BATCH_SIZE))
     );
     if (page.empty) return;
@@ -179,9 +180,11 @@ async function clearAttachmentChunkDocuments(
     if (removedCount > MAX_STORED_ATTACHMENT_CHUNK_COUNT) {
       throw new Error('Jumlah bagian lampiran tidak valid; lampiran lama tidak diubah.');
     }
-    const batch = writeBatch(db);
-    page.docs.forEach((chunk) => batch.delete(chunk.ref));
-    await batch.commit();
+    await commitFirestoreBatchWithRetry(() => {
+      const batch = writeBatch(db);
+      page.docs.forEach((chunk) => batch.delete(chunk.ref));
+      return batch;
+    });
   }
 }
 
@@ -1795,12 +1798,18 @@ export async function sendFirestoreEncryptedMessage(params: {
     }
   } catch (error) {
     if (params.attachment) {
-      await updateDoc(messageRef, {
-        attachmentUploadState: 'failed',
-        updatedAt: serverTimestamp(),
-      }).catch((markFailedError) => {
-        console.warn('Could not mark failed chat attachment upload:', markFailedError);
-      });
+      try {
+        const failedMessage = await getDocFromServer(messageRef);
+        if (failedMessage.exists() && failedMessage.data().attachmentUploadState === 'uploading') {
+          await clearAttachmentChunkDocuments(messageRef);
+          await updateDoc(messageRef, {
+            attachmentUploadState: 'failed',
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (cleanupError) {
+        console.warn('Could not clean up failed chat attachment upload:', cleanupError);
+      }
     }
     handleFirestoreError(error, pendingUploadData ? OperationType.UPDATE : OperationType.CREATE, `conversations/${convId}/messages/${messageId}`);
   }

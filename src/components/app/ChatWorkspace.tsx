@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -39,7 +39,6 @@ import {
   X,
 } from 'lucide-react';
 import { AkuAiEmblem } from './AkuAiEmblem';
-import { AkuAiWorkspace } from './AkuAiWorkspace';
 import type { JoinBarcodeMode } from './JoinBarcodeModal';
 import { WhatsAppContactModal, type ContactModalView } from './WhatsAppContactModal';
 import type { UnsavedPeerInfo } from '../../hooks/useFirebaseHandrawina';
@@ -63,6 +62,10 @@ import type {
   FirestoreConversationPreference,
 } from '../../services/handrawinaFirestore';
 import { computeSafetyNumber } from '../../crypto/e2eeEngine';
+
+const AkuAiWorkspace = lazy(() =>
+  import('./AkuAiWorkspace').then((module) => ({ default: module.AkuAiWorkspace }))
+);
 import {
   filterConversations,
   formatDuration,
@@ -1992,6 +1995,7 @@ export function ChatWorkspace({
           </div>
         )}
         {akuAiOpen ? (
+          <Suspense fallback={<div className="flex-1" role="status">Membuka Aku AI…</div>}>
           <AkuAiWorkspace
             userName={account.displayName}
             activeConversationName={activeConv?.name}
@@ -2008,6 +2012,7 @@ export function ChatWorkspace({
                 : undefined
             }
           />
+          </Suspense>
         ) : !activeConv ? (
           <div className="flex-1 flex items-center justify-center p-8 text-center">
             <div className="max-w-sm p-6 rounded-2xl bg-[#0B1D3A]/88 backdrop-blur-md border border-[#FDBA74]/25 space-y-3.5 shadow-xl">

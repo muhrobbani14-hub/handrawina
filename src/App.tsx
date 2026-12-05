@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   type Unsubscribe,
 } from 'firebase/firestore';
-import { RoomEvent, Track, type RemoteTrack, type Room } from 'livekit-client';
+import type { RemoteTrack, Room } from 'livekit-client';
 import {
   Camera,
   CircleDashed,
@@ -32,20 +32,18 @@ import type {
 } from './types/handrawina';
 import { getTotalUnreadCount } from './utils/handrawinaState';
 import { ChatWorkspace } from './components/app/ChatWorkspace';
-import { CallsWorkspace, type ActiveCallSession } from './components/app/CallsWorkspace';
+import type { ActiveCallSession } from './components/app/CallsWorkspace';
 import { SecurityDevicesWorkspace } from './components/app/SecurityDevicesWorkspace';
-import { StatusUpdatesWorkspace } from './components/app/StatusUpdatesWorkspace';
 import { JoinBarcodeModal, type JoinBarcodeMode } from './components/app/JoinBarcodeModal';
 import {
   OutgoingCallModal,
   type OutgoingCallLaunchParams,
 } from './components/app/OutgoingCallModal';
-import { SettingsWorkspace, type SettingsCategory } from './components/app/SettingsWorkspace';
+import type { SettingsCategory } from './components/app/SettingsWorkspace';
 import { CinematicBackdrop } from './components/app/CinematicBackdrop';
 import { AkuAiEmblem } from './components/app/AkuAiEmblem';
 import { AuthGateScreen } from './components/app/AuthGateScreen';
 import { useFirebaseHandrawina } from './hooks/useFirebaseHandrawina';
-import { connectLiveKitDirectCall } from './services/liveKitDirectCall';
 import { isWebPushClientConfigured, notifyWebPushIncomingCall } from './services/webPushNotifications';
 import {
   deleteFirestoreMessageForEveryone,
@@ -55,6 +53,16 @@ import { endCallRoom } from './services/webrtcSignaling';
 import { parseHandrawinaJoinInput } from './utils/barcodeGenerator';
 import { DEFAULT_APP_SETTINGS } from './utils/settingsAndDialer';
 import { getNavbarThemeConfig } from './utils/navbarTheme';
+
+const CallsWorkspace = lazy(() =>
+  import('./components/app/CallsWorkspace').then((module) => ({ default: module.CallsWorkspace }))
+);
+const StatusUpdatesWorkspace = lazy(() =>
+  import('./components/app/StatusUpdatesWorkspace').then((module) => ({ default: module.StatusUpdatesWorkspace }))
+);
+const SettingsWorkspace = lazy(() =>
+  import('./components/app/SettingsWorkspace').then((module) => ({ default: module.SettingsWorkspace }))
+);
 
 interface EffectiveAppData {
   account: AccountProfile;
@@ -609,6 +617,7 @@ export default function App() {
         const previousRoom = liveKitDirectRoomRef.current;
         liveKitDirectRoomRef.current = null;
         if (previousRoom) await previousRoom.disconnect();
+        const { connectLiveKitDirectCall } = await import('./services/liveKitDirectCall');
         const connection = await connectLiveKitDirectCall({
           user,
           roomCode: call.roomCode,
@@ -666,6 +675,7 @@ export default function App() {
         directCallRoomUnsubscribeRef.current = connection.unsubscribe;
         directCallRoomCreatedRef.current = call.roomCode;
         intentionalDirectDisconnectRef.current = false;
+        const { RoomEvent } = await import('livekit-client');
         connection.room.on(RoomEvent.Disconnected, () => {
           if (!intentionalDirectDisconnectRef.current) {
             handleCallFailure('Koneksi LiveKit terputus. Panggilan dihentikan.');
@@ -1365,6 +1375,8 @@ export default function App() {
           />
         )}
 
+        {(activeTab === 'calls' || activeCall || groupCallActive || groupCallSetup) && (
+        <Suspense fallback={<div className="flex-1" role="status">Memuat panggilan…</div>}>
         <div
           className={
             activeTab === 'calls'
@@ -1388,6 +1400,7 @@ export default function App() {
             onCallSetupError={handleCallFailure}
             onEnableAudioPlayback={handleEnableAudioPlayback}
             onReplaceVideoTrack={async (track) => {
+              const { Track } = await import('livekit-client');
               const room = liveKitDirectRoomRef.current;
               if (!room || !track) {
                 throw new Error('Koneksi panggilan video belum siap mengganti sumber kamera.');
@@ -1420,6 +1433,8 @@ export default function App() {
             onGroupCallSetupStarted={() => setGroupCallSetup(null)}
           />
         </div>
+        </Suspense>
+        )}
 
         {(activeCall || groupCallActive || groupCallSetup) && activeTab !== 'calls' && callOverlayMinimized && (
           <aside
@@ -1471,6 +1486,7 @@ export default function App() {
         )}
 
         {activeTab === 'status' && (
+          <Suspense fallback={<div className="flex-1" role="status">Memuat status…</div>}>
           <StatusUpdatesWorkspace
             account={effectiveSnapshot.account}
             statuses={effectiveSnapshot.statuses ?? []}
@@ -1483,9 +1499,11 @@ export default function App() {
               setActiveTab('chats');
             }}
           />
+          </Suspense>
         )}
 
         {activeTab === 'settings' && (
+          <Suspense fallback={<div className="flex-1" role="status">Memuat pengaturan…</div>}>
           <SettingsWorkspace
             account={effectiveSnapshot.account}
             settings={effectiveSnapshot.settings}
@@ -1517,6 +1535,7 @@ export default function App() {
               setBackdropPreview(null);
             }}
           />
+          </Suspense>
         )}
         </div>
       </main>

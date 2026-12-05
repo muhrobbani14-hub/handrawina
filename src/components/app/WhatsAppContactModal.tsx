@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ConversationKind } from '../../types/handrawina';
+import { BLUEPRINT_LIMITS } from '../../utils/multiUserChat';
 import {
   COUNTRY_DIAL_OPTIONS,
   filterSavedContacts,
@@ -373,9 +374,17 @@ export function WhatsAppContactModal({
   };
 
   const toggleMember = (uid: string) => {
-    setSelectedMemberUids((prev) =>
-      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
-    );
+    if (selectedMemberUids.includes(uid)) {
+      setSelectedMemberUids(selectedMemberUids.filter((id) => id !== uid));
+      setGroupError(null);
+      return;
+    }
+    if (selectedMemberUids.length >= BLUEPRINT_LIMITS.maxParticipants - 1) {
+      setGroupError(`Maksimal ${BLUEPRINT_LIMITS.maxParticipants - 1} kontak dapat dipilih selain kamu.`);
+      return;
+    }
+    setSelectedMemberUids([...selectedMemberUids, uid]);
+    setGroupError(null);
   };
 
   const handleCreateGroup = async (e: React.FormEvent) => {
@@ -896,7 +905,7 @@ export function WhatsAppContactModal({
 
               <div className="space-y-2">
                 <div className="text-xs font-medium text-stone-300">
-                  Pilih Anggota dari Kontak ({selectedMemberUids.length} dipilih)
+                  Pilih anggota dari kontak ({selectedMemberUids.length}/{BLUEPRINT_LIMITS.maxParticipants - 1} dipilih; kamu ikut dihitung)
                 </div>
                 {contacts.length === 0 ? (
                   <p className="text-xs text-stone-400 p-3 rounded-xl bg-stone-900/70 border border-stone-800">
@@ -918,6 +927,7 @@ export function WhatsAppContactModal({
                           <input
                             type="checkbox"
                             checked={checked}
+                            disabled={!checked && selectedMemberUids.length >= BLUEPRINT_LIMITS.maxParticipants - 1}
                             onChange={() => toggleMember(c.contactUid)}
                             className="accent-[#FDBA74] w-4 h-4"
                           />

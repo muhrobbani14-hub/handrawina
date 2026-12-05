@@ -1253,7 +1253,10 @@ export async function createFirestoreGroupConversation(params: {
         .map((id) => sanitizeFirestoreId(id, ''))
         .filter((id) => id.length > 0),
     ])
-  ).slice(0, BLUEPRINT_LIMITS.maxParticipants);
+  );
+  if (uniqueParticipants.length > BLUEPRINT_LIMITS.maxParticipants) {
+    throw new Error(`Grup maksimal memiliki ${BLUEPRINT_LIMITS.maxParticipants} anggota termasuk kamu.`);
+  }
 
   try {
     await setDoc(doc(db, 'conversations', convId), {

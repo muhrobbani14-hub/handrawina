@@ -19,7 +19,8 @@ export const BLUEPRINT_LIMITS = {
   lastMessagePreviewMax: 300,
   statusTextMax: 500,
   captionTagMax: 48,
-  maxParticipants: 10,
+  // Pairwise E2EE wraps one content key per member; keep groups practical for client fan-out.
+  maxParticipants: 50,
   maxIceCandidates: 40,
   maxStatusAudience: 50,
 } as const;

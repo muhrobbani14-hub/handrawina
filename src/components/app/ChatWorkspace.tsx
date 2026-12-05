@@ -3415,7 +3415,7 @@ export function ChatWorkspace({
               <div className="min-w-0">
                 <h2 className="truncate text-lg font-semibold">{activeConv.name}</h2>
                 <p className="mt-1 text-xs text-slate-300">
-                  {activeConv.participantIds?.length ?? activeConv.participantCount} anggota · maksimal 10
+                  {activeConv.participantIds?.length ?? activeConv.participantCount} dari 50 anggota
                 </p>
               </div>
               <button
@@ -3558,8 +3558,8 @@ export function ChatWorkspace({
                   <p className="mb-3 text-xs leading-relaxed text-slate-300">
                     Pilih dari kontak tersimpan. Kontak baru hanya menerima pesan setelah mereka ditambahkan; riwayat lama tetap terlindungi E2EE.
                   </p>
-                  {(activeConv.participantIds?.length ?? activeConv.participantCount) >= 10 ? (
-                    <p className="rounded-lg bg-amber-300/10 p-3 text-xs text-amber-100">Grup sudah mencapai batas 10 anggota.</p>
+                  {(activeConv.participantIds?.length ?? activeConv.participantCount) >= 50 ? (
+                    <p className="rounded-lg bg-amber-300/10 p-3 text-xs text-amber-100">Grup sudah mencapai batas 50 anggota.</p>
                   ) : contacts.filter((item) => !(activeConv.participantIds ?? []).includes(item.contactUid)).length === 0 ? (
                     <p className="rounded-lg bg-white/5 p-3 text-xs text-slate-300">Tidak ada kontak tersimpan lain untuk ditambahkan.</p>
                   ) : (

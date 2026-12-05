@@ -336,7 +336,7 @@ service cloud.firestore {
         && isNonEmptyStr(data.handle, 100)
         && isNonEmptyStr(data.initials, 4)
         && isValidId(data.creatorUid)
-        && isUniqueParticipantList(data.participantIds, 1, 10)
+        && isUniqueParticipantList(data.participantIds, 1, 50)
         && isValidId(data.userAUid)
         && isNonEmptyStr(data.userAName, 80)
         && isNonEmptyStr(data.userAInitials, 4)
@@ -373,9 +373,9 @@ service cloud.firestore {
       return existingData.kind == 'group'
         && existingData.creatorUid == ownerUid
         && ownerUid in oldIds
-        && isUniqueParticipantList(oldIds, 1, 10)
-        && isUniqueParticipantList(newIds, 2, 10)
-        && oldIds.size() < 10
+        && isUniqueParticipantList(oldIds, 1, 50)
+        && isUniqueParticipantList(newIds, 2, 50)
+        && oldIds.size() < 50
         && newIds.size() == oldIds.size() + 1
         && newIds.toSet().hasAll(oldIds.toSet())
         && isValidId(newIds[newIds.size() - 1])
@@ -388,8 +388,8 @@ service cloud.firestore {
       let newIds = incomingData.participantIds;
       return existingData.kind == 'group'
         && existingData.creatorUid in oldIds
-        && isUniqueParticipantList(oldIds, 2, 10)
-        && isUniqueParticipantList(newIds, 1, 9)
+        && isUniqueParticipantList(oldIds, 2, 50)
+        && isUniqueParticipantList(newIds, 1, 49)
         && newIds.size() == oldIds.size() - 1
         && oldIds.toSet().hasAll(newIds.toSet())
         && existingData.creatorUid in newIds;
@@ -440,7 +440,7 @@ service cloud.firestore {
       return conversation.kind == 'group'
         && existingData.senderId != request.auth.uid
         && incomingData.status == existingData.status
-        && isBoundedStringList(incomingReaders, 1, 9)
+        && isBoundedStringList(incomingReaders, 1, 49)
         && incomingReaders.size() == previousReaders.size() + 1
         && incomingReaders.hasAll(previousReaders)
         && incomingReaders.hasOnly(existingData.participantIds)
@@ -473,7 +473,7 @@ service cloud.firestore {
         && isValidId(data.senderId)
         && isNonEmptyStr(data.senderName, 80)
         && isNonEmptyStr(data.senderDeviceId, 64)
-        && isBoundedStringList(data.participantIds, 1, 10)
+        && isBoundedStringList(data.participantIds, 1, 50)
         && data.kind in ['text', 'voice', 'media', 'product', 'system']
         && isOptStr(data.plaintext, 4000)
         && data.cipherAlgorithm == 'AES-256-GCM'
@@ -493,7 +493,7 @@ service cloud.firestore {
         && (!('editedAt' in data) || data.editedAt is timestamp)
         && (!('expiresAt' in data) || data.expiresAt is timestamp)
         && (!('readByUids' in data) || (
-          isBoundedStringList(data.readByUids, 0, 9)
+          isBoundedStringList(data.readByUids, 0, 49)
           && data.readByUids.hasOnly(data.participantIds)
           && !(data.senderId in data.readByUids)
         ))
@@ -517,7 +517,7 @@ service cloud.firestore {
               (
                 (!('deletedForEveryone' in data) || data.deletedForEveryone == false)
                 && data.keyEnvelopes.size() >= 1
-                && data.keyEnvelopes.size() <= 10
+                && data.keyEnvelopes.size() <= 50
               )
               || (
                 data.deletedForEveryone == true

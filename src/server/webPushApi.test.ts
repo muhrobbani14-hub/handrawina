@@ -5,6 +5,7 @@ import test from 'node:test';
 import {
   isAuthorizedWebPushMessage,
   isValidWebPushSubscription,
+  normalizeWebPushSubscription,
   type WebPushSubscription,
 } from './webPushAdmin';
 import { createWebPushApi } from './webPushApi';
@@ -16,6 +17,7 @@ const validSubscription: WebPushSubscription = {
     auth: 'B'.repeat(22),
   },
 };
+const normalizedSubscription = normalizeWebPushSubscription(validSubscription)!;
 
 async function withPushApi(
   api: ReturnType<typeof createWebPushApi>,
@@ -97,7 +99,7 @@ test('push subscription registration requires authentication and validates the e
   });
 
   assert.deepEqual(registered, [
-    { uid: 'sender_uid', subscription: validSubscription },
+    { uid: 'sender_uid', subscription: normalizedSubscription },
   ]);
 });
 
@@ -153,7 +155,7 @@ test('unregister endpoint removes standard subscriptions and legacy FCM tokens',
   });
 
   assert.deepEqual(removals, [
-    { kind: 'subscription', value: validSubscription },
+    { kind: 'subscription', value: normalizedSubscription },
     { kind: 'legacy-token', value: 'legacy-fcm-token-value-that-is-long-enough' },
   ]);
 });

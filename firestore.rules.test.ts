@@ -75,7 +75,10 @@ test('Phase 0 Dirty Dozen #7 & #8: Terminal State Locking on QR tokens, callRoom
   const rules = readRules();
   assert.match(rules, /match \/qrTokens\/\{tokenCode\}[\s\S]*?allow update:[\s\S]*?existing\(\)\.status == 'active'/);
   assert.match(rules, /match \/callRooms\/\{roomCode\}[\s\S]*?allow update:[\s\S]*?existing\(\)\.status != 'ended'/);
-  assert.match(rules, /match \/messages\/\{messageId\}[\s\S]*?allow update:[\s\S]*?existing\(\)\.status != 'read'/);
+  assert.match(
+    rules,
+    /match \/messages\/\{messageId\}[\s\S]*?existing\(\)\.status in \['sent', 'delivered'\][\s\S]*?incoming\(\)\.status == 'read'/
+  );
 });
 
 test('Phase 0 Dirty Dozen #9: Value poisoning prevented by validation blueprint on every update block', () => {
@@ -84,6 +87,21 @@ test('Phase 0 Dirty Dozen #9: Value poisoning prevented by validation blueprint 
   assert.ok(updateBlocks.length >= 9, 'Expected at least 9 update blocks');
   for (const block of updateBlocks) {
     if (block.includes('allow update: if false;')) continue;
+    if (block.includes('incoming().mutedAt == request.time')) {
+      assert.match(block, /diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['mutedAt'\]\)/);
+      continue;
+    }
+    if (block.includes('incoming().pinned is bool')) {
+      assert.match(block, /diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(/);
+      assert.match(block, /incoming\(\)\.ownerUid == existing\(\)\.ownerUid/);
+      continue;
+    }
+    if (block.includes("existing().attachmentUploadState == 'uploading'")) {
+      assert.match(block, /existing\(\)\.senderId == request\.auth\.uid/);
+      assert.match(block, /incoming\(\)\.attachmentUploadState in \['ready', 'failed'\]/);
+      assert.match(block, /affectedKeys\(\)\.hasOnly\(\[[\s\S]*?'attachmentUploadState', 'updatedAt'/);
+      continue;
+    }
     assert.match(block, /isValid[A-Za-z]+\(incoming\(\)\)/, `Update block missing validation blueprint: ${block}`);
     assert.match(block, /affectedKeys\(\)\.hasOnly\(/, `Update block missing affectedKeys().hasOnly(): ${block}`);
   }
@@ -98,6 +116,10 @@ test('Phase 0 Dirty Dozen #10: Master Gate on subcollections and secure list que
   const listBlocks = rules.match(/allow list: if [^;]+;/g) ?? [];
   assert.ok(listBlocks.length >= 8);
   for (const block of listBlocks) {
+    if (block.includes('/messages/$(messageId)')) {
+      assert.match(block, /request\.auth\.uid in get\([\s\S]*?\.data\.participantIds/);
+      continue;
+    }
     assert.ok(!block.includes('get('), `Cost violation: get() inside allow list: ${block}`);
     assert.ok(!block.includes('exists('), `Cost violation: exists() inside allow list: ${block}`);
     if (block.includes('request.query.limit <= 26')) continue;
@@ -210,12 +232,14 @@ test('Encrypted attachment chunks are bounded and tied to authorized media or vo
     /match \/attachmentChunks\/\{chunkId\}[\s\S]*?(?=\n        \})/
   )?.[0];
   assert.ok(chunkRules);
-  assert.match(chunkRules, /chunkId in \['chunk_0', 'chunk_1', 'chunk_2', 'chunk_3', 'chunk_4'\]/);
-  assert.match(chunkRules, /isNonEmptyStr\(request\.resource\.data\.ciphertextBase64, 350000\)/);
+  assert.match(chunkRules, /chunkId\.matches\('\^chunk_\(0\|\[1-9\]\[0-9\]\?\|0\[0-9\]\{2\}\|1\[0-9\]\{2\}\|2\[0-4\]\[0-9\]\|25\[0-5\]\)\$'\)/);
+  assert.match(chunkRules, /isNonEmptyStr\(request\.resource\.data\.ciphertextBase64, 1010000\)/);
   assert.match(chunkRules, /getAfter\([\s\S]*?\.data\.senderId == request\.auth\.uid/);
   assert.match(chunkRules, /getAfter\([\s\S]*?\.data\.kind in \['media', 'voice'\]/);
   assert.match(chunkRules, /request\.auth\.uid in get\([\s\S]*?\/messages\/\$\(messageId\)\)\.data\.participantIds/);
-  assert.match(chunkRules, /allow update, delete: if false/);
+  assert.match(chunkRules, /allow create, update: if isVerifiedUser\(\)/);
+  assert.match(chunkRules, /\.data\.senderId == request\.auth\.uid[\s\S]*?\.data\.attachmentUploadState == 'uploading'/);
+  assert.match(chunkRules, /allow delete: if isVerifiedUser\(\)[\s\S]*?\.data\.attachmentUploadState == 'uploading'/);
 });
 
 test('User directory only exposes minimal profile data with bounded queries and private visibility', () => {

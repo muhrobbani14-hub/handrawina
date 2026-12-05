@@ -146,9 +146,16 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
       ...message,
       id: voiceMessageId,
       kind: 'voice',
+      attachmentUploadState: 'uploading',
     });
     voiceBatch.set(voiceChunkRef, { ciphertextBase64: 'Y2lwaGVy' });
     await assertSucceeds(voiceBatch.commit());
+    await assertSucceeds(
+      updateDoc(voiceMessageRef, {
+        attachmentUploadState: 'ready',
+        updatedAt: serverTimestamp(),
+      })
+    );
 
     const recipientDb = environment
       .authenticatedContext(recipientUid, { email_verified: true })
@@ -564,5 +571,69 @@ test('Firestore Rules allow monotonic delivery and read receipts on legacy messa
   );
   await assertFails(
     updateDoc(messageRef, { status: 'delivered', updatedAt: serverTimestamp() })
+  );
+});
+
+test('Firestore Rules allow the voice-note sender to finalize an uploaded attachment', async (t) => {
+  const environment = await initializeTestEnvironment({
+    projectId,
+    firestore: {
+      rules: readFileSync('firestore.rules', 'utf8'),
+    },
+  });
+  t.after(() => environment.cleanup());
+
+  const senderUid = 'voice_sender_123';
+  const conversationId = 'voice_conversation_123';
+  const messageId = 'voice_message_123';
+  const senderDb = environment.authenticatedContext(senderUid, {
+    email: '6281328567263@phone.handrawina.app',
+    email_verified: false,
+  }).firestore();
+
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, 'conversations', conversationId), {
+      kind: 'direct',
+      participantIds: [senderUid, 'voice_peer_123'],
+    });
+    await setDoc(doc(db, 'conversations', conversationId, 'messages', messageId), {
+      id: messageId,
+      conversationId,
+      senderId: senderUid,
+      senderName: 'Voice sender',
+      senderDeviceId: 'dev_primary_web',
+      participantIds: [senderUid, 'voice_peer_123'],
+      kind: 'voice',
+      plaintext: '',
+      encryptionVersion: 2,
+      keyEnvelopes: [
+        { recipientUid: senderUid, ciphertextBase64: 'YQ==' },
+        { recipientUid: 'voice_peer_123', ciphertextBase64: 'YQ==' },
+      ],
+      cipherAlgorithm: 'AES-256-GCM',
+      cipherProtocol: 'ECDH-ES+A256GCM',
+      cipherIvBase64: 'AAAAAAAAAAAAAAAA',
+      ciphertextBase64: 'YQ==',
+      cipherAad: `${conversationId}:message:${messageId}:sender:${senderUid}:v2`,
+      ratchetStep: 1,
+      encryptionMode: 'ecdh-p256',
+      voiceDurationSec: 0,
+      mediaLabel: '',
+      mediaSizeKb: 0,
+      timestampLabel: '12:00',
+      clientTimestampMs: Date.now(),
+      attachmentUploadState: 'uploading',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      status: 'sent',
+    });
+  });
+
+  await assertSucceeds(
+    updateDoc(doc(senderDb, 'conversations', conversationId, 'messages', messageId), {
+      attachmentUploadState: 'ready',
+      updatedAt: serverTimestamp(),
+    })
   );
 });

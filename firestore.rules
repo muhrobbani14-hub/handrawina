@@ -1714,6 +1714,20 @@ service cloud.firestore {
           && request.auth.uid in existing().participantIds
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
           && (
+            // Keep attachment finalization first: message-update rules have a
+            // strict expression budget and this transition is independently narrow.
+            (
+              existing().senderId == request.auth.uid
+              && request.auth.uid in existing().participantIds
+              && existing().kind in ['media', 'voice']
+              && existing().attachmentUploadState == 'uploading'
+              && incoming().attachmentUploadState in ['ready', 'failed']
+              && incoming().updatedAt is timestamp
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'attachmentUploadState', 'updatedAt'
+              ])
+            )
+            ||
             (
               get(/databases/$(database)/documents/conversations/$(convId)).data.kind != 'group'
               && existing().senderId != request.auth.uid
@@ -1814,18 +1828,6 @@ service cloud.firestore {
               ])
             )
           );
-        // Finalize an attachment with a sender-only, state-only transition.
-        // This avoids coupling the upload completion write to conversation reads.
-        allow update: if isVerifiedUser()
-          && existing().senderId == request.auth.uid
-          && request.auth.uid in existing().participantIds
-          && existing().kind in ['media', 'voice']
-          && existing().attachmentUploadState == 'uploading'
-          && incoming().attachmentUploadState in ['ready', 'failed']
-          && incoming().updatedAt is timestamp
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'attachmentUploadState', 'updatedAt'
-          ]);
         allow delete: if isVerifiedUser()
           && isValidId(convId)
           && isValidId(messageId)

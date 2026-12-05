@@ -587,7 +587,19 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       return promise;
     };
 
-    const results = await Promise.allSettled(conversationsToLoad.map(loadConversation));
+    // Searching encrypted chat content requires decrypting messages on this device.
+    // Keep the one-time history loads bounded so a search across many chats does
+    // not open every Firestore listener at once.
+    const nextConversationIndex = { value: 0 };
+    const workerCount = Math.min(4, conversationsToLoad.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (nextConversationIndex.value < conversationsToLoad.length) {
+        const conversation = conversationsToLoad[nextConversationIndex.value];
+        nextConversationIndex.value += 1;
+        if (conversation) await loadConversation(conversation);
+      }
+    });
+    const results = await Promise.allSettled(workers);
     const failedLoad = results.find((result) => result.status === 'rejected');
     if (failedLoad?.status === 'rejected') throw failedLoad.reason;
   }, [firebaseUser, identityKey]);

@@ -419,7 +419,7 @@ export default function App() {
         peerUid,
         direction: 'outgoing',
       });
-      setActiveTab('calls');
+      setCallOverlayMinimized(false);
     },
     [
       cloud.getPeerUidForConversation,
@@ -512,7 +512,7 @@ export default function App() {
           direction: 'incoming',
         };
       });
-      setActiveTab('calls');
+      setCallOverlayMinimized(false);
     },
     [cloud.identityKeyLinked, effectiveSnapshot?.account.displayName, groupCallActive]
   );
@@ -1059,7 +1059,7 @@ export default function App() {
             {activeCall ? (
               <button
                 type="button"
-                onClick={() => setActiveTab('calls')}
+                onClick={() => setCallOverlayMinimized(false)}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap shrink-0 cursor-pointer transition-all ${navTheme.primaryCtaClass}`}
               >
                 <PhoneOutgoing className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1421,7 +1421,7 @@ export default function App() {
               </div>
               <button
                 type="button"
-                onClick={() => setActiveTab('calls')}
+                onClick={() => setCallOverlayMinimized(false)}
                 className="shrink-0 rounded-lg bg-amber-400 px-3 py-2 text-xs font-semibold text-stone-950 hover:bg-amber-300"
               >
                 Buka

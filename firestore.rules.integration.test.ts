@@ -418,3 +418,52 @@ test('Firestore Rules allow phone-authenticated group calls with the maximum par
     })
   );
 });
+
+test('Firestore Rules allow monotonic delivery and read receipts on legacy messages', async (t) => {
+  const environment = await initializeTestEnvironment({
+    projectId,
+    firestore: {
+      rules: readFileSync('firestore.rules', 'utf8'),
+    },
+  });
+  t.after(() => environment.cleanup());
+
+  const senderUid = 'receipt_sender_123';
+  const readerUid = 'receipt_reader_123';
+  const conversationId = 'receipt_conversation_123';
+  const messageId = 'legacy_message_123';
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, 'conversations', conversationId), {
+      id: conversationId,
+      kind: 'direct',
+      participantIds: [senderUid, readerUid],
+    });
+    await setDoc(doc(db, 'conversations', conversationId, 'messages', messageId), {
+      id: messageId,
+      conversationId,
+      senderId: senderUid,
+      participantIds: [senderUid, readerUid],
+      status: 'sent',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  });
+
+  const readerDb = environment
+    .authenticatedContext(readerUid, { email_verified: true })
+    .firestore();
+  const messageRef = doc(readerDb, 'conversations', conversationId, 'messages', messageId);
+  await assertSucceeds(
+    updateDoc(messageRef, { status: 'delivered', updatedAt: serverTimestamp() })
+  );
+  await assertSucceeds(
+    updateDoc(messageRef, { status: 'read', updatedAt: serverTimestamp() })
+  );
+  await assertSucceeds(
+    updateDoc(messageRef, { status: 'read', updatedAt: serverTimestamp() })
+  );
+  await assertFails(
+    updateDoc(messageRef, { status: 'delivered', updatedAt: serverTimestamp() })
+  );
+});

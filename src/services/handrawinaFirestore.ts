@@ -1825,39 +1825,40 @@ export async function sendFirestoreEncryptedMessage(params: {
       return batch;
     });
     if (params.attachment && mediaAttachment && mediaChunkCryptoContext) {
+      const attachment = params.attachment;
+      const cryptoContext = mediaChunkCryptoContext;
       if (pendingUploadData) await clearAttachmentChunkDocuments(messageRef);
       const attachmentAad = `${convId}:attachment:${messageId}:sender:${senderUid}:v1`;
       params.onAttachmentProgress?.('uploading', {
         uploadedBytes: 0,
-        totalBytes: params.attachment.size,
+        totalBytes: attachment.size,
       });
       for (let offset = 0; offset < mediaAttachment.chunkCount; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
-        const chunkWrites: Array<{
-          ref: DocumentReference<DocumentData>;
-          data: DocumentData;
-        }> = [];
         const pageEnd = Math.min(offset + ATTACHMENT_CHUNK_BATCH_SIZE, mediaAttachment.chunkCount);
-        for (let chunkIndex = offset; chunkIndex < pageEnd; chunkIndex += 1) {
-          const start = chunkIndex * ATTACHMENT_CHUNK_SIZE_BYTES;
-          const end = Math.min(start + ATTACHMENT_CHUNK_SIZE_BYTES, params.attachment.size);
-          const plaintextChunk = new Uint8Array(
-            await params.attachment.slice(start, end).arrayBuffer()
-          );
-          const ciphertextChunk = await encryptMediaAttachmentChunk({
-            plaintext: plaintextChunk,
-            context: mediaChunkCryptoContext,
-            aad: attachmentAad,
-            chunkIndex,
-          });
-          chunkWrites.push({
-            ref: doc(messageRef, 'attachmentChunks', `chunk_${String(chunkIndex).padStart(3, '0')}`),
-            data: { ciphertextBase64: bytesToBase64(ciphertextChunk) },
-          });
-        }
+        const chunkWrites = await Promise.all(
+          Array.from({ length: pageEnd - offset }, async (_, pageIndex) => {
+            const chunkIndex = offset + pageIndex;
+            const start = chunkIndex * ATTACHMENT_CHUNK_SIZE_BYTES;
+            const end = Math.min(start + ATTACHMENT_CHUNK_SIZE_BYTES, attachment.size);
+            const plaintextChunk = new Uint8Array(
+              await attachment.slice(start, end).arrayBuffer()
+            );
+            const ciphertextChunk = await encryptMediaAttachmentChunk({
+              plaintext: plaintextChunk,
+              context: cryptoContext,
+              aad: attachmentAad,
+              chunkIndex,
+            });
+            return {
+              ref: doc(messageRef, 'attachmentChunks', `chunk_${String(chunkIndex).padStart(3, '0')}`),
+              data: { ciphertextBase64: bytesToBase64(ciphertextChunk) },
+            };
+          })
+        );
         await commitAttachmentChunkBatch(chunkWrites);
         params.onAttachmentProgress?.('uploading', {
-          uploadedBytes: Math.min(pageEnd * ATTACHMENT_CHUNK_SIZE_BYTES, params.attachment.size),
-          totalBytes: params.attachment.size,
+          uploadedBytes: Math.min(pageEnd * ATTACHMENT_CHUNK_SIZE_BYTES, attachment.size),
+          totalBytes: attachment.size,
         });
       }
       await updateDoc(messageRef, {
@@ -1865,8 +1866,8 @@ export async function sendFirestoreEncryptedMessage(params: {
         updatedAt: serverTimestamp(),
       });
       params.onAttachmentProgress?.('complete', {
-        uploadedBytes: params.attachment.size,
-        totalBytes: params.attachment.size,
+        uploadedBytes: attachment.size,
+        totalBytes: attachment.size,
       });
     }
   } catch (error) {
@@ -1957,11 +1958,12 @@ async function downloadFirestoreEncryptedAttachmentCore(
       const page = await getDocs(pageQuery);
       throwIfAttachmentDownloadAborted(params.signal);
       if (page.empty) break;
-      for (const snapshot of page.docs) {
+      const plaintextChunks = await Promise.all(page.docs.map(async (snapshot, pageIndex) => {
         throwIfAttachmentDownloadAborted(params.signal);
+        const expectedChunkIndex = nextChunkIndex + pageIndex;
         const chunkIndexMatch = /^chunk_(\d{3})$/.exec(snapshot.id);
         const chunkIndex = chunkIndexMatch ? Number(chunkIndexMatch[1]) : -1;
-        if (chunkIndex !== nextChunkIndex || chunkIndex >= params.attachment.chunkCount) {
+        if (chunkIndex !== expectedChunkIndex || chunkIndex >= params.attachment.chunkCount) {
           throw new Error('Indeks bagian lampiran tidak berurutan atau tidak valid.');
         }
         const encoded = snapshot.data()?.ciphertextBase64;
@@ -1992,6 +1994,10 @@ async function downloadFirestoreEncryptedAttachmentCore(
         if (plaintext.byteLength !== expectedPlaintextSize) {
           throw new Error('Ukuran bagian hasil dekripsi tidak cocok.');
         }
+        return plaintext;
+      }));
+      for (const plaintext of plaintextChunks) {
+        throwIfAttachmentDownloadAborted(params.signal);
         if (params.sink) await params.sink.write(plaintext);
         else blobParts.push(toBlobArrayBuffer(plaintext));
         plaintextSize += plaintext.byteLength;

@@ -1858,6 +1858,7 @@ export async function sendFirestoreEncryptedMessage(params: {
           })
         );
         await commitAttachmentChunkBatch(chunkWrites);
+        await updateDoc(messageRef, { updatedAt: serverTimestamp() });
         params.onAttachmentProgress?.('uploading', {
           uploadedBytes: Math.min(pageEnd * ATTACHMENT_CHUNK_SIZE_BYTES, attachment.size),
           totalBytes: attachment.size,
@@ -2489,6 +2490,10 @@ function toFirestoreMessageRecord(
       typeof data.createdAt?.toMillis === 'function'
         ? data.createdAt.toMillis()
         : Number(data.clientTimestampMs ?? 0),
+    updatedAtMs:
+      typeof data.updatedAt?.toMillis === 'function'
+        ? data.updatedAt.toMillis()
+        : undefined,
     expiresAtMs,
     deletedForEveryone: data.deletedForEveryone === true,
     edited: data.edited === true,

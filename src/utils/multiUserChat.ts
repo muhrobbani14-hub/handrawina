@@ -238,6 +238,7 @@ export interface FirestoreMessageRecord {
   timestampLabel: string;
   clientTimestampMs: number;
   createdAtMs?: number;
+  updatedAtMs?: number;
   expiresAtMs?: number;
   deletedForEveryone?: boolean;
   edited?: boolean;
@@ -284,6 +285,7 @@ export function mapMessageRecordToUi(
       : undefined,
     timestamp: rec.timestampLabel,
     createdAtMs: rec.createdAtMs ?? rec.clientTimestampMs,
+    updatedAtMs: rec.updatedAtMs,
     expiresAtMs: rec.expiresAtMs,
     ...(rec.deletedForEveryone ? { deletedForEveryone: true } : {}),
     ...(rec.edited ? { edited: true } : {}),

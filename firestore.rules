@@ -1730,6 +1730,13 @@ service cloud.firestore {
             || isGroupMessageDeliveredReceiptUpdate(convId, existing(), incoming())
             || isGroupMessageReadReceiptUpdate(convId, existing(), incoming())
             || (
+              existing().senderId == request.auth.uid
+              && existing().keys().hasAny(['attachmentUploadState'])
+              && existing().attachmentUploadState == 'uploading'
+              && incoming().attachmentUploadState == 'uploading'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt'])
+            )
+            || (
               isValidMessage(incoming())
               &&
               existing().senderId == request.auth.uid

@@ -88,6 +88,7 @@ const MAX_HIDDEN_MESSAGES_PER_CONVERSATION = 2000;
 const MAX_PINNED_MESSAGES_PER_CONVERSATION = 3;
 const MAX_CHAT_ATTACHMENT_FILES_PER_BATCH = 10;
 const MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES = MAX_CHAT_ATTACHMENT_SIZE_BYTES + 16;
+const STALE_ATTACHMENT_UPLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 const STREAM_TO_FILE_DOWNLOAD_THRESHOLD_BYTES = 32 * 1024 * 1024;
 const AUTO_PREVIEW_IMAGE_SIZE_LIMIT_BYTES = 2 * 1024 * 1024;
 const AUTO_PREVIEW_IMAGES_PER_CONVERSATION = 5;
@@ -100,6 +101,15 @@ const PREVIEWABLE_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm'];
 const FAVORITES_STORAGE_KEY = 'handrawina:conversation-favorites:v1';
 const ARCHIVED_STORAGE_KEY = 'handrawina:archived-conversations:v1';
 let activeVoiceNoteAudio: HTMLAudioElement | null = null;
+
+function isStaleAttachmentUpload(message: ChatMessage, nowMs = Date.now()): boolean {
+  const lastActivityAt = message.updatedAtMs ?? message.createdAtMs ?? 0;
+  return (
+    message.attachmentUploadState === 'uploading' &&
+    lastActivityAt > 0 &&
+    nowMs - lastActivityAt >= STALE_ATTACHMENT_UPLOAD_TIMEOUT_MS
+  );
+}
 
 type FailedAttachmentRetry = {
   file: File;
@@ -1067,6 +1077,15 @@ export function ChatWorkspace({
   const activeMessages = (activeConv ? messagesByConv[activeConv.id] ?? [] : []).filter(
     (message) => !hiddenMessageIdSet.has(message.id)
   );
+  const hasPendingAttachmentUploads = activeMessages.some(
+    (message) => message.attachmentUploadState === 'uploading'
+  );
+  const [uploadClockMs, setUploadClockMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!hasPendingAttachmentUploads) return;
+    const timer = window.setInterval(() => setUploadClockMs(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [hasPendingAttachmentUploads]);
   const anchoredMessageIndex = messageWindow?.conversationId === activeConv?.id
     ? activeMessages.findIndex((message) => message.id === messageWindow.firstMessageId)
     : -1;
@@ -1878,7 +1897,7 @@ export function ChatWorkspace({
     if (
       sending ||
       message.senderId !== account.accountId ||
-      message.attachmentUploadState !== 'failed' ||
+      (message.attachmentUploadState !== 'failed' && !isStaleAttachmentUpload(message)) ||
       !message.mediaAttachment
     ) {
       return;
@@ -1902,7 +1921,10 @@ export function ChatWorkspace({
       setAttachmentError('Pesan gagal tidak lagi tersedia di obrolan ini.');
       return;
     }
-    if (message.senderId !== account.accountId || message.attachmentUploadState !== 'failed') return;
+    if (
+      message.senderId !== account.accountId ||
+      (message.attachmentUploadState !== 'failed' && !isStaleAttachmentUpload(message))
+    ) return;
     if (message.expiresAtMs && message.expiresAtMs <= Date.now()) {
       setAttachmentError('Masa berlaku pesan sudah habis; lampiran tidak dapat dikirim ulang.');
       return;
@@ -3134,6 +3156,7 @@ export function ChatWorkspace({
                 }
 
                 const isSelf = msg.senderId === 'self' || msg.senderId === account.accountId;
+                const isStaleUpload = isStaleAttachmentUpload(msg, uploadClockMs);
                 const isGroupMessage = activeConv.kind === 'group';
                 const groupRecipientCount = Math.max(0, activeConv.participantCount - 1);
                 const groupReadCount = msg.readByUids?.length ?? 0;
@@ -3299,8 +3322,25 @@ export function ChatWorkspace({
                               {formatFileSize(msg.mediaAttachment.sizeBytes)} · terenkripsi
                             </div>
                             {msg.attachmentUploadState === 'uploading' && (
-                              <div className="mt-1 text-[11px] text-amber-200" role="status">
-                                Lampiran sedang diunggah pengirim.
+                              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-amber-200" role="status">
+                                <span>
+                                  {isStaleUpload
+                                    ? isSelf
+                                      ? 'Unggahan tampaknya terhenti.'
+                                      : 'Unggahan pengirim tampaknya terhenti.'
+                                    : 'Lampiran sedang diunggah pengirim.'}
+                                </span>
+                                {isStaleUpload && isSelf && (
+                                  <button
+                                    type="button"
+                                    disabled={sending}
+                                    onClick={() => handleRequestAttachmentRetry(msg)}
+                                    className="rounded-md border border-amber-200/30 px-2 py-1 text-amber-50 hover:bg-amber-200/10 disabled:opacity-50"
+                                  >
+                                    Pilih ulang berkas
+                                  </button>
+                                )}
+                                {isStaleUpload && !isSelf && <span>Minta pengirim mencoba lagi.</span>}
                               </div>
                             )}
                             {msg.attachmentUploadState === 'failed' && (

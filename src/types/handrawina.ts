@@ -82,6 +82,7 @@ export interface ChatMessage {
   envelope?: EncryptedEnvelope;
   timestamp: string;
   createdAtMs?: number;
+  updatedAtMs?: number;
   expiresAtMs?: number;
   deletedForEveryone?: boolean;
   edited?: boolean;

@@ -110,11 +110,19 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
       'attachmentChunks',
       'chunk_255'
     );
-    const batch = writeBatch(senderDb);
-    batch.set(messageRef, message);
-    batch.set(senderChunkRef, { ciphertextBase64: 'Y2lwaGVy' });
-    batch.set(lastSupportedChunkRef, { ciphertextBase64: 'Y2lwaGVy' });
-    await assertSucceeds(batch.commit());
+    await assertSucceeds(setDoc(messageRef, message));
+    await environment.withSecurityRulesDisabled(async (context) => {
+      await updateDoc(
+        doc(context.firestore(), 'conversations', conversationId, 'messages', messageId),
+        { attachmentUploadState: 'uploading' }
+      );
+    });
+    await assertSucceeds(
+      setDoc(senderChunkRef, { ciphertextBase64: 'Y2lwaGVy' })
+    );
+    await assertSucceeds(
+      setDoc(lastSupportedChunkRef, { ciphertextBase64: 'Y2lwaGVy' })
+    );
 
     const voiceMessageId = 'message_voice_test';
     const voiceMessageRef = doc(
@@ -145,6 +153,13 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
     const recipientDb = environment
       .authenticatedContext(recipientUid, { email_verified: true })
       .firestore();
+    await assertSucceeds(updateDoc(messageRef, { updatedAt: serverTimestamp() }));
+    await assertFails(
+      updateDoc(
+        doc(recipientDb, 'conversations', conversationId, 'messages', messageId),
+        { updatedAt: serverTimestamp() }
+      )
+    );
     await assertSucceeds(
       getDoc(
         doc(
@@ -211,7 +226,7 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
           'messages',
           messageId,
           'attachmentChunks',
-          'chunk_3'
+          'chunk_256'
         ),
         { ciphertextBase64: 'Y2lwaGVy' }
       )
@@ -227,7 +242,7 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
           'attachmentChunks',
           'chunk_2'
         ),
-        { ciphertextBase64: 'A'.repeat(350001) }
+        { ciphertextBase64: 'A'.repeat(1_010_001) }
       )
     );
   });

@@ -1660,9 +1660,9 @@ service cloud.firestore {
         allow get: if isSignedIn()
           && isValidId(convId)
           && isValidId(messageId)
-          && resource != null
-          && request.auth.uid in existing().participantIds
-          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+          && exists(/databases/$(database)/documents/conversations/$(convId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
+          && (resource == null || request.auth.uid in existing().participantIds);
         allow list: if isSignedIn()
           && request.auth.uid in resource.data.participantIds;
         allow create: if isVerifiedUser()

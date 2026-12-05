@@ -6,7 +6,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing';
-import { doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { createLiveKitCallKeyEnvelope } from './src/crypto/liveKitCallKey';
 
 const projectId = 'demo-handrawina-calls';
@@ -575,7 +575,7 @@ test('Firestore Rules allow monotonic delivery and read receipts on legacy messa
   );
 });
 
-test('Firestore Rules allow the voice-note sender to finalize an uploaded attachment', async (t) => {
+test('Firestore Rules allow the sender to upload and finalize an encrypted media attachment', async (t) => {
   const environment = await initializeTestEnvironment({
     projectId,
     firestore: {
@@ -586,7 +586,7 @@ test('Firestore Rules allow the voice-note sender to finalize an uploaded attach
 
   const senderUid = 'voice_sender_123';
   const conversationId = 'voice_conversation_123';
-  const messageId = 'voice_message_123';
+  const messageId = 'media_message_123';
   const senderDb = environment.authenticatedContext(senderUid, {
     email: '6281328567263@phone.handrawina.app',
     email_verified: false,
@@ -598,43 +598,71 @@ test('Firestore Rules allow the voice-note sender to finalize an uploaded attach
       kind: 'direct',
       participantIds: [senderUid, 'voice_peer_123'],
     });
-    await setDoc(doc(db, 'conversations', conversationId, 'messages', messageId), {
-      id: messageId,
-      conversationId,
-      senderId: senderUid,
-      senderName: 'Voice sender',
-      senderDeviceId: 'dev_primary_web',
-      participantIds: [senderUid, 'voice_peer_123'],
-      kind: 'voice',
-      plaintext: '',
-      encryptionVersion: 2,
-      keyEnvelopes: [
-        { recipientUid: senderUid, ciphertextBase64: 'YQ==' },
-        { recipientUid: 'voice_peer_123', ciphertextBase64: 'YQ==' },
-      ],
-      cipherAlgorithm: 'AES-256-GCM',
-      cipherProtocol: 'ECDH-ES+A256GCM',
-      cipherIvBase64: 'AAAAAAAAAAAAAAAA',
-      ciphertextBase64: 'YQ==',
-      cipherAad: `${conversationId}:message:${messageId}:sender:${senderUid}:v2`,
-      ratchetStep: 1,
-      encryptionMode: 'ecdh-p256',
-      voiceDurationSec: 0,
-      mediaLabel: '',
-      mediaSizeKb: 0,
-      timestampLabel: '12:00',
-      clientTimestampMs: Date.now(),
-      attachmentUploadState: 'uploading',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      status: 'sent',
-    });
   });
 
+  const messageRef = doc(senderDb, 'conversations', conversationId, 'messages', messageId);
+  const missingMessage = await assertSucceeds(getDoc(messageRef));
+  assert.equal(missingMessage.exists(), false);
+  const outsiderDb = environment.authenticatedContext('voice_outsider_123', {
+    email_verified: true,
+  }).firestore();
+  await assertFails(getDoc(
+    doc(outsiderDb, 'conversations', conversationId, 'messages', messageId)
+  ));
+  await assertSucceeds(setDoc(messageRef, {
+    id: messageId,
+    conversationId,
+    senderId: senderUid,
+    senderName: 'Voice sender',
+    senderDeviceId: 'dev_primary_web',
+    participantIds: [senderUid, 'voice_peer_123'],
+    kind: 'media',
+    plaintext: '',
+    encryptionVersion: 2,
+    keyEnvelopes: [
+      { recipientUid: senderUid, ciphertextBase64: 'YQ==' },
+      { recipientUid: 'voice_peer_123', ciphertextBase64: 'YQ==' },
+    ],
+    cipherAlgorithm: 'AES-256-GCM',
+    cipherProtocol: 'ECDH-ES+A256GCM',
+    cipherIvBase64: 'AAAAAAAAAAAAAAAA',
+    ciphertextBase64: 'YQ==',
+    cipherAad: `${conversationId}:message:${messageId}:sender:${senderUid}:v2`,
+    ratchetStep: 1,
+    encryptionMode: 'ecdh-p256',
+    voiceDurationSec: 0,
+    mediaLabel: 'photo.jpg',
+    mediaSizeKb: 1,
+    timestampLabel: '12:00',
+    clientTimestampMs: Date.now(),
+    attachmentUploadState: 'uploading',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    status: 'sent',
+  }));
+  await assertSucceeds(setDoc(
+    doc(senderDb, 'conversations', conversationId, 'messages', messageId, 'attachmentChunks', 'chunk_000'),
+    { ciphertextBase64: 'Y2lwaGVydGV4dA==' }
+  ));
   await assertSucceeds(
     updateDoc(doc(senderDb, 'conversations', conversationId, 'messages', messageId), {
       attachmentUploadState: 'ready',
       updatedAt: serverTimestamp(),
     })
   );
+  await assertSucceeds(updateDoc(messageRef, {
+    attachmentUploadState: 'failed',
+    updatedAt: serverTimestamp(),
+  }));
+  await assertSucceeds(updateDoc(messageRef, {
+    attachmentUploadState: 'uploading',
+    ciphertextBase64: 'cmV0cnktY2lwaGVydGV4dA==',
+    cipherIvBase64: 'BBBBBBBBBBBBBBBB',
+    cipherAad: `${conversationId}:message:${messageId}:sender:${senderUid}:v2`,
+    updatedAt: serverTimestamp(),
+  }));
+  const chunksRef = collection(messageRef, 'attachmentChunks');
+  const retryChunks = await assertSucceeds(getDocs(chunksRef));
+  assert.equal(retryChunks.size, 1);
+  await assertSucceeds(deleteDoc(doc(chunksRef, 'chunk_000')));
 });

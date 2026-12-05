@@ -2502,40 +2502,47 @@ async function deleteExpiredFirestoreMessage(conversationId: string, messageId: 
   if (!safeConversationId || !safeMessageId) return;
   const messageRef = doc(db, 'conversations', safeConversationId, 'messages', safeMessageId);
   try {
-    const messageSnapshot = await getDoc(messageRef);
+    const messageSnapshot = await getDocFromServer(messageRef);
     if (!messageSnapshot.exists()) return;
     const expiresAt = messageSnapshot.data().expiresAt as { toMillis?: () => number } | undefined;
     if (!expiresAt?.toMillis || expiresAt.toMillis() > Date.now()) return;
 
     const chunksRef = collection(db, 'conversations', safeConversationId, 'messages', safeMessageId, 'attachmentChunks');
-    const chunks = await getDocs(chunksRef);
+    const chunks = await getDocsFromServer(chunksRef);
     if (chunks.size > MAX_STORED_ATTACHMENT_CHUNK_COUNT) {
       console.warn('Expired message attachment has too many chunks to clean safely.');
       return;
     }
     const conversationRef = doc(db, 'conversations', safeConversationId);
-    const conversationSnapshot = await getDoc(conversationRef);
+    const conversationSnapshot = await getDocFromServer(conversationRef);
     const pinnedMessageIds = Array.isArray(conversationSnapshot.data()?.pinnedMessageIds)
       ? (conversationSnapshot.data()?.pinnedMessageIds as unknown[]).filter((id): id is string => typeof id === 'string')
       : [];
     for (let offset = 0; offset < chunks.docs.length; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
-      const batch = writeBatch(db);
-      chunks.docs
-        .slice(offset, offset + ATTACHMENT_CHUNK_BATCH_SIZE)
-        .forEach((chunk) => batch.delete(chunk.ref));
-      await batch.commit();
-    }
-    const batch = writeBatch(db);
-    batch.delete(messageRef);
-    if (pinnedMessageIds.includes(safeMessageId)) {
-      batch.update(conversationRef, {
-        pinnedMessageIds: pinnedMessageIds.filter((id) => id !== safeMessageId),
-        updatedAt: serverTimestamp(),
+      await commitFirestoreBatchWithRetry(() => {
+        const batch = writeBatch(db);
+        chunks.docs
+          .slice(offset, offset + ATTACHMENT_CHUNK_BATCH_SIZE)
+          .forEach((chunk) => batch.delete(chunk.ref));
+        return batch;
       });
     }
-    await batch.commit();
+    await commitFirestoreBatchWithRetry(() => {
+      const batch = writeBatch(db);
+      batch.delete(messageRef);
+      if (pinnedMessageIds.includes(safeMessageId)) {
+        batch.update(conversationRef, {
+          pinnedMessageIds: pinnedMessageIds.filter((id) => id !== safeMessageId),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return batch;
+    });
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, `conversations/${safeConversationId}/messages/${safeMessageId}`);
+    console.warn(
+      `Could not clean up expired message ${safeConversationId}/${safeMessageId}:`,
+      error
+    );
   }
 }
 

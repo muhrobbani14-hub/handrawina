@@ -91,6 +91,7 @@ const MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES = MAX_CHAT_ATTACHMENT_SIZE_BYTES + 16
 const STREAM_TO_FILE_DOWNLOAD_THRESHOLD_BYTES = 32 * 1024 * 1024;
 const AUTO_PREVIEW_IMAGE_SIZE_LIMIT_BYTES = 2 * 1024 * 1024;
 const AUTO_PREVIEW_IMAGES_PER_CONVERSATION = 5;
+const CHAT_MESSAGE_RENDER_BATCH_SIZE = 120;
 const VOICE_RECORDING_BITRATE = 32_000;
 const PREVIEWABLE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 const PREVIEWABLE_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm'];
@@ -521,6 +522,11 @@ export function ChatWorkspace({
   const [hidingMessageId, setHidingMessageId] = useState<string | null>(null);
   const [pinSavingMessageId, setPinSavingMessageId] = useState<string | null>(null);
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
+  const [messageWindow, setMessageWindow] = useState<{
+    conversationId: string;
+    firstMessageId: string;
+  } | null>(null);
+  const [pendingMessageJumpId, setPendingMessageJumpId] = useState<string | null>(null);
 
   // Voice recording state
   const [recordingVoice, setRecordingVoice] = useState(false);
@@ -1047,6 +1053,13 @@ export function ChatWorkspace({
   const activeMessages = (activeConv ? messagesByConv[activeConv.id] ?? [] : []).filter(
     (message) => !hiddenMessageIdSet.has(message.id)
   );
+  const anchoredMessageIndex = messageWindow?.conversationId === activeConv?.id
+    ? activeMessages.findIndex((message) => message.id === messageWindow.firstMessageId)
+    : -1;
+  const visibleMessageStartIndex = anchoredMessageIndex >= 0
+    ? anchoredMessageIndex
+    : Math.max(0, activeMessages.length - CHAT_MESSAGE_RENDER_BATCH_SIZE);
+  const visibleMessages = activeMessages.slice(visibleMessageStartIndex);
   const autoPreviewMessageSignature = activeMessages
     .map((message) => `${message.id}:${message.attachmentUploadState ?? ''}:${message.mediaAttachment?.sizeBytes ?? ''}:${message.mediaAttachment?.contentType ?? ''}`)
     .join('|');
@@ -1339,13 +1352,22 @@ export function ChatWorkspace({
       return;
     }
 
+    const targetIndex = activeMessages.findIndex((message) => message.id === pendingSearchTarget.messageId);
+    if (targetIndex < visibleMessageStartIndex) {
+      const firstMessage = activeMessages[Math.max(0, targetIndex - 30)];
+      if (firstMessage) {
+        setMessageWindow({ conversationId: pendingSearchTarget.conversationId, firstMessageId: firstMessage.id });
+      }
+      return;
+    }
+
     const target = Array.from(
       document.querySelectorAll<HTMLElement>('[data-message-id]')
     ).find((element) => element.dataset.messageId === pendingSearchTarget.messageId);
     target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     setSearchHitId(pendingSearchTarget.messageId);
     setPendingSearchTarget(null);
-  }, [pendingSearchTarget, activeConvId, activeMessages]);
+  }, [pendingSearchTarget, activeConvId, activeMessages, visibleMessageStartIndex]);
 
   useEffect(() => {
     if (!recordingVoice) {
@@ -2116,19 +2138,42 @@ export function ChatWorkspace({
   const handleJumpToMessage = (messageId: string) => {
     setShowSharedMedia(false);
     setShowStarredMessages(false);
+    const messageIndex = activeMessages.findIndex((message) => message.id === messageId);
+    if (messageIndex < 0) {
+      setChatActionError('Pesan asal tidak ditemukan di obrolan ini.');
+      return;
+    }
+    if (messageIndex < visibleMessageStartIndex) {
+      const firstMessage = activeMessages[Math.max(0, messageIndex - 30)];
+      if (firstMessage && activeConv) {
+        setMessageWindow({ conversationId: activeConv.id, firstMessageId: firstMessage.id });
+      }
+    }
+    setPendingMessageJumpId(messageId);
+  };
+
+  useEffect(() => {
+    if (!pendingMessageJumpId) return;
+    const messageIndex = activeMessages.findIndex((message) => message.id === pendingMessageJumpId);
+    if (messageIndex < 0) {
+      setChatActionError('Pesan asal tidak ditemukan di obrolan ini.');
+      setPendingMessageJumpId(null);
+      return;
+    }
+    if (messageIndex < visibleMessageStartIndex) return;
     window.requestAnimationFrame(() => {
       const target = Array.from(
         document.querySelectorAll<HTMLElement>('[data-message-id]')
-      ).find((element) => element.dataset.messageId === messageId);
+      ).find((element) => element.dataset.messageId === pendingMessageJumpId);
       if (!target) {
-        setChatActionError('Pesan asal tidak ditemukan di obrolan ini.');
         return;
       }
       setChatActionError(null);
-      setReplyJumpedMessageId(messageId);
+      setReplyJumpedMessageId(pendingMessageJumpId);
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setPendingMessageJumpId(null);
     });
-  };
+  }, [pendingMessageJumpId, activeMessages, visibleMessageStartIndex]);
 
   const handleSendProductCard = async (prod: BusinessProduct) => {
     if (!activeConv) return;
@@ -2922,7 +2967,25 @@ export function ChatWorkspace({
                 className="h-full overflow-y-auto px-4 sm:px-6 py-5 space-y-3"
                 data-testid="message-feed"
               >
-              {activeMessages.map((msg) => {
+              {visibleMessageStartIndex > 0 && activeConv && (
+                <div className="flex justify-center pb-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const firstMessage = activeMessages[
+                        Math.max(0, visibleMessageStartIndex - CHAT_MESSAGE_RENDER_BATCH_SIZE)
+                      ];
+                      if (firstMessage) {
+                        setMessageWindow({ conversationId: activeConv.id, firstMessageId: firstMessage.id });
+                      }
+                    }}
+                    className="rounded-full border border-white/12 bg-white/5 px-4 py-2 text-xs text-slate-300 hover:bg-white/10 hover:text-white"
+                  >
+                    Muat {Math.min(CHAT_MESSAGE_RENDER_BATCH_SIZE, visibleMessageStartIndex)} pesan sebelumnya
+                  </button>
+                </div>
+              )}
+              {visibleMessages.map((msg) => {
                 if (msg.kind === 'system') {
                   return (
                     <div key={msg.id} data-message-id={msg.id} className="flex justify-center my-2">

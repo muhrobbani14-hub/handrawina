@@ -1800,6 +1800,10 @@ export async function sendFirestoreEncryptedMessage(params: {
     updatedAt: serverTimestamp(),
   };
 
+  let messageWriteCommitted = false;
+  let failedOperationType = pendingUploadData ? OperationType.UPDATE : OperationType.CREATE;
+  let failedPath = `conversations/${convId}/messages/${messageId}`;
+  let failedStage = pendingUploadData ? 'update pending message' : 'create message and update conversation';
   try {
     await commitFirestoreBatchWithRetry(() => {
       const batch = writeBatch(db);
@@ -1826,10 +1830,16 @@ export async function sendFirestoreEncryptedMessage(params: {
       });
       return batch;
     });
+    messageWriteCommitted = true;
     if (params.attachment && mediaAttachment && mediaChunkCryptoContext) {
       const attachment = params.attachment;
       const cryptoContext = mediaChunkCryptoContext;
-      if (pendingUploadData) await clearAttachmentChunkDocuments(messageRef);
+      if (pendingUploadData) {
+        failedOperationType = OperationType.LIST;
+        failedPath = `${messageRef.path}/attachmentChunks`;
+        failedStage = 'clear previous attachment chunks';
+        await clearAttachmentChunkDocuments(messageRef);
+      }
       const attachmentAad = `${convId}:attachment:${messageId}:sender:${senderUid}:v1`;
       params.onAttachmentProgress?.('uploading', {
         uploadedBytes: 0,
@@ -1857,13 +1867,22 @@ export async function sendFirestoreEncryptedMessage(params: {
             };
           })
         );
+        failedOperationType = OperationType.CREATE;
+        failedPath = `${messageRef.path}/attachmentChunks/${chunkWrites.map((write) => write.ref.id).join(',')}`;
+        failedStage = `upload encrypted attachment chunks ${offset}-${pageEnd - 1}`;
         await commitAttachmentChunkBatch(chunkWrites);
+        failedOperationType = OperationType.UPDATE;
+        failedPath = messageRef.path;
+        failedStage = `update attachment upload progress after chunk ${pageEnd - 1}`;
         await updateDoc(messageRef, { updatedAt: serverTimestamp() });
         params.onAttachmentProgress?.('uploading', {
           uploadedBytes: Math.min(pageEnd * ATTACHMENT_CHUNK_SIZE_BYTES, attachment.size),
           totalBytes: attachment.size,
         });
       }
+      failedOperationType = OperationType.UPDATE;
+      failedPath = messageRef.path;
+      failedStage = 'mark encrypted attachment ready';
       await updateDoc(messageRef, {
         attachmentUploadState: 'ready',
         updatedAt: serverTimestamp(),
@@ -1874,21 +1893,25 @@ export async function sendFirestoreEncryptedMessage(params: {
       });
     }
   } catch (error) {
-    if (params.attachment) {
+    if (params.attachment && messageWriteCommitted) {
+      let cleanupStage = 'read message before cleanup';
       try {
         const failedMessage = await getDocFromServer(messageRef);
         if (failedMessage.exists() && failedMessage.data().attachmentUploadState === 'uploading') {
+          cleanupStage = 'remove incomplete attachment chunks';
           await clearAttachmentChunkDocuments(messageRef);
+          cleanupStage = 'mark attachment upload as failed';
           await updateDoc(messageRef, {
             attachmentUploadState: 'failed',
             updatedAt: serverTimestamp(),
           });
         }
       } catch (cleanupError) {
-        console.warn('Could not clean up failed chat attachment upload:', cleanupError);
+        console.warn(`Could not ${cleanupStage} after ${failedStage}:`, cleanupError);
       }
     }
-    handleFirestoreError(error, pendingUploadData ? OperationType.UPDATE : OperationType.CREATE, `conversations/${convId}/messages/${messageId}`);
+    console.error(`Encrypted message send failed during ${failedStage} at ${failedPath}.`);
+    handleFirestoreError(error, failedOperationType, failedPath);
   }
   return messageId;
 }

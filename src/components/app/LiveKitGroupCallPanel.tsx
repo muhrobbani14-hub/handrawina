@@ -15,6 +15,7 @@ import {
 import {
   Mic,
   MicOff,
+  Monitor,
   PhoneOff,
   RefreshCw,
   UserPlus,
@@ -85,6 +86,7 @@ interface ParticipantMedia {
   id: string;
   name: string;
   videoStream: MediaStream | null;
+  screenShareStream: MediaStream | null;
   audioTrack: RemoteTrack | null;
 }
 
@@ -176,6 +178,7 @@ function getParticipantStreams(
   id: string,
   name: string,
   track: RemoteTrack,
+  source: Track.Source,
   stopped = false
 ): Record<string, ParticipantMedia> {
   if (!id) return participants;
@@ -183,16 +186,19 @@ function getParticipantStreams(
     id,
     name: name || 'Peserta',
     videoStream: null,
+    screenShareStream: null,
     audioTrack: null,
   };
   const updated: ParticipantMedia = {
     ...existing,
     name: name || existing.name,
     ...(track.kind === 'video'
-      ? { videoStream: stopped ? null : new MediaStream([track.mediaStreamTrack]) }
+      ? source === Track.Source.ScreenShare
+        ? { screenShareStream: stopped ? null : new MediaStream([track.mediaStreamTrack]) }
+        : { videoStream: stopped ? null : new MediaStream([track.mediaStreamTrack]) }
       : { audioTrack: stopped ? null : track }),
   };
-  if (stopped && !updated.videoStream && !updated.audioTrack) {
+  if (stopped && !updated.videoStream && !updated.screenShareStream && !updated.audioTrack) {
     const { [id]: _removed, ...remaining } = participants;
     return remaining;
   }
@@ -202,20 +208,23 @@ function getParticipantStreams(
 function ParticipantTile({
   name,
   videoStream,
+  screenShareStream,
   audioTrack,
   local = false,
 }: {
   name: string;
   videoStream: MediaStream | null;
+  screenShareStream: MediaStream | null;
   audioTrack: RemoteTrack | null;
   local?: boolean;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const displayedVideoStream = screenShareStream ?? videoStream;
 
   useEffect(() => {
-    if (videoRef.current) videoRef.current.srcObject = videoStream;
-  }, [videoStream]);
+    if (videoRef.current) videoRef.current.srcObject = displayedVideoStream;
+  }, [displayedVideoStream]);
 
   useEffect(() => {
     const audioElement = audioRef.current;
@@ -228,17 +237,17 @@ function ParticipantTile({
 
   return (
     <div className="relative aspect-video min-h-32 overflow-hidden rounded-md border border-amber-200/20 bg-stone-900">
-      {videoStream && (
+      {displayedVideoStream && (
         <video
           ref={videoRef}
           autoPlay
           playsInline
           muted={local}
-          className="absolute inset-0 h-full w-full object-cover"
+          className={`absolute inset-0 h-full w-full ${screenShareStream ? 'object-contain bg-black' : 'object-cover'}`}
         />
       )}
       {!local && audioTrack && <audio ref={audioRef} autoPlay playsInline />}
-      {!videoStream && (
+      {!displayedVideoStream && (
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-amber-400/20 font-semibold text-amber-100">
             {name
@@ -251,7 +260,7 @@ function ParticipantTile({
         </div>
       )}
       <div className="absolute inset-x-0 bottom-0 bg-stone-950/75 px-2.5 py-1.5 text-xs text-stone-100">
-        {name}{local ? ' (Anda)' : ''}
+        {name}{local ? ' (Anda)' : ''}{screenShareStream ? ' · Berbagi layar' : ''}
       </div>
     </div>
   );
@@ -306,9 +315,12 @@ export function LiveKitGroupCallPanel({
   const [localParticipantId, setLocalParticipantId] = useState<string | null>(null);
   const [participants, setParticipants] = useState<Record<string, ParticipantMedia>>({});
   const [localVideoStream, setLocalVideoStream] = useState<MediaStream | null>(null);
+  const [localScreenShareStream, setLocalScreenShareStream] = useState<MediaStream | null>(null);
   const [microphoneOn, setMicrophoneOn] = useState(true);
   const [cameraOn, setCameraOn] = useState(true);
   const [cameraSwitching, setCameraSwitching] = useState(false);
+  const [screenSharing, setScreenSharing] = useState(false);
+  const [screenShareBusy, setScreenShareBusy] = useState(false);
   const [connected, setConnected] = useState(false);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [meetingState, setMeetingState] = useState('Menyiapkan panggilan');
@@ -332,6 +344,9 @@ export function LiveKitGroupCallPanel({
       contact.contactUid !== oneToOneCall?.peerUid &&
       contacts.findIndex((entry) => entry.contactUid === contact.contactUid) === index
   );
+  const canShareScreen =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.mediaDevices?.getDisplayMedia === 'function';
   const maximumSelectedContacts = oneToOneCall
     ? GROUP_CALL_MAX_PARTICIPANTS - 2
     : GROUP_CALL_MAX_PARTICIPANTS - 1;
@@ -462,6 +477,9 @@ export function LiveKitGroupCallPanel({
         upgradeCompletionRoomRef.current = null;
         setParticipants({});
         setLocalVideoStream(null);
+        setLocalScreenShareStream(null);
+        setScreenSharing(false);
+        setScreenShareBusy(false);
         setConnected(false);
         setAudioPlaybackBlocked(false);
         setElapsedSeconds(0);
@@ -570,6 +588,7 @@ export function LiveKitGroupCallPanel({
       const updateRemoteTrack = (
         track: RemoteTrack,
         participant: { identity: string; name?: string },
+        source: Track.Source,
         stopped = false
       ) => {
         setParticipants((current) =>
@@ -578,15 +597,22 @@ export function LiveKitGroupCallPanel({
             participant.identity,
             participant.name || 'Peserta',
             track,
+            source,
             stopped
           )
         );
       };
-      room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
-        updateRemoteTrack(track, participant);
+      room.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
+        updateRemoteTrack(track, participant, publication.source);
       });
-      room.on(RoomEvent.TrackUnsubscribed, (track, _publication, participant) => {
-        updateRemoteTrack(track, participant, true);
+      room.on(RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+        updateRemoteTrack(track, participant, publication.source, true);
+      });
+      room.on(RoomEvent.LocalTrackUnpublished, (publication) => {
+        if (publication.source === Track.Source.ScreenShare) {
+          setScreenSharing(false);
+          setLocalScreenShareStream(null);
+        }
       });
       room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
         setAudioPlaybackBlocked(!room.canPlaybackAudio);
@@ -632,6 +658,8 @@ export function LiveKitGroupCallPanel({
       setParticipants({});
       setMicrophoneOn(true);
       setCameraOn(call.mode === 'video');
+      setScreenSharing(false);
+      setLocalScreenShareStream(null);
       setMeetingState('Menghubungkan ke LiveKit dengan E2EE...');
 
       try {
@@ -1016,6 +1044,43 @@ export function LiveKitGroupCallPanel({
     }
   };
 
+  const toggleScreenShare = async () => {
+    const room = liveKitRoomRef.current;
+    if (!room || screenShareBusy) return;
+    if (!canShareScreen) {
+      setError('Berbagi layar tidak didukung oleh browser atau perangkat ini.');
+      return;
+    }
+    setScreenShareBusy(true);
+    setError(null);
+    try {
+      if (screenSharing) {
+        await room.localParticipant.setScreenShareEnabled(false);
+        setScreenSharing(false);
+        setLocalScreenShareStream(null);
+        return;
+      }
+      const publication = await room.localParticipant.setScreenShareEnabled(true, {
+        audio: false,
+        contentHint: 'detail',
+      });
+      const track = publication?.track?.mediaStreamTrack;
+      if (!track) throw new Error('Browser tidak mengembalikan track berbagi layar.');
+      setLocalScreenShareStream(new MediaStream([track]));
+      setScreenSharing(true);
+    } catch (shareError) {
+      const message =
+        shareError instanceof DOMException && shareError.name === 'NotAllowedError'
+          ? 'Berbagi layar dibatalkan atau izin layar ditolak.'
+          : getErrorMessage(shareError, 'Gagal memulai berbagi layar.');
+      setError(message);
+      setScreenSharing(false);
+      setLocalScreenShareStream(null);
+    } finally {
+      setScreenShareBusy(false);
+    }
+  };
+
   const rotateCamera = async () => {
     const room = liveKitRoomRef.current;
     if (!room || !cameraOn || cameraSwitching) return;
@@ -1227,6 +1292,7 @@ export function LiveKitGroupCallPanel({
                 <ParticipantTile
                   name={displayName || firebaseUser?.displayName || 'Anda'}
                   videoStream={cameraOn ? localVideoStream : null}
+                  screenShareStream={localScreenShareStream}
                   audioTrack={null}
                   local
                 />
@@ -1235,6 +1301,7 @@ export function LiveKitGroupCallPanel({
                     key={participant.id}
                     name={participant.name}
                     videoStream={participant.videoStream}
+                    screenShareStream={participant.screenShareStream}
                     audioTrack={participant.audioTrack}
                   />
                 ))}
@@ -1272,6 +1339,25 @@ export function LiveKitGroupCallPanel({
                 >
                   {microphoneOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
                   {microphoneOn ? 'Bisukan' : 'Nyalakan mikrofon'}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={screenSharing}
+                  disabled={!canShareScreen || screenShareBusy}
+                  title={
+                    canShareScreen
+                      ? 'Bagikan layar; konten tetap dienkripsi end-to-end'
+                      : 'Berbagi layar tidak tersedia di browser atau perangkat ini'
+                  }
+                  onClick={() => void toggleScreenShare()}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-stone-700 bg-stone-800 px-3 py-2 text-xs text-stone-100 hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Monitor className="h-4 w-4" aria-hidden="true" />
+                  {screenShareBusy
+                    ? 'Memulai berbagi layar...'
+                    : screenSharing
+                      ? 'Berhenti berbagi layar'
+                      : 'Bagikan layar'}
                 </button>
                 {activeGroupCall.mode === 'video' && (
                   <>

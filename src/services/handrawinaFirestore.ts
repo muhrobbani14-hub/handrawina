@@ -3199,6 +3199,17 @@ export async function logFirestoreCall(
   }
 }
 
+export async function deleteFirestoreCallLog(uid: string, callId: string): Promise<void> {
+  const safeUid = sanitizeFirestoreId(uid, 'user');
+  const safeCallId = sanitizeFirestoreId(callId, 'call');
+  if (!safeUid || !safeCallId) throw new Error('ID riwayat panggilan tidak valid.');
+  try {
+    await deleteDoc(doc(db, 'users', safeUid, 'callLogs', safeCallId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${safeUid}/callLogs/${safeCallId}`);
+  }
+}
+
 // =========================================================================
 // WhatsApp-Style Phone Directory Lookup & Personal Saved Contacts Book
 // =========================================================================

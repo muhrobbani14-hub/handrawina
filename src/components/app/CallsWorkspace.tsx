@@ -13,6 +13,7 @@ import {
   PhoneOff,
   PhoneOutgoing,
   RefreshCw,
+  Trash2,
   Users,
   Video,
   VideoOff,
@@ -40,6 +41,7 @@ interface CallsWorkspaceProps {
   activeCall: ActiveCallSession | null;
   onEndCall: (durationSec: number) => Promise<void>;
   onCallAgain: (record: CallRecord) => void;
+  onDeleteCall: (callId: string) => Promise<void>;
   callConnected: boolean;
   groupCallActive: boolean;
   remoteStream?: MediaStream | null;
@@ -75,6 +77,7 @@ export function CallsWorkspace({
   activeCall,
   onEndCall,
   onCallAgain,
+  onDeleteCall,
   callConnected,
   groupCallActive,
   remoteStream = null,
@@ -101,6 +104,8 @@ export function CallsWorkspace({
 }: CallsWorkspaceProps) {
   const [muted, setMuted] = useState(false);
   const [callHistoryFilter, setCallHistoryFilter] = useState<'all' | 'missed'>('all');
+  const [deletingCallId, setDeletingCallId] = useState<string | null>(null);
+  const [callHistoryError, setCallHistoryError] = useState<string | null>(null);
   const visibleCallRecords = useMemo(
     () => callRecords.filter((record) => {
       if (callHistoryFilter === 'all') return true;
@@ -811,6 +816,11 @@ export function CallsWorkspace({
             </div>
           </div>
           <div className="overflow-x-auto">
+            {callHistoryError && (
+              <p role="alert" className="border-b border-red-400/20 bg-red-950/40 px-4 py-2 text-xs text-red-200">
+                {callHistoryError}
+              </p>
+            )}
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-amber-200/12 text-stone-400">
@@ -874,15 +884,40 @@ export function CallsWorkspace({
                     </td>
                     <td className="py-3 px-4 text-stone-400">{rec.startedAt}</td>
                     <td className="py-3 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onCallAgain(rec)}
-                        aria-label={`${rec.mode === 'video' ? 'Video call' : 'Panggil'} kembali ${rec.peerName}`}
-                        title={`${rec.mode === 'video' ? 'Video call' : 'Panggil'} kembali`}
-                        className="inline-flex items-center justify-center rounded-full border border-amber-200/20 p-2 text-amber-200 transition-colors hover:bg-amber-400/15 hover:text-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-                      >
-                        <PhoneCall className="h-4 w-4" aria-hidden="true" />
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onCallAgain(rec)}
+                          aria-label={`${rec.mode === 'video' ? 'Video call' : 'Panggil'} kembali ${rec.peerName}`}
+                          title={`${rec.mode === 'video' ? 'Video call' : 'Panggil'} kembali`}
+                          className="inline-flex items-center justify-center rounded-full border border-amber-200/20 p-2 text-amber-200 transition-colors hover:bg-amber-400/15 hover:text-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                        >
+                          <PhoneCall className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(deletingCallId)}
+                          onClick={() => {
+                            if (!window.confirm(`Hapus riwayat panggilan dengan ${rec.peerName}?`)) return;
+                            setCallHistoryError(null);
+                            setDeletingCallId(rec.id);
+                            void onDeleteCall(rec.id)
+                              .catch((error: unknown) => {
+                                setCallHistoryError(
+                                  error instanceof Error
+                                    ? error.message
+                                    : 'Riwayat panggilan gagal dihapus.'
+                                );
+                              })
+                              .finally(() => setDeletingCallId(null));
+                          }}
+                          aria-label={`Hapus riwayat panggilan dengan ${rec.peerName}`}
+                          title="Hapus riwayat panggilan"
+                          className="inline-flex items-center justify-center rounded-full border border-red-300/20 p-2 text-red-200 transition-colors hover:bg-red-400/10 disabled:cursor-wait disabled:opacity-50"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
                     </td>
                     <td className="py-3 px-4 font-mono tabular-nums text-right text-stone-200">
                       {rec.outcome && rec.outcome !== 'completed' ? '—' : formatDuration(rec.durationSec)}

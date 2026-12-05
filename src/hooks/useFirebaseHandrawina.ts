@@ -42,6 +42,7 @@ import {
   bootstrapAuthenticatedUser,
   createFirestoreGroupConversation,
   createFirestoreStatus,
+  deleteFirestoreCallLog,
   deleteFirestoreStatus,
   deleteUserContact,
   downloadFirestoreEncryptedAttachment,
@@ -256,6 +257,7 @@ export interface FirebaseHandrawinaState {
   }) => Promise<{ ok: boolean; message: string }>;
   resetSettings: () => Promise<void>;
   logCall: (params: Omit<CallRecord, 'id' | 'startedAt'>) => Promise<void>;
+  deleteCallLog: (callId: string) => Promise<void>;
   getPeerUidForConversation: (conversationId: string) => string | undefined;
 }
 
@@ -1384,6 +1386,14 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     [firebaseUser]
   );
 
+  const deleteCallLog = useCallback(
+    async (callId: string) => {
+      if (!firebaseUser) throw new Error('Masuk akun untuk menghapus riwayat panggilan.');
+      await deleteFirestoreCallLog(firebaseUser.uid, callId);
+    },
+    [firebaseUser]
+  );
+
   const getPeerUidForConversation = useCallback(
     (conversationId: string): string | undefined => {
       if (!firebaseUser) return undefined;
@@ -1508,6 +1518,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     saveSettings,
     resetSettings,
     logCall,
+    deleteCallLog,
     getPeerUidForConversation,
   };
 }

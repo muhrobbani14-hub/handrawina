@@ -43,6 +43,8 @@ export interface EncryptedMediaAttachment {
   chunkCount: number;
   /** Omitted in older messages, which use 256 KiB chunks. */
   chunkSizeBytes?: number;
+  /** New uploads encrypt each stored chunk independently to avoid buffering the full file. */
+  chunkedEncryptionVersion?: 1;
 }
 
 export const LEGACY_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES = 256 * 1024;

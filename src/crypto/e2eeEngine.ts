@@ -74,7 +74,7 @@ export async function encryptMediaAttachment(params: {
   const encrypted = await subtle.encrypt(
     {
       name: 'AES-GCM',
-      iv,
+      iv: iv as BufferSource,
       additionalData: textEncoder.encode(params.aad),
     },
     key,
@@ -110,6 +110,91 @@ export async function decryptMediaAttachment(params: {
       name: 'AES-GCM',
       iv: iv as BufferSource,
       additionalData: textEncoder.encode(params.aad),
+    },
+    key,
+    params.ciphertext as BufferSource
+  );
+  return new Uint8Array(decrypted);
+}
+
+export interface MediaAttachmentChunkCryptoContext {
+  key: CryptoKey;
+  fileKeyBase64: string;
+  ivBase64: string;
+}
+
+export async function createMediaAttachmentChunkCryptoContext(): Promise<MediaAttachmentChunkCryptoContext> {
+  const keyBytes = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  const key = await getSubtle().importKey(
+    'raw',
+    keyBytes as BufferSource,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt']
+  );
+  const ivBytes = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  return { key, fileKeyBase64: bytesToBase64(keyBytes), ivBase64: bytesToBase64(ivBytes) };
+}
+
+export async function importMediaAttachmentChunkKey(fileKeyBase64: string): Promise<CryptoKey> {
+  const keyBytes = base64ToBytes(fileKeyBase64);
+  if (keyBytes.byteLength !== 32) throw new Error('Kunci lampiran tidak valid.');
+  return getSubtle().importKey(
+    'raw',
+    keyBytes as BufferSource,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt']
+  );
+}
+
+function deriveAttachmentChunkIv(ivBase64: string, chunkIndex: number): Uint8Array {
+  const baseIv = base64ToBytes(ivBase64);
+  if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex > 0xffffffff || baseIv.byteLength !== 12) {
+    throw new Error('Indeks atau IV bagian lampiran tidak valid.');
+  }
+  const iv = new Uint8Array(12);
+  iv.set(baseIv.subarray(0, 8));
+  new DataView(iv.buffer).setUint32(8, chunkIndex, false);
+  return iv;
+}
+
+export async function encryptMediaAttachmentChunk(params: {
+  plaintext: Uint8Array;
+  context: MediaAttachmentChunkCryptoContext;
+  aad: string;
+  chunkIndex: number;
+}): Promise<Uint8Array> {
+  if (params.plaintext.byteLength === 0) throw new Error('Bagian lampiran kosong.');
+  const iv = deriveAttachmentChunkIv(params.context.ivBase64, params.chunkIndex);
+  const encrypted = await getSubtle().encrypt(
+    {
+      name: 'AES-GCM',
+      iv: iv as BufferSource,
+      additionalData: textEncoder.encode(`${params.aad}:chunk:${params.chunkIndex}`),
+    },
+    params.context.key,
+    params.plaintext as BufferSource
+  );
+  return new Uint8Array(encrypted);
+}
+
+export async function decryptMediaAttachmentChunk(params: {
+  ciphertext: Uint8Array;
+  fileKeyBase64: string;
+  ivBase64: string;
+  aad: string;
+  chunkIndex: number;
+  key?: CryptoKey;
+}): Promise<Uint8Array> {
+  if (params.ciphertext.byteLength < 17) throw new Error('Ciphertext bagian lampiran tidak valid.');
+  const key = params.key ?? await importMediaAttachmentChunkKey(params.fileKeyBase64);
+  const iv = deriveAttachmentChunkIv(params.ivBase64, params.chunkIndex);
+  const decrypted = await getSubtle().decrypt(
+    {
+      name: 'AES-GCM',
+      iv: iv as BufferSource,
+      additionalData: textEncoder.encode(`${params.aad}:chunk:${params.chunkIndex}`),
     },
     key,
     params.ciphertext as BufferSource

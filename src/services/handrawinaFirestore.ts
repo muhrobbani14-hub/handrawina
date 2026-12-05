@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  documentId,
   limit,
   onSnapshot,
   orderBy,
@@ -20,6 +21,7 @@ import {
   where,
   writeBatch,
   type DocumentData,
+  type DocumentReference,
   type QueryDocumentSnapshot,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -51,6 +53,10 @@ import {
   base64ToBytes,
   bytesToBase64,
   decryptMediaAttachment,
+  decryptMediaAttachmentChunk,
+  createMediaAttachmentChunkCryptoContext,
+  encryptMediaAttachmentChunk,
+  importMediaAttachmentChunkKey,
   encryptMediaAttachment,
   encryptE2eePayloadForRecipients,
   encryptCloudBackup,
@@ -111,9 +117,35 @@ const USER_DIRECTORY_PAGE_SIZE = 25;
 const ATTACHMENT_CHUNK_SIZE_BYTES = CHAT_ATTACHMENT_CHUNK_SIZE_BYTES;
 const MAX_ATTACHMENT_CHUNK_COUNT = MAX_CHAT_ATTACHMENT_CHUNK_COUNT;
 const MAX_LEGACY_ATTACHMENT_CHUNK_COUNT = 256;
-const MAX_STORED_ATTACHMENT_CHUNK_COUNT = MAX_LEGACY_ATTACHMENT_CHUNK_COUNT;
+const MAX_STORED_ATTACHMENT_CHUNK_COUNT = 512;
 const MAX_ATTACHMENT_CHUNK_BASE64_LENGTH = 700_000;
 const ATTACHMENT_CHUNK_BATCH_SIZE = 8;
+
+function toBlobArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
+}
+
+async function clearAttachmentChunkDocuments(
+  messageRef: DocumentReference<DocumentData>
+): Promise<void> {
+  const chunksRef = collection(messageRef, 'attachmentChunks');
+  let removedCount = 0;
+  while (true) {
+    const page = await getDocs(
+      query(chunksRef, orderBy(documentId()), limit(ATTACHMENT_CHUNK_BATCH_SIZE))
+    );
+    if (page.empty) return;
+    removedCount += page.size;
+    if (removedCount > MAX_STORED_ATTACHMENT_CHUNK_COUNT) {
+      throw new Error('Jumlah bagian lampiran tidak valid; lampiran lama tidak diubah.');
+    }
+    const batch = writeBatch(db);
+    page.docs.forEach((chunk) => batch.delete(chunk.ref));
+    await batch.commit();
+  }
+}
 
 function isEncryptedMediaAttachment(value: unknown): value is EncryptedMediaAttachment {
   if (!value || typeof value !== 'object') return false;
@@ -121,10 +153,12 @@ function isEncryptedMediaAttachment(value: unknown): value is EncryptedMediaAtta
   const chunkSizeBytes = attachment.chunkSizeBytes === undefined
     ? LEGACY_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES
     : attachment.chunkSizeBytes;
+  const isChunkedEncryption = attachment.chunkedEncryptionVersion === 1;
+  if (attachment.chunkedEncryptionVersion !== undefined && !isChunkedEncryption) return false;
   const expectedChunkCount =
     typeof attachment.sizeBytes === 'number' && Number.isInteger(attachment.sizeBytes) &&
     typeof chunkSizeBytes === 'number' && Number.isInteger(chunkSizeBytes)
-      ? Math.ceil((attachment.sizeBytes + 16) / chunkSizeBytes)
+      ? Math.ceil((attachment.sizeBytes + (isChunkedEncryption ? 0 : 16)) / chunkSizeBytes)
       : 0;
   return (
     typeof attachment.fileName === 'string' &&
@@ -144,6 +178,7 @@ function isEncryptedMediaAttachment(value: unknown): value is EncryptedMediaAtta
     attachment.ivBase64.length === 16 &&
     (chunkSizeBytes === LEGACY_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES ||
       chunkSizeBytes === CHAT_ATTACHMENT_CHUNK_SIZE_BYTES) &&
+    (!isChunkedEncryption || chunkSizeBytes === CHAT_ATTACHMENT_CHUNK_SIZE_BYTES) &&
     typeof attachment.chunkCount === 'number' &&
     Number.isInteger(attachment.chunkCount) &&
     attachment.chunkCount >= 1 &&
@@ -1525,7 +1560,7 @@ export async function sendFirestoreEncryptedMessage(params: {
   });
   const aad = `${convId}:message:${messageId}:sender:${senderUid}:v2`;
   let mediaAttachment: EncryptedMediaAttachment | undefined;
-  let encryptedFileChunks: Uint8Array[] = [];
+  let mediaChunkCryptoContext: Awaited<ReturnType<typeof createMediaAttachmentChunkCryptoContext>> | null = null;
   if (params.attachment) {
     params.onAttachmentProgress?.('reading');
     const rawFileName = params.attachment.name
@@ -1540,32 +1575,21 @@ export async function sendFirestoreEncryptedMessage(params: {
         ? mimeType
         : 'application/octet-stream';
     const attachmentAad = `${convId}:attachment:${messageId}:sender:${senderUid}:v1`;
-    const plaintextFile = new Uint8Array(await params.attachment.arrayBuffer());
-    params.onAttachmentProgress?.('encrypting');
-    const encryptedFile = await encryptMediaAttachment({
-      plaintext: plaintextFile,
-      aad: attachmentAad,
-    });
-    encryptedFileChunks = [];
-    for (let offset = 0; offset < encryptedFile.ciphertext.length; offset += ATTACHMENT_CHUNK_SIZE_BYTES) {
-      encryptedFileChunks.push(
-        encryptedFile.ciphertext.subarray(offset, offset + ATTACHMENT_CHUNK_SIZE_BYTES)
-      );
-    }
-    if (
-      encryptedFileChunks.length < 1 ||
-      encryptedFileChunks.length > MAX_ATTACHMENT_CHUNK_COUNT
-    ) {
+    const chunkCount = Math.ceil(params.attachment.size / ATTACHMENT_CHUNK_SIZE_BYTES);
+    if (chunkCount < 1 || chunkCount > MAX_ATTACHMENT_CHUNK_COUNT) {
       throw new Error('Lampiran melebihi batas ukuran yang didukung.');
     }
+    params.onAttachmentProgress?.('encrypting');
+    mediaChunkCryptoContext = await createMediaAttachmentChunkCryptoContext();
     mediaAttachment = {
       fileName,
       contentType,
       sizeBytes: params.attachment.size,
-      fileKeyBase64: encryptedFile.fileKeyBase64,
-      ivBase64: encryptedFile.ivBase64,
-      chunkCount: encryptedFileChunks.length,
+      fileKeyBase64: mediaChunkCryptoContext.fileKeyBase64,
+      ivBase64: mediaChunkCryptoContext.ivBase64,
+      chunkCount,
       chunkSizeBytes: ATTACHMENT_CHUNK_SIZE_BYTES,
+      chunkedEncryptionVersion: 1,
     };
   }
   const encrypted = await encryptE2eePayloadForRecipients({
@@ -1665,17 +1689,30 @@ export async function sendFirestoreEncryptedMessage(params: {
   try {
     if (params.attachment) params.onAttachmentProgress?.('uploading');
     await batch.commit();
-    if (params.attachment) {
-      for (let offset = 0; offset < encryptedFileChunks.length; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
+    if (params.attachment && mediaAttachment && mediaChunkCryptoContext) {
+      if (pendingUploadData) await clearAttachmentChunkDocuments(messageRef);
+      const attachmentAad = `${convId}:attachment:${messageId}:sender:${senderUid}:v1`;
+      for (let offset = 0; offset < mediaAttachment.chunkCount; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
         const chunkBatch = writeBatch(db);
-        const chunkPage = encryptedFileChunks.slice(offset, offset + ATTACHMENT_CHUNK_BATCH_SIZE);
-        for (const [pageIndex, chunk] of chunkPage.entries()) {
-          const chunkIndex = offset + pageIndex;
+        const pageEnd = Math.min(offset + ATTACHMENT_CHUNK_BATCH_SIZE, mediaAttachment.chunkCount);
+        for (let chunkIndex = offset; chunkIndex < pageEnd; chunkIndex += 1) {
+          const start = chunkIndex * ATTACHMENT_CHUNK_SIZE_BYTES;
+          const end = Math.min(start + ATTACHMENT_CHUNK_SIZE_BYTES, params.attachment.size);
+          const plaintextChunk = new Uint8Array(
+            await params.attachment.slice(start, end).arrayBuffer()
+          );
+          const ciphertextChunk = await encryptMediaAttachmentChunk({
+            plaintext: plaintextChunk,
+            context: mediaChunkCryptoContext,
+            aad: attachmentAad,
+            chunkIndex,
+          });
           chunkBatch.set(
-            doc(messageRef, 'attachmentChunks', `chunk_${chunkIndex}`),
-            { ciphertextBase64: bytesToBase64(chunk) }
+            doc(messageRef, 'attachmentChunks', `chunk_${String(chunkIndex).padStart(3, '0')}`),
+            { ciphertextBase64: bytesToBase64(ciphertextChunk) }
           );
         }
+        params.onAttachmentProgress?.('uploading');
         await chunkBatch.commit();
       }
       await updateDoc(messageRef, {
@@ -1701,62 +1738,122 @@ export async function downloadFirestoreEncryptedAttachment(params: {
   if (!isEncryptedMediaAttachment(params.attachment)) {
     throw new Error('Metadata lampiran tidak valid.');
   }
-  const chunkSnapshots = await getDocs(
-    collection(db, 'conversations', convId, 'messages', messageId, 'attachmentChunks')
-  );
-  if (chunkSnapshots.size !== params.attachment.chunkCount) {
-    throw new Error('Data lampiran tidak lengkap atau memiliki jumlah bagian yang tidak cocok.');
-  }
-  const chunksByIndex: Array<Uint8Array | undefined> = Array.from(
-    { length: params.attachment.chunkCount },
-    () => undefined
-  );
-  for (const snapshot of chunkSnapshots.docs) {
-    const chunkIndexMatch = /^chunk_(0|[1-9][0-9]*)$/.exec(snapshot.id);
-    const chunkIndex = chunkIndexMatch ? Number(chunkIndexMatch[1]) : -1;
-    if (
-      !Number.isSafeInteger(chunkIndex) ||
-      chunkIndex < 0 ||
-      chunkIndex >= chunksByIndex.length ||
-      chunksByIndex[chunkIndex]
-    ) {
-      throw new Error('Indeks bagian lampiran tidak valid.');
+  const chunksRef = collection(db, 'conversations', convId, 'messages', messageId, 'attachmentChunks');
+  const attachmentAad = `${convId}:attachment:${messageId}:sender:${sanitizeFirestoreId(params.senderUid, 'user')}:v1`;
+  const blobParts: BlobPart[] = [];
+  let plaintextSize = 0;
+
+  if (params.attachment.chunkedEncryptionVersion === 1) {
+    const decryptionKey = await importMediaAttachmentChunkKey(params.attachment.fileKeyBase64);
+    let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
+    let nextChunkIndex = 0;
+    while (true) {
+      const pageQuery = cursor
+        ? query(chunksRef, orderBy(documentId()), startAfter(cursor), limit(ATTACHMENT_CHUNK_BATCH_SIZE))
+        : query(chunksRef, orderBy(documentId()), limit(ATTACHMENT_CHUNK_BATCH_SIZE));
+      const page = await getDocs(pageQuery);
+      if (page.empty) break;
+      for (const snapshot of page.docs) {
+        const chunkIndexMatch = /^chunk_(\d{3})$/.exec(snapshot.id);
+        const chunkIndex = chunkIndexMatch ? Number(chunkIndexMatch[1]) : -1;
+        if (chunkIndex !== nextChunkIndex || chunkIndex >= params.attachment.chunkCount) {
+          throw new Error('Indeks bagian lampiran tidak berurutan atau tidak valid.');
+        }
+        const encoded = snapshot.data()?.ciphertextBase64;
+        if (
+          typeof encoded !== 'string' ||
+          encoded.length === 0 ||
+          encoded.length > MAX_ATTACHMENT_CHUNK_BASE64_LENGTH
+        ) {
+          throw new Error('Data lampiran tidak lengkap atau ukurannya tidak valid.');
+        }
+        const expectedPlaintextSize = Math.min(
+          params.attachment.chunkSizeBytes ?? ATTACHMENT_CHUNK_SIZE_BYTES,
+          params.attachment.sizeBytes - chunkIndex * (params.attachment.chunkSizeBytes ?? ATTACHMENT_CHUNK_SIZE_BYTES)
+        );
+        const ciphertext = base64ToBytes(encoded);
+        if (ciphertext.byteLength !== expectedPlaintextSize + 16) {
+          throw new Error('Ukuran bagian terenkripsi lampiran tidak cocok.');
+        }
+        const plaintext = await decryptMediaAttachmentChunk({
+          ciphertext,
+          fileKeyBase64: params.attachment.fileKeyBase64,
+          ivBase64: params.attachment.ivBase64,
+          aad: attachmentAad,
+          chunkIndex,
+          key: decryptionKey,
+        });
+        if (plaintext.byteLength !== expectedPlaintextSize) {
+          throw new Error('Ukuran bagian hasil dekripsi tidak cocok.');
+        }
+        blobParts.push(toBlobArrayBuffer(plaintext));
+        plaintextSize += plaintext.byteLength;
+        nextChunkIndex += 1;
+      }
+      cursor = page.docs[page.docs.length - 1];
     }
-    const encoded = snapshot.data()?.ciphertextBase64;
-    if (
-      typeof encoded !== 'string' ||
-      encoded.length === 0 ||
-      encoded.length > MAX_ATTACHMENT_CHUNK_BASE64_LENGTH
-    ) {
-      throw new Error('Data lampiran tidak lengkap atau ukurannya tidak valid.');
+    if (nextChunkIndex !== params.attachment.chunkCount) {
+      throw new Error('Lampiran tidak lengkap. Ada bagian yang belum tersedia.');
     }
-    chunksByIndex[chunkIndex] = base64ToBytes(encoded);
+  } else {
+    const chunkSnapshots = await getDocs(chunksRef);
+    if (chunkSnapshots.size !== params.attachment.chunkCount) {
+      throw new Error('Data lampiran tidak lengkap atau memiliki jumlah bagian yang tidak cocok.');
+    }
+    const chunksByIndex: Array<Uint8Array | undefined> = Array.from(
+      { length: params.attachment.chunkCount },
+      () => undefined
+    );
+    for (const snapshot of chunkSnapshots.docs) {
+      const chunkIndexMatch = /^chunk_(0|[1-9][0-9]*)$/.exec(snapshot.id);
+      const chunkIndex = chunkIndexMatch ? Number(chunkIndexMatch[1]) : -1;
+      if (
+        !Number.isSafeInteger(chunkIndex) ||
+        chunkIndex < 0 ||
+        chunkIndex >= chunksByIndex.length ||
+        chunksByIndex[chunkIndex]
+      ) {
+        throw new Error('Indeks bagian lampiran tidak valid.');
+      }
+      const encoded = snapshot.data()?.ciphertextBase64;
+      if (
+        typeof encoded !== 'string' ||
+        encoded.length === 0 ||
+        encoded.length > MAX_ATTACHMENT_CHUNK_BASE64_LENGTH
+      ) {
+        throw new Error('Data lampiran tidak lengkap atau ukurannya tidak valid.');
+      }
+      chunksByIndex[chunkIndex] = base64ToBytes(encoded);
+    }
+    const chunks = chunksByIndex.map((chunk) => {
+      if (!chunk) throw new Error('Bagian lampiran hilang.');
+      return chunk;
+    });
+    const encryptedSize = chunks.reduce((total, chunk) => total + chunk.length, 0);
+    if (encryptedSize !== params.attachment.sizeBytes + 16) {
+      throw new Error('Ukuran data terenkripsi lampiran tidak cocok.');
+    }
+    const ciphertext = new Uint8Array(encryptedSize);
+    let offset = 0;
+    for (const chunk of chunks) {
+      ciphertext.set(chunk, offset);
+      offset += chunk.length;
+    }
+    const plaintext = await decryptMediaAttachment({
+      ciphertext,
+      fileKeyBase64: params.attachment.fileKeyBase64,
+      ivBase64: params.attachment.ivBase64,
+      aad: attachmentAad,
+    });
+    if (plaintext.byteLength !== params.attachment.sizeBytes) {
+      throw new Error('Ukuran hasil dekripsi lampiran tidak cocok.');
+    }
+    blobParts.push(toBlobArrayBuffer(plaintext));
+    plaintextSize = plaintext.byteLength;
   }
-  const chunks = chunksByIndex.map((chunk) => {
-    if (!chunk) throw new Error('Bagian lampiran hilang.');
-    return chunk;
-  });
-  const encryptedSize = chunks.reduce((total, chunk) => total + chunk.length, 0);
-  if (encryptedSize !== params.attachment.sizeBytes + 16) {
-    throw new Error('Ukuran data terenkripsi lampiran tidak cocok.');
-  }
-  const ciphertext = new Uint8Array(encryptedSize);
-  let offset = 0;
-  for (const chunk of chunks) {
-    ciphertext.set(chunk, offset);
-    offset += chunk.length;
-  }
-  const plaintext = await decryptMediaAttachment({
-    ciphertext,
-    fileKeyBase64: params.attachment.fileKeyBase64,
-    ivBase64: params.attachment.ivBase64,
-    aad: `${convId}:attachment:${messageId}:sender:${sanitizeFirestoreId(params.senderUid, 'user')}:v1`,
-  });
-  if (plaintext.byteLength !== params.attachment.sizeBytes) {
+  if (plaintextSize !== params.attachment.sizeBytes) {
     throw new Error('Ukuran hasil dekripsi lampiran tidak cocok.');
   }
-  const blobBuffer = new ArrayBuffer(plaintext.byteLength);
-  new Uint8Array(blobBuffer).set(plaintext);
   const supportedContentTypes = [
     'audio/webm',
     'audio/ogg',
@@ -1772,7 +1869,7 @@ export async function downloadFirestoreEncryptedAttachment(params: {
   const contentType = supportedContentTypes.includes(params.attachment.contentType.toLowerCase())
     ? params.attachment.contentType.toLowerCase()
     : 'application/octet-stream';
-  return new Blob([blobBuffer], { type: contentType });
+  return new Blob(blobParts, { type: contentType });
 }
 
 export async function decryptMessageRecord(

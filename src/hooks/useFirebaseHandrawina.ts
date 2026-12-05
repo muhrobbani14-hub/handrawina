@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import {
   auth,
   registerWithPhoneAndPin,
@@ -54,6 +55,7 @@ import {
   lookupPhoneDirectory,
   markFirestoreMessagesDelivered,
   markFirestoreMessagesRead,
+  loadOlderConversationMessages,
   markFirestoreStatusViewed,
   mintFirestoreQrToken,
   redeemFirestoreQrToken,
@@ -86,6 +88,7 @@ import {
   type EncryptedAttachmentDownloadSink,
   type UserDirectoryCursor,
   type UserDirectoryPage,
+  type ConversationMessagePageInfo,
 } from '../services/handrawinaFirestore';
 import {
   endCallRoom,
@@ -131,6 +134,8 @@ export interface FirebaseHandrawinaState {
   conversationPreferences: Record<string, FirestoreConversationPreference>;
   conversationPreferencesLoaded: boolean;
   loadMessagesForSearch: () => Promise<void>;
+  messageHistoryByConv: Record<string, { hasMore: boolean; loading: boolean }>;
+  loadOlderMessages: (conversationId: string) => Promise<string | null>;
   directoryVisible: boolean;
   unsavedPeerByConv: Record<string, UnsavedPeerInfo | null>;
   messagesByConv: Record<string, ChatMessage[]>;
@@ -263,6 +268,18 @@ export interface FirebaseHandrawinaState {
   getPeerUidForConversation: (conversationId: string) => string | undefined;
 }
 
+function mergeMessagesByChronology(
+  existing: ChatMessage[],
+  incoming: ChatMessage[]
+): ChatMessage[] {
+  const byId = new Map(existing.map((message) => [message.id, message]));
+  for (const message of incoming) byId.set(message.id, message);
+  return [...byId.values()].sort(
+    (left, right) =>
+      (left.createdAtMs ?? 0) - (right.createdAtMs ?? 0) || left.id.localeCompare(right.id)
+  );
+}
+
 export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaState {
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -291,6 +308,16 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
   const [messagesByConv, setMessagesByConv] = useState<Record<string, ChatMessage[]>>({});
   const messagesByConvRef = useRef(messagesByConv);
   messagesByConvRef.current = messagesByConv;
+  const [messageHistoryByConv, setMessageHistoryByConv] = useState<
+    Record<string, { hasMore: boolean; loading: boolean }>
+  >({});
+  const messageHistoryByConvRef = useRef(messageHistoryByConv);
+  messageHistoryByConvRef.current = messageHistoryByConv;
+  const messageHistoryCursorsRef = useRef(
+    new Map<string, QueryDocumentSnapshot<DocumentData> | null>()
+  );
+  const allHistoryLoadedRef = useRef(new Set<string>());
+  const loadingOlderMessagesRef = useRef(new Set<string>());
   const activeConvIdRef = useRef(activeConvId);
   activeConvIdRef.current = activeConvId;
   const searchMessageLoadsRef = useRef(
@@ -334,6 +361,10 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         setMutedConversationIds([]);
         setConversationPreferences({});
         setMessagesByConv({});
+        setMessageHistoryByConv({});
+        messageHistoryCursorsRef.current.clear();
+        allHistoryLoadedRef.current.clear();
+        loadingOlderMessagesRef.current.clear();
         setDevices([]);
         setStatuses([]);
         setCalls([]);
@@ -530,7 +561,10 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       (msgs) => {
         setMessagesByConv((prev) => ({
           ...prev,
-          [activeCloudConv.id]: msgs,
+          [activeCloudConv.id]: mergeMessagesByChronology(
+            prev[activeCloudConv.id] ?? [],
+            msgs
+          ),
         }));
         void markFirestoreMessagesDelivered(
           activeCloudConv.id,
@@ -538,6 +572,17 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
           firebaseUser.uid,
           activeCloudConv.kind === 'group'
         ).catch(() => {});
+      },
+      undefined,
+      {
+        onPageInfo: (pageInfo: ConversationMessagePageInfo) => {
+          messageHistoryCursorsRef.current.set(activeCloudConv.id, pageInfo.cursor);
+          const hasMore = !allHistoryLoadedRef.current.has(activeCloudConv.id) && pageInfo.hasMore;
+          setMessageHistoryByConv((current) => ({
+            ...current,
+            [activeCloudConv.id]: { hasMore, loading: false },
+          }));
+        },
       }
     );
     return () => unsub();
@@ -550,17 +595,76 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     activeCloudConv?.userBPublicKeyX,
   ]);
 
+  const loadOlderMessages = useCallback(
+    async (conversationId: string): Promise<string | null> => {
+      if (!firebaseUser || !identityKey || loadingOlderMessagesRef.current.has(conversationId)) {
+        return null;
+      }
+      const historyState = messageHistoryByConvRef.current[conversationId];
+      const cursor = messageHistoryCursorsRef.current.get(conversationId);
+      if (!historyState?.hasMore || !cursor) return null;
+      const conversation = rawConversationsRef.current.find((item) => item.id === conversationId);
+      if (!conversation) return null;
+
+      loadingOlderMessagesRef.current.add(conversationId);
+      setMessageHistoryByConv((current) => ({
+        ...current,
+        [conversationId]: { hasMore: true, loading: true },
+      }));
+      try {
+        const page = await loadOlderConversationMessages(
+          conversation,
+          firebaseUser.uid,
+          identityKey,
+          cursor
+        );
+        if (auth.currentUser?.uid !== firebaseUser.uid) return null;
+        if (page.cursor) messageHistoryCursorsRef.current.set(conversationId, page.cursor);
+        const hasMore = !allHistoryLoadedRef.current.has(conversationId) && page.hasMore;
+        setMessagesByConv((current) => ({
+          ...current,
+          [conversationId]: mergeMessagesByChronology(current[conversationId] ?? [], page.messages),
+        }));
+        setMessageHistoryByConv((current) => ({
+          ...current,
+          [conversationId]: { hasMore, loading: false },
+        }));
+        void markFirestoreMessagesDelivered(
+          conversationId,
+          page.messages,
+          firebaseUser.uid,
+          conversation.kind === 'group'
+        ).catch(() => {});
+        return page.messages[0]?.id ?? null;
+      } catch (error) {
+        setMessageHistoryByConv((current) => ({
+          ...current,
+          [conversationId]: { hasMore: true, loading: false },
+        }));
+        throw error;
+      } finally {
+        loadingOlderMessagesRef.current.delete(conversationId);
+      }
+    },
+    [firebaseUser, identityKey]
+  );
+
   const loadMessagesForSearch = useCallback(async () => {
     if (!firebaseUser || !identityKey) throw new Error('Akun belum siap untuk mencari pesan.');
     const now = Date.now();
     const conversationsToLoad = rawConversationsRef.current.filter(
       (conversation) => {
         const isActiveConversation = conversation.id === activeConvIdRef.current;
+        const fullHistoryLoaded = allHistoryLoadedRef.current.has(conversation.id);
+        const activeHistory = messageHistoryByConvRef.current[conversation.id];
         const lastLoadedAt = searchMessageLoadTimeRef.current.get(conversation.id) ?? 0;
         const isSearchCacheFresh = now - lastLoadedAt < 15_000;
         return (
-          messagesByConvRef.current[conversation.id] === undefined ||
-          (!isActiveConversation && !isSearchCacheFresh)
+          !fullHistoryLoaded && (
+            messagesByConvRef.current[conversation.id] === undefined ||
+            (isActiveConversation && activeHistory?.hasMore !== false) ||
+            (!isActiveConversation && !isSearchCacheFresh)
+          )
         );
       }
     );
@@ -606,8 +710,17 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         (messages) => {
           if (settled) return;
           if (auth.currentUser?.uid === firebaseUser.uid) {
-            setMessagesByConv((current) => ({ ...current, [conversation.id]: messages }));
+            setMessagesByConv((current) => ({
+              ...current,
+              [conversation.id]: mergeMessagesByChronology(current[conversation.id] ?? [], messages),
+            }));
             searchMessageLoadTimeRef.current.set(conversation.id, Date.now());
+            allHistoryLoadedRef.current.add(conversation.id);
+            messageHistoryCursorsRef.current.set(conversation.id, null);
+            setMessageHistoryByConv((current) => ({
+              ...current,
+              [conversation.id]: { hasMore: false, loading: false },
+            }));
           }
           finish();
         },
@@ -1474,6 +1587,8 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     conversationPreferences,
     conversationPreferencesLoaded,
     loadMessagesForSearch,
+    messageHistoryByConv,
+    loadOlderMessages,
     directoryVisible,
     unsavedPeerByConv,
     messagesByConv,

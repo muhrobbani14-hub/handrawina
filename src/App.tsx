@@ -1381,6 +1381,9 @@ export default function App() {
             conversationPreferences={cloud.conversationPreferences}
             conversationPreferencesLoaded={cloud.conversationPreferencesLoaded}
             onLoadMessagesForSearch={cloud.loadMessagesForSearch}
+            hasMoreMessages={cloud.messageHistoryByConv[activeConvId]?.hasMore ?? false}
+            loadingOlderMessages={cloud.messageHistoryByConv[activeConvId]?.loading ?? false}
+            onLoadOlderMessages={cloud.loadOlderMessages}
             onSetConversationPreference={cloud.setConversationPreference}
             onSetConversationPinnedMessages={cloud.setConversationPinnedMessages}
             onStartCall={handleStartCall}

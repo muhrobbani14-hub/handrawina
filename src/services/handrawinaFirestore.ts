@@ -2198,24 +2198,27 @@ export async function markFirestoreMessagesRead(
   );
   if (unreadIncoming.length === 0) return;
 
-  const batch = writeBatch(db);
-  for (const msg of unreadIncoming.slice(0, 25)) {
-    if (isGroupConversation) {
-      batch.update(doc(db, 'conversations', convId, 'messages', msg.id), {
-        readByUids: arrayUnion(currentUid),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      batch.update(doc(db, 'conversations', convId, 'messages', msg.id), {
-        status: 'read',
-        updatedAt: serverTimestamp(),
-      });
+  for (let offset = 0; offset < unreadIncoming.length; offset += 25) {
+    const batch = writeBatch(db);
+    for (const msg of unreadIncoming.slice(offset, offset + 25)) {
+      if (isGroupConversation) {
+        batch.update(doc(db, 'conversations', convId, 'messages', msg.id), {
+          readByUids: arrayUnion(currentUid),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.update(doc(db, 'conversations', convId, 'messages', msg.id), {
+          status: 'read',
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
-  }
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `conversations/${convId}/messages`);
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `conversations/${convId}/messages`);
+      return;
+    }
   }
 }
 
@@ -2330,19 +2333,137 @@ export function subscribeUserConversations(
   );
 }
 
+export const CHAT_MESSAGE_PAGE_SIZE = 120;
+
+export interface ConversationMessagePageInfo {
+  cursor: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}
+
+export interface LoadedConversationMessagePage extends ConversationMessagePageInfo {
+  messages: ChatMessage[];
+}
+
+function toFirestoreMessageRecord(
+  snapshot: QueryDocumentSnapshot<DocumentData>,
+  conv: FirestoreConversationRecord
+): FirestoreMessageRecord | null {
+  const data = snapshot.data();
+  const expiresAtMs = typeof data.expiresAt?.toMillis === 'function'
+    ? data.expiresAt.toMillis()
+    : undefined;
+  if (expiresAtMs && expiresAtMs <= Date.now()) {
+    void deleteExpiredFirestoreMessage(conv.id, snapshot.id);
+    return null;
+  }
+  return {
+    id: String(data.id ?? snapshot.id),
+    conversationId: String(data.conversationId ?? conv.id),
+    senderId: String(data.senderId ?? ''),
+    senderName: String(data.senderName ?? 'Pengguna'),
+    senderDeviceId: String(data.senderDeviceId ?? 'dev_web'),
+    participantIds: Array.isArray(data.participantIds) ? data.participantIds.map(String) : [],
+    kind: (data.kind as ChatMessage['kind']) ?? 'text',
+    plaintext: String(data.plaintext ?? ''),
+    cipherAlgorithm: 'AES-256-GCM',
+    cipherProtocol:
+      (data.cipherProtocol as FirestoreMessageRecord['cipherProtocol']) ??
+      'Signal-DoubleRatchet',
+    cipherIvBase64: String(data.cipherIvBase64 ?? ''),
+    ciphertextBase64: String(data.ciphertextBase64 ?? ''),
+    cipherAad: String(data.cipherAad ?? ''),
+    ratchetStep: Number(data.ratchetStep ?? 1),
+    encryptionMode: (data.encryptionMode as 'ecdh-p256' | 'room-aes256') ?? 'room-aes256',
+    encryptionVersion: data.encryptionVersion === 2 ? 2 : 1,
+    keyEnvelopes: Array.isArray(data.keyEnvelopes)
+      ? (data.keyEnvelopes as WrappedContentKey[])
+      : [],
+    voiceDurationSec: Number(data.voiceDurationSec ?? 0),
+    mediaLabel: String(data.mediaLabel ?? ''),
+    mediaSizeKb: Number(data.mediaSizeKb ?? 0),
+    status: (data.status as 'sent' | 'delivered' | 'read') ?? 'sent',
+    ...(Array.isArray(data.deliveredByUids)
+      ? {
+          deliveredByUids: Array.from(new Set(data.deliveredByUids.filter(
+            (uid): uid is string => typeof uid === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(uid)
+          ))).slice(0, 49),
+        }
+      : {}),
+    ...(Array.isArray(data.readByUids)
+      ? {
+          readByUids: Array.from(new Set(data.readByUids.filter(
+            (uid): uid is string => typeof uid === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(uid)
+          ))).slice(0, 49),
+        }
+      : {}),
+    ...(data.attachmentUploadState === 'uploading' ||
+      data.attachmentUploadState === 'ready' ||
+      data.attachmentUploadState === 'failed'
+      ? { attachmentUploadState: data.attachmentUploadState }
+      : {}),
+    timestampLabel: String(data.timestampLabel ?? '00:00'),
+    clientTimestampMs: Number(data.clientTimestampMs ?? 0),
+    createdAtMs:
+      typeof data.createdAt?.toMillis === 'function'
+        ? data.createdAt.toMillis()
+        : Number(data.clientTimestampMs ?? 0),
+    expiresAtMs,
+    deletedForEveryone: data.deletedForEveryone === true,
+    edited: data.edited === true,
+  };
+}
+
+export async function loadOlderConversationMessages(
+  conv: FirestoreConversationRecord,
+  currentUid: string,
+  identityKey: PersistentIdentityKey,
+  cursor: QueryDocumentSnapshot<DocumentData>
+): Promise<LoadedConversationMessagePage> {
+  const safeUid = sanitizeFirestoreId(currentUid, 'user');
+  const messagesRef = collection(db, 'conversations', conv.id, 'messages');
+  const pageQuery = query(
+    messagesRef,
+    where('participantIds', 'array-contains', safeUid),
+    orderBy('createdAt', 'desc'),
+    startAfter(cursor),
+    limit(CHAT_MESSAGE_PAGE_SIZE + 1)
+  );
+  const snapshot = await getDocsFromServer(pageQuery);
+  const pageDocs = snapshot.docs.slice(0, CHAT_MESSAGE_PAGE_SIZE);
+  const records = pageDocs
+    .map((messageSnapshot) => toFirestoreMessageRecord(messageSnapshot, conv))
+    .filter((record): record is FirestoreMessageRecord => record !== null);
+  const messages = await Promise.all(
+    sortMessagesChronologically(records).map((record) =>
+      decryptMessageRecord(record, conv, safeUid, identityKey)
+    )
+  );
+  return {
+    messages,
+    cursor: pageDocs.at(-1) ?? null,
+    hasMore: snapshot.docs.length > CHAT_MESSAGE_PAGE_SIZE,
+  };
+}
+
 export function subscribeConversationMessages(
   conv: FirestoreConversationRecord,
   currentUid: string,
   identityKey: PersistentIdentityKey,
   onChange: (messages: ChatMessage[]) => void,
-  onError?: (error: unknown) => void
+  onError?: (error: unknown) => void,
+  historyPage?: { onPageInfo: (pageInfo: ConversationMessagePageInfo) => void }
 ): Unsubscribe {
   const safeUid = sanitizeFirestoreId(currentUid, 'user');
   const path = `conversations/${conv.id}/messages`;
-  const q = query(
-    collection(db, 'conversations', conv.id, 'messages'),
-    where('participantIds', 'array-contains', safeUid)
-  );
+  const messagesRef = collection(db, 'conversations', conv.id, 'messages');
+  const q = historyPage
+    ? query(
+        messagesRef,
+        where('participantIds', 'array-contains', safeUid),
+        orderBy('createdAt', 'desc'),
+        limit(CHAT_MESSAGE_PAGE_SIZE + 1)
+      )
+    : query(messagesRef, where('participantIds', 'array-contains', safeUid));
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let latestMessages: ChatMessage[] = [];
   let snapshotGeneration = 0;
@@ -2370,71 +2491,18 @@ export function subscribeConversationMessages(
     async (snapshot) => {
       const generation = ++snapshotGeneration;
       try {
-        const rawRecords = snapshot.docs.map((d) => {
-          const data = d.data();
-          const expiresAtMs = typeof data.expiresAt?.toMillis === 'function'
-            ? data.expiresAt.toMillis()
-            : undefined;
-          if (expiresAtMs && expiresAtMs <= Date.now()) {
-            void deleteExpiredFirestoreMessage(conv.id, d.id);
-            return null;
-          }
-          return {
-            id: String(data.id ?? d.id),
-            conversationId: String(data.conversationId ?? conv.id),
-            senderId: String(data.senderId ?? ''),
-            senderName: String(data.senderName ?? 'Pengguna'),
-            senderDeviceId: String(data.senderDeviceId ?? 'dev_web'),
-            participantIds: Array.isArray(data.participantIds) ? data.participantIds.map(String) : [],
-            kind: (data.kind as ChatMessage['kind']) ?? 'text',
-            plaintext: String(data.plaintext ?? ''),
-            cipherAlgorithm: 'AES-256-GCM',
-            cipherProtocol:
-              (data.cipherProtocol as FirestoreMessageRecord['cipherProtocol']) ??
-              'Signal-DoubleRatchet',
-            cipherIvBase64: String(data.cipherIvBase64 ?? ''),
-            ciphertextBase64: String(data.ciphertextBase64 ?? ''),
-            cipherAad: String(data.cipherAad ?? ''),
-            ratchetStep: Number(data.ratchetStep ?? 1),
-            encryptionMode: (data.encryptionMode as 'ecdh-p256' | 'room-aes256') ?? 'room-aes256',
-            encryptionVersion: data.encryptionVersion === 2 ? 2 : 1,
-            keyEnvelopes: Array.isArray(data.keyEnvelopes)
-              ? (data.keyEnvelopes as WrappedContentKey[])
-              : [],
-            voiceDurationSec: Number(data.voiceDurationSec ?? 0),
-            mediaLabel: String(data.mediaLabel ?? ''),
-            mediaSizeKb: Number(data.mediaSizeKb ?? 0),
-            status: (data.status as 'sent' | 'delivered' | 'read') ?? 'sent',
-            ...(Array.isArray(data.deliveredByUids)
-              ? {
-                  deliveredByUids: Array.from(new Set(data.deliveredByUids.filter(
-                    (uid): uid is string => typeof uid === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(uid)
-                  ))).slice(0, 49),
-                }
-              : {}),
-            ...(Array.isArray(data.readByUids)
-              ? {
-                  readByUids: Array.from(new Set(data.readByUids.filter(
-                    (uid): uid is string => typeof uid === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(uid)
-                  ))).slice(0, 49),
-                }
-              : {}),
-            ...(data.attachmentUploadState === 'uploading' ||
-              data.attachmentUploadState === 'ready' ||
-              data.attachmentUploadState === 'failed'
-              ? { attachmentUploadState: data.attachmentUploadState }
-              : {}),
-            timestampLabel: String(data.timestampLabel ?? '00:00'),
-            clientTimestampMs: Number(data.clientTimestampMs ?? 0),
-            createdAtMs:
-              typeof data.createdAt?.toMillis === 'function'
-                ? data.createdAt.toMillis()
-                : Number(data.clientTimestampMs ?? 0),
-            expiresAtMs,
-            deletedForEveryone: data.deletedForEveryone === true,
-            edited: data.edited === true,
-          } as FirestoreMessageRecord;
-        }).filter((record): record is FirestoreMessageRecord => record !== null);
+        const pageDocs = historyPage
+          ? snapshot.docs.slice(0, CHAT_MESSAGE_PAGE_SIZE)
+          : snapshot.docs;
+        if (historyPage) {
+          historyPage.onPageInfo({
+            cursor: pageDocs.at(-1) ?? null,
+            hasMore: snapshot.docs.length > CHAT_MESSAGE_PAGE_SIZE,
+          });
+        }
+        const rawRecords = pageDocs
+          .map((messageSnapshot) => toFirestoreMessageRecord(messageSnapshot, conv))
+          .filter((record): record is FirestoreMessageRecord => record !== null);
         const sorted = sortMessagesChronologically(rawRecords);
         const visibleMessageIds = new Set(sorted.map((record) => record.id));
         const decrypted = await Promise.all(sorted.map(async (rec) => {

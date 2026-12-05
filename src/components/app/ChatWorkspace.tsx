@@ -175,6 +175,9 @@ interface ChatWorkspaceProps {
   conversationPreferences: Record<string, FirestoreConversationPreference>;
   conversationPreferencesLoaded: boolean;
   onLoadMessagesForSearch: () => Promise<void>;
+  hasMoreMessages: boolean;
+  loadingOlderMessages: boolean;
+  onLoadOlderMessages: (conversationId: string) => Promise<string | null>;
   onSetConversationPreference: (
     conversationId: string,
     preference: FirestoreConversationPreference
@@ -407,6 +410,9 @@ export function ChatWorkspace({
   conversationPreferences,
   conversationPreferencesLoaded,
   onLoadMessagesForSearch,
+  hasMoreMessages,
+  loadingOlderMessages,
+  onLoadOlderMessages,
   onSetConversationPreference,
   onSetConversationPinnedMessages,
   onStartCall,
@@ -2967,21 +2973,43 @@ export function ChatWorkspace({
                 className="h-full overflow-y-auto px-4 sm:px-6 py-5 space-y-3"
                 data-testid="message-feed"
               >
-              {visibleMessageStartIndex > 0 && activeConv && (
+              {(visibleMessageStartIndex > 0 || hasMoreMessages) && activeConv && (
                 <div className="flex justify-center pb-1">
                   <button
                     type="button"
+                    disabled={loadingOlderMessages}
                     onClick={() => {
                       const firstMessage = activeMessages[
                         Math.max(0, visibleMessageStartIndex - CHAT_MESSAGE_RENDER_BATCH_SIZE)
                       ];
-                      if (firstMessage) {
+                      if (visibleMessageStartIndex > 0 && firstMessage) {
                         setMessageWindow({ conversationId: activeConv.id, firstMessageId: firstMessage.id });
+                      } else if (hasMoreMessages) {
+                        void onLoadOlderMessages(activeConv.id)
+                          .then((firstLoadedMessageId) => {
+                            if (firstLoadedMessageId) {
+                              setMessageWindow({
+                                conversationId: activeConv.id,
+                                firstMessageId: firstLoadedMessageId,
+                              });
+                            }
+                          })
+                          .catch((error: unknown) => {
+                            setChatActionError(
+                              error instanceof Error
+                                ? error.message
+                                : 'Pesan sebelumnya gagal dimuat.'
+                            );
+                          });
                       }
                     }}
-                    className="rounded-full border border-white/12 bg-white/5 px-4 py-2 text-xs text-slate-300 hover:bg-white/10 hover:text-white"
+                    className="rounded-full border border-white/12 bg-white/5 px-4 py-2 text-xs text-slate-300 hover:bg-white/10 hover:text-white disabled:cursor-wait disabled:opacity-50"
                   >
-                    Muat {Math.min(CHAT_MESSAGE_RENDER_BATCH_SIZE, visibleMessageStartIndex)} pesan sebelumnya
+                    {loadingOlderMessages
+                      ? 'Memuat pesan sebelumnya…'
+                      : visibleMessageStartIndex > 0
+                        ? `Muat ${Math.min(CHAT_MESSAGE_RENDER_BATCH_SIZE, visibleMessageStartIndex)} pesan sebelumnya`
+                        : 'Muat pesan sebelumnya'}
                   </button>
                 </div>
               )}

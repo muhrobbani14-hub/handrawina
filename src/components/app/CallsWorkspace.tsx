@@ -42,6 +42,7 @@ interface CallsWorkspaceProps {
   onEndCall: (durationSec: number) => Promise<void>;
   onCallAgain: (record: CallRecord) => void;
   onDeleteCall: (callId: string) => Promise<void>;
+  onClearCallHistory: () => Promise<void>;
   callConnected: boolean;
   groupCallActive: boolean;
   remoteStream?: MediaStream | null;
@@ -78,6 +79,7 @@ export function CallsWorkspace({
   onEndCall,
   onCallAgain,
   onDeleteCall,
+  onClearCallHistory,
   callConnected,
   groupCallActive,
   remoteStream = null,
@@ -105,6 +107,7 @@ export function CallsWorkspace({
   const [muted, setMuted] = useState(false);
   const [callHistoryFilter, setCallHistoryFilter] = useState<'all' | 'missed'>('all');
   const [deletingCallId, setDeletingCallId] = useState<string | null>(null);
+  const [clearingCallHistory, setClearingCallHistory] = useState(false);
   const [callHistoryError, setCallHistoryError] = useState<string | null>(null);
   const visibleCallRecords = useMemo(
     () => callRecords.filter((record) => {
@@ -813,6 +816,29 @@ export function CallsWorkspace({
                   </button>
                 ))}
               </div>
+              {callRecords.length > 0 && (
+                <button
+                  type="button"
+                  disabled={Boolean(deletingCallId) || clearingCallHistory}
+                  onClick={() => {
+                    if (!window.confirm(`Hapus semua ${callRecords.length} riwayat panggilan?`)) return;
+                    setCallHistoryError(null);
+                    setClearingCallHistory(true);
+                    void onClearCallHistory()
+                      .catch((error: unknown) => {
+                        setCallHistoryError(
+                          error instanceof Error
+                            ? error.message
+                            : 'Riwayat panggilan gagal dihapus.'
+                        );
+                      })
+                      .finally(() => setClearingCallHistory(false));
+                  }}
+                  className="rounded-full border border-red-300/20 px-3 py-1.5 text-xs text-red-200 transition-colors hover:bg-red-400/10 disabled:cursor-wait disabled:opacity-50"
+                >
+                  {clearingCallHistory ? 'Menghapus…' : 'Hapus semua'}
+                </button>
+              )}
             </div>
           </div>
           <div className="overflow-x-auto">
@@ -896,7 +922,7 @@ export function CallsWorkspace({
                         </button>
                         <button
                           type="button"
-                          disabled={Boolean(deletingCallId)}
+                          disabled={Boolean(deletingCallId) || clearingCallHistory}
                           onClick={() => {
                             if (!window.confirm(`Hapus riwayat panggilan dengan ${rec.peerName}?`)) return;
                             setCallHistoryError(null);

@@ -3210,6 +3210,28 @@ export async function deleteFirestoreCallLog(uid: string, callId: string): Promi
   }
 }
 
+export async function clearFirestoreCallHistory(uid: string): Promise<void> {
+  const safeUid = sanitizeFirestoreId(uid, 'user');
+  if (!safeUid) throw new Error('ID akun tidak valid.');
+  const callLogsRef = collection(db, 'users', safeUid, 'callLogs');
+  const deletePageSize = 400;
+  try {
+    while (true) {
+      const page = await getDocs(
+        query(callLogsRef, where('ownerUid', '==', safeUid), limit(deletePageSize))
+      );
+      if (page.empty) return;
+      await commitFirestoreBatchWithRetry(() => {
+        const batch = writeBatch(db);
+        page.docs.forEach((callLog) => batch.delete(callLog.ref));
+        return batch;
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${safeUid}/callLogs`);
+  }
+}
+
 // =========================================================================
 // WhatsApp-Style Phone Directory Lookup & Personal Saved Contacts Book
 // =========================================================================

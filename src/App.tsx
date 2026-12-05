@@ -1440,6 +1440,7 @@ export default function App() {
               handleStartCall(conversation, record.mode);
             }}
             onDeleteCall={cloud.deleteCallLog}
+            onClearCallHistory={cloud.clearCallHistory}
             onOneToOneCallUpgradeComplete={handleOneToOneUpgradeCompleted}
             onGroupCallEnded={handleGroupCallEnded}
             contacts={cloud.contacts}

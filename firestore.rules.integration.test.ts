@@ -28,7 +28,7 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
     },
   });
 
-  test('Firestore Rules authorize encrypted attachment chunks only for conversation members and sender', async (t) => {
+  await t.test('Firestore Rules authorize encrypted attachment chunks only for conversation members and sender', async (t) => {
     const environment = await initializeTestEnvironment({
       projectId,
       firestore: {
@@ -44,6 +44,7 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
     const outsiderUid = 'media_outsider';
     await environment.withSecurityRulesDisabled(async (context) => {
       await setDoc(doc(context.firestore(), 'conversations', conversationId), {
+        kind: 'direct',
         participantIds: [senderUid, recipientUid],
       });
     });

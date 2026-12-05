@@ -92,6 +92,8 @@ const STREAM_TO_FILE_DOWNLOAD_THRESHOLD_BYTES = 32 * 1024 * 1024;
 const AUTO_PREVIEW_IMAGE_SIZE_LIMIT_BYTES = 2 * 1024 * 1024;
 const AUTO_PREVIEW_IMAGES_PER_CONVERSATION = 5;
 const CHAT_MESSAGE_RENDER_BATCH_SIZE = 120;
+const CHAT_MESSAGE_RENDER_WINDOW_SIZE = CHAT_MESSAGE_RENDER_BATCH_SIZE * 2;
+const MAX_AUTOMATIC_MESSAGE_JUMP_PAGES = 20;
 const VOICE_RECORDING_BITRATE = 32_000;
 const PREVIEWABLE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 const PREVIEWABLE_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm'];
@@ -1071,7 +1073,18 @@ export function ChatWorkspace({
   const visibleMessageStartIndex = anchoredMessageIndex >= 0
     ? anchoredMessageIndex
     : Math.max(0, activeMessages.length - CHAT_MESSAGE_RENDER_BATCH_SIZE);
-  const visibleMessages = activeMessages.slice(visibleMessageStartIndex);
+  const visibleMessageEndIndex = Math.min(
+    activeMessages.length,
+    visibleMessageStartIndex + CHAT_MESSAGE_RENDER_WINDOW_SIZE
+  );
+  const visibleMessages = activeMessages.slice(visibleMessageStartIndex, visibleMessageEndIndex);
+  const hasNewerLoadedMessages = visibleMessageEndIndex < activeMessages.length;
+  const activeMessagesRef = useRef(activeMessages);
+  activeMessagesRef.current = activeMessages;
+  const activeConversationIdRef = useRef(activeConv?.id ?? null);
+  activeConversationIdRef.current = activeConv?.id ?? null;
+  const hasMoreMessagesRef = useRef(hasMoreMessages);
+  hasMoreMessagesRef.current = hasMoreMessages;
   const autoPreviewMessageSignature = activeMessages
     .map((message) => `${message.id}:${message.attachmentUploadState ?? ''}:${message.mediaAttachment?.sizeBytes ?? ''}:${message.mediaAttachment?.contentType ?? ''}`)
     .join('|');
@@ -1293,7 +1306,7 @@ export function ChatWorkspace({
   }, [replyJumpedMessageId]);
   const previousFeedSnapshotRef = useRef({
     conversationId: activeConvId,
-    messageCount: activeMessages.length,
+    lastMessageId: activeMessages.at(-1)?.id ?? null,
   });
   const activeSearchMatches = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
@@ -1315,6 +1328,19 @@ export function ChatWorkspace({
     const wrappedIndex = (index + activeSearchMatches.length) % activeSearchMatches.length;
     const match = activeSearchMatches[wrappedIndex];
     setSearchHitId(match.id);
+    const messageIndex = activeMessages.findIndex((message) => message.id === match.id);
+    if (messageIndex < visibleMessageStartIndex || messageIndex >= visibleMessageEndIndex) {
+      const firstVisibleIndex = Math.max(
+        0,
+        Math.min(messageIndex - 30, activeMessages.length - CHAT_MESSAGE_RENDER_WINDOW_SIZE)
+      );
+      const firstVisibleMessage = activeMessages[firstVisibleIndex];
+      if (firstVisibleMessage && activeConv) {
+        setMessageWindow({ conversationId: activeConv.id, firstMessageId: firstVisibleMessage.id });
+        setPendingMessageJumpId(match.id);
+      }
+      return;
+    }
     const target = Array.from(
       document.querySelectorAll<HTMLElement>('[data-message-id]')
     ).find((element) => element.dataset.messageId === match.id);
@@ -1324,13 +1350,15 @@ export function ChatWorkspace({
   useEffect(() => {
     const previous = previousFeedSnapshotRef.current;
     const conversationChanged = previous.conversationId !== activeConvId;
-    const messageListShrank = activeMessages.length < previous.messageCount;
-    const addedMessages = conversationChanged || messageListShrank
+    const previousTailIndex = previous.lastMessageId
+      ? activeMessages.findIndex((message) => message.id === previous.lastMessageId)
+      : -1;
+    const addedMessages = conversationChanged || previousTailIndex < 0
       ? []
-      : activeMessages.slice(previous.messageCount);
+      : activeMessages.slice(previousTailIndex + 1);
     previousFeedSnapshotRef.current = {
       conversationId: activeConvId,
-      messageCount: activeMessages.length,
+      lastMessageId: activeMessages.at(-1)?.id ?? null,
     };
 
     const hasOwnMessage = addedMessages.some(
@@ -1343,7 +1371,27 @@ export function ChatWorkspace({
         message.senderId !== 'system'
     ).length;
 
+    if (!conversationChanged && hasNewerLoadedMessages && !hasOwnMessage) {
+      if (newIncomingCount > 0) {
+        setNewMessagesWhileReading((count) => count + newIncomingCount);
+      }
+      return;
+    }
+
     if (conversationChanged || isNearMessageFeedBottomRef.current || hasOwnMessage) {
+      if (hasOwnMessage && hasNewerLoadedMessages && activeConv) {
+        const latestWindowStart = Math.max(
+          0,
+          activeMessages.length - CHAT_MESSAGE_RENDER_WINDOW_SIZE
+        );
+        const latestWindowFirstMessage = activeMessages[latestWindowStart];
+        if (latestWindowFirstMessage) {
+          setMessageWindow({
+            conversationId: activeConv.id,
+            firstMessageId: latestWindowFirstMessage.id,
+          });
+        }
+      }
       isNearMessageFeedBottomRef.current = true;
       setNewMessagesWhileReading(0);
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -1353,7 +1401,13 @@ export function ChatWorkspace({
     if (newIncomingCount > 0) {
       setNewMessagesWhileReading((count) => count + newIncomingCount);
     }
-  }, [activeMessages.length, activeConvId, account.accountId]);
+  }, [
+    activeMessages.length,
+    activeMessages.at(-1)?.id,
+    activeConv?.id,
+    activeConvId,
+    account.accountId,
+  ]);
 
   useEffect(() => {
     if (
@@ -1365,8 +1419,12 @@ export function ChatWorkspace({
     }
 
     const targetIndex = activeMessages.findIndex((message) => message.id === pendingSearchTarget.messageId);
-    if (targetIndex < visibleMessageStartIndex) {
-      const firstMessage = activeMessages[Math.max(0, targetIndex - 30)];
+    if (targetIndex < visibleMessageStartIndex || targetIndex >= visibleMessageEndIndex) {
+      const firstVisibleIndex = Math.max(
+        0,
+        Math.min(targetIndex - 30, activeMessages.length - CHAT_MESSAGE_RENDER_WINDOW_SIZE)
+      );
+      const firstMessage = activeMessages[firstVisibleIndex];
       if (firstMessage) {
         setMessageWindow({ conversationId: pendingSearchTarget.conversationId, firstMessageId: firstMessage.id });
       }
@@ -1379,7 +1437,7 @@ export function ChatWorkspace({
     target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     setSearchHitId(pendingSearchTarget.messageId);
     setPendingSearchTarget(null);
-  }, [pendingSearchTarget, activeConvId, activeMessages, visibleMessageStartIndex]);
+  }, [pendingSearchTarget, activeConvId, activeMessages, visibleMessageStartIndex, visibleMessageEndIndex]);
 
   useEffect(() => {
     if (!recordingVoice) {
@@ -2147,18 +2205,57 @@ export function ChatWorkspace({
     }
   };
 
-  const handleJumpToMessage = (messageId: string) => {
+  const handleJumpToMessage = async (messageId: string) => {
     setShowSharedMedia(false);
     setShowStarredMessages(false);
-    const messageIndex = activeMessages.findIndex((message) => message.id === messageId);
-    if (messageIndex < 0) {
-      setChatActionError('Pesan asal tidak ditemukan di obrolan ini.');
+    const conversationId = activeConv?.id;
+    if (!conversationId) return;
+    let conversationMessages = activeMessagesRef.current;
+    let messageIndex = conversationMessages.findIndex((message) => message.id === messageId);
+    let loadedPages = 0;
+
+    try {
+      while (
+        messageIndex < 0 &&
+        hasMoreMessagesRef.current &&
+        loadedPages < MAX_AUTOMATIC_MESSAGE_JUMP_PAGES
+      ) {
+        await onLoadOlderMessages(conversationId);
+        loadedPages += 1;
+        await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+        if (activeConversationIdRef.current !== conversationId) return;
+        conversationMessages = activeMessagesRef.current;
+        messageIndex = conversationMessages.findIndex((message) => message.id === messageId);
+      }
+    } catch (error) {
+      setChatActionError(error instanceof Error ? error.message : 'Riwayat pesan gagal dimuat.');
       return;
     }
-    if (messageIndex < visibleMessageStartIndex) {
-      const firstMessage = activeMessages[Math.max(0, messageIndex - 30)];
-      if (firstMessage && activeConv) {
-        setMessageWindow({ conversationId: activeConv.id, firstMessageId: firstMessage.id });
+
+    if (messageIndex < 0) {
+      setChatActionError(hasMoreMessagesRef.current
+        ? 'Pesan ini lebih lama dari bagian riwayat yang dimuat. Muat beberapa pesan lama lalu coba lagi.'
+        : 'Pesan asal tidak ditemukan di obrolan ini.');
+      return;
+    }
+    const currentVisibleStart = messageWindow?.conversationId === conversationId
+      ? conversationMessages.findIndex((message) => message.id === messageWindow.firstMessageId)
+      : -1;
+    const visibleStart = currentVisibleStart >= 0
+      ? currentVisibleStart
+      : Math.max(0, conversationMessages.length - CHAT_MESSAGE_RENDER_BATCH_SIZE);
+    const visibleEnd = Math.min(
+      conversationMessages.length,
+      visibleStart + CHAT_MESSAGE_RENDER_WINDOW_SIZE
+    );
+    if (messageIndex < visibleStart || messageIndex >= visibleEnd) {
+      const firstVisibleIndex = Math.max(
+        0,
+        Math.min(messageIndex - 30, conversationMessages.length - CHAT_MESSAGE_RENDER_WINDOW_SIZE)
+      );
+      const firstMessage = conversationMessages[firstVisibleIndex];
+      if (firstMessage) {
+        setMessageWindow({ conversationId, firstMessageId: firstMessage.id });
       }
     }
     setPendingMessageJumpId(messageId);
@@ -2172,7 +2269,7 @@ export function ChatWorkspace({
       setPendingMessageJumpId(null);
       return;
     }
-    if (messageIndex < visibleMessageStartIndex) return;
+    if (messageIndex < visibleMessageStartIndex || messageIndex >= visibleMessageEndIndex) return;
     window.requestAnimationFrame(() => {
       const target = Array.from(
         document.querySelectorAll<HTMLElement>('[data-message-id]')
@@ -2185,7 +2282,7 @@ export function ChatWorkspace({
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
       setPendingMessageJumpId(null);
     });
-  }, [pendingMessageJumpId, activeMessages, visibleMessageStartIndex]);
+  }, [pendingMessageJumpId, activeMessages, visibleMessageStartIndex, visibleMessageEndIndex]);
 
   const handleSendProductCard = async (prod: BusinessProduct) => {
     if (!activeConv) return;
@@ -3485,6 +3582,29 @@ export function ChatWorkspace({
                   </div>
                 );
               })}
+              {hasNewerLoadedMessages && activeConv && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextStartIndex = Math.min(
+                        visibleMessageStartIndex + CHAT_MESSAGE_RENDER_BATCH_SIZE,
+                        Math.max(0, activeMessages.length - CHAT_MESSAGE_RENDER_WINDOW_SIZE)
+                      );
+                      const firstNewerMessage = activeMessages[nextStartIndex];
+                      if (firstNewerMessage) {
+                        setMessageWindow({
+                          conversationId: activeConv.id,
+                          firstMessageId: firstNewerMessage.id,
+                        });
+                      }
+                    }}
+                    className="rounded-full border border-white/12 bg-white/5 px-4 py-2 text-xs text-slate-300 hover:bg-white/10 hover:text-white"
+                  >
+                    Muat pesan lebih baru
+                  </button>
+                </div>
+              )}
               <div ref={messagesEndRef} />
               </div>
               {newMessagesWhileReading > 0 && (
@@ -3493,7 +3613,20 @@ export function ChatWorkspace({
                   onClick={() => {
                     isNearMessageFeedBottomRef.current = true;
                     setNewMessagesWhileReading(0);
-                    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+                    const latestWindowStart = Math.max(
+                      0,
+                      activeMessages.length - CHAT_MESSAGE_RENDER_WINDOW_SIZE
+                    );
+                    const latestWindowFirstMessage = activeMessages[latestWindowStart];
+                    if (latestWindowFirstMessage && activeConv) {
+                      setMessageWindow({
+                        conversationId: activeConv.id,
+                        firstMessageId: latestWindowFirstMessage.id,
+                      });
+                    }
+                    window.requestAnimationFrame(() => {
+                      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+                    });
                   }}
                   className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-[#FDBA74]/45 bg-[#0B1D3A] px-4 py-2 text-xs font-semibold text-[#FFEDD5] shadow-lg hover:bg-[#102A54]"
                   aria-label={`Tampilkan ${newMessagesWhileReading} pesan baru`}

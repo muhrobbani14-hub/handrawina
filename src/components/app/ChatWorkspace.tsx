@@ -354,6 +354,7 @@ export function ChatWorkspace({
   const [newMessagesWhileReading, setNewMessagesWhileReading] = useState(0);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [forwardingMessage, setForwardingMessage] = useState<ChatMessage | null>(null);
+  const [forwardingConversationIds, setForwardingConversationIds] = useState<string[]>([]);
   const [forwarding, setForwarding] = useState(false);
   const [forwardingError, setForwardingError] = useState<string | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<{
@@ -750,14 +751,24 @@ export function ChatWorkspace({
     }, 1800);
   };
 
-  const handleForwardMessage = async (conversation: Conversation) => {
+  const handleToggleForwardConversation = (conversationId: string) => {
+    setForwardingConversationIds((current) => current.includes(conversationId)
+      ? current.filter((id) => id !== conversationId)
+      : [...current, conversationId]);
+    setForwardingError(null);
+  };
+
+  const handleForwardMessage = async () => {
     if (
       !forwardingMessage ||
       (!forwardingMessage.plaintext.trim() && !forwardingMessage.mediaAttachment) ||
-      forwarding
+      forwarding ||
+      forwardingConversationIds.length === 0
     ) return;
     setForwarding(true);
     setForwardingError(null);
+    let forwardedCount = 0;
+    let attachmentFile: File | null = null;
     try {
       const forwardedText = forwardingMessage.plaintext.trim()
         ? `Diteruskan:\n${forwardingMessage.plaintext}`
@@ -770,30 +781,47 @@ export function ChatWorkspace({
           senderUid: forwardingMessage.senderId,
           attachment,
         });
-        const file = new File([blob], attachment.fileName, {
+        attachmentFile = new File([blob], attachment.fileName, {
           type: attachment.contentType,
         });
-        await onSendMessage({
-          conversationId: conversation.id,
-          plaintext: forwardedText,
-          kind: forwardingMessage.kind === 'voice' ? 'voice' : 'media',
-          voiceDurationSec: forwardingMessage.voiceDurationSec,
-          mediaLabel: attachment.fileName,
-          mediaSizeKb: Math.max(1, Math.round(attachment.sizeBytes / 1024)),
-          attachment: file,
-        });
-      } else {
-        await onSendMessage({
-          conversationId: conversation.id,
-          plaintext: forwardedText,
-          kind: 'text',
-        });
       }
+
+      for (const conversationId of forwardingConversationIds) {
+        const destination = conversationsWithFavorites.find((item) => item.id === conversationId);
+        if (!destination) {
+          setForwardingConversationIds((current) => current.filter((id) => id !== conversationId));
+          throw new Error('Salah satu obrolan tujuan sudah tidak tersedia. Pilih kembali obrolan yang masih ada.');
+        }
+
+        if (attachmentFile && forwardingMessage.mediaAttachment) {
+          const attachment = forwardingMessage.mediaAttachment;
+          await onSendMessage({
+            conversationId: destination.id,
+            plaintext: forwardedText,
+            kind: forwardingMessage.kind === 'voice' ? 'voice' : 'media',
+            voiceDurationSec: forwardingMessage.voiceDurationSec,
+            mediaLabel: attachment.fileName,
+            mediaSizeKb: Math.max(1, Math.round(attachment.sizeBytes / 1024)),
+            attachment: attachmentFile,
+          });
+        } else {
+          await onSendMessage({
+            conversationId: destination.id,
+            plaintext: forwardedText,
+            kind: 'text',
+          });
+        }
+        forwardedCount += 1;
+        setForwardingConversationIds((current) => current.filter((id) => id !== conversationId));
+      }
+
       setForwardingMessage(null);
+      setForwardingConversationIds([]);
     } catch (error) {
-      setForwardingError(
-        error instanceof Error ? error.message : 'Pesan gagal diteruskan.'
-      );
+      const reason = error instanceof Error ? error.message : 'Terjadi kesalahan.';
+      setForwardingError(forwardedCount > 0
+        ? `${forwardedCount} obrolan berhasil menerima pesan. Pengiriman berikutnya gagal: ${reason} Pilih obrolan yang tersisa untuk melanjutkan.`
+        : `Pesan gagal diteruskan: ${reason}`);
     } finally {
       setForwarding(false);
     }
@@ -2470,6 +2498,7 @@ export function ChatWorkspace({
                               type="button"
                               onClick={() => {
                                 setForwardingError(null);
+                                setForwardingConversationIds([]);
                                 setForwardingMessage(msg);
                               }}
                               aria-label={`Teruskan pesan dari ${msg.senderName}`}
@@ -3107,7 +3136,7 @@ export function ChatWorkspace({
               </button>
             </div>
             <p className="mb-3 text-xs text-slate-300">
-              Pilih tujuan. Pesan atau lampiran akan dienkripsi untuk obrolan tujuan.
+              Pilih satu atau beberapa tujuan. Pesan dan lampiran akan dienkripsi ulang untuk tiap obrolan tujuan.
             </p>
             <p className="mb-3 line-clamp-2 rounded-lg border border-amber-200/10 bg-black/20 px-3 py-2 text-xs text-stone-200">
               {forwardingMessage.plaintext ||
@@ -3120,14 +3149,15 @@ export function ChatWorkspace({
               </p>
             )}
             <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-              {conversationsWithFavorites.filter((conversation) => conversation.id !== activeConv?.id)
+              {conversationsWithFavorites.filter((conversation) => conversation.id !== forwardingMessage.conversationId)
                 .map((conversation) => (
                   <button
                     key={conversation.id}
                     type="button"
-                    onClick={() => void handleForwardMessage(conversation)}
+                    onClick={() => handleToggleForwardConversation(conversation.id)}
                     disabled={forwarding}
-                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-white/8 disabled:opacity-50 cursor-pointer"
+                    aria-pressed={forwardingConversationIds.includes(conversation.id)}
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-white/8 disabled:opacity-50 cursor-pointer ${forwardingConversationIds.includes(conversation.id) ? 'bg-amber-300/10 ring-1 ring-[#FDBA74]/50' : ''}`}
                   >
                     <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#FDBA74]/25 bg-[#3B2318] text-xs font-semibold text-[#FFEDD5]">
                       {conversation.initials}
@@ -3138,14 +3168,30 @@ export function ChatWorkspace({
                         {conversation.kind === 'group' ? 'Grup' : conversation.handle}
                       </span>
                     </span>
-                    {forwarding && <span className="text-[11px] text-slate-400">Memproses...</span>}
+                    {forwardingConversationIds.includes(conversation.id) && (
+                      <Check className="h-4 w-4 shrink-0 text-[#FDBA74]" aria-hidden="true" />
+                    )}
                   </button>
                 ))}
-              {conversationsWithFavorites.filter((conversation) => conversation.id !== activeConv?.id).length === 0 && (
+              {conversationsWithFavorites.filter((conversation) => conversation.id !== forwardingMessage.conversationId).length === 0 && (
                 <p className="py-5 text-center text-xs text-slate-400">
                   Belum ada obrolan lain untuk tujuan pesan.
                 </p>
               )}
+            </div>
+            <div className="mt-4 flex items-center justify-between gap-3 border-t border-white/10 pt-3">
+              <span className="text-xs text-slate-300">
+                {forwarding ? 'Mengirim…' : `${forwardingConversationIds.length} tujuan dipilih`}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleForwardMessage()}
+                disabled={forwarding || forwardingConversationIds.length === 0}
+                className="inline-flex items-center gap-2 rounded-full bg-[#FDBA74] px-4 py-2 text-xs font-semibold text-[#071329] hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Forward className="h-3.5 w-3.5" aria-hidden="true" />
+                {forwarding ? 'Mengirim…' : 'Teruskan'}
+              </button>
             </div>
           </div>
         </div>

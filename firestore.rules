@@ -432,7 +432,8 @@ service cloud.firestore {
           'cipherProtocol', 'cipherIvBase64', 'ciphertextBase64', 'cipherAad',
           'ratchetStep', 'encryptionMode', 'voiceDurationSec', 'mediaLabel',
           'mediaSizeKb', 'status', 'timestampLabel', 'clientTimestampMs', 'deletedForEveryone', 'edited', 'editedAt',
-          'createdAt', 'updatedAt', 'expiresAt', 'encryptionVersion', 'keyEnvelopes', 'readByUids'
+          'createdAt', 'updatedAt', 'expiresAt', 'encryptionVersion', 'keyEnvelopes',
+          'readByUids', 'attachmentUploadState'
         ])
         && isValidId(data.id)
         && isValidId(data.conversationId)
@@ -463,6 +464,7 @@ service cloud.firestore {
           && data.readByUids.hasOnly(data.participantIds)
           && !(data.senderId in data.readByUids)
         ))
+        && (!('attachmentUploadState' in data) || data.attachmentUploadState in ['uploading', 'ready'])
         && (
           (!('edited' in data) && !('editedAt' in data))
           || (data.edited == true && data.editedAt is timestamp)
@@ -1470,6 +1472,10 @@ service cloud.firestore {
           && !('deletedForEveryone' in incoming())
           && !('edited' in incoming())
           && !('editedAt' in incoming())
+          && (!('attachmentUploadState' in incoming()) || (
+            incoming().attachmentUploadState == 'uploading'
+            && incoming().kind in ['media', 'voice']
+          ))
           && incoming().plaintext == ''
           && incoming().keyEnvelopes.size() == incoming().participantIds.size()
           && incoming().createdAt == request.time
@@ -1551,6 +1557,26 @@ service cloud.firestore {
                 'ciphertextBase64', 'cipherAad', 'edited', 'editedAt', 'updatedAt'
               ])
             )
+            || (
+              existing().senderId == request.auth.uid
+              && existing().attachmentUploadState == 'uploading'
+              && incoming().attachmentUploadState == 'ready'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['attachmentUploadState', 'updatedAt'])
+            )
+            || (
+              existing().senderId == request.auth.uid
+              && existing().attachmentUploadState == 'uploading'
+              && (!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false)
+              && incoming().attachmentUploadState == 'uploading'
+              && existing().kind in ['media', 'voice']
+              && incoming().kind == existing().kind
+              && incoming().participantIds == existing().participantIds
+              && incoming().status == existing().status
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'keyEnvelopes', 'cipherAlgorithm', 'cipherProtocol', 'cipherIvBase64',
+                'ciphertextBase64', 'cipherAad', 'ratchetStep', 'updatedAt'
+              ])
+            )
           );
         allow delete: if isVerifiedUser()
           && isValidId(convId)
@@ -1567,19 +1593,33 @@ service cloud.firestore {
             && exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
             && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
             && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
-          allow create: if isVerifiedUser()
+          allow create, update: if isVerifiedUser()
             && isValidId(convId)
             && isValidId(messageId)
             && chunkId.matches('^chunk_(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])$')
             && request.resource.data.keys().hasOnly(['ciphertextBase64'])
-            && isNonEmptyStr(request.resource.data.ciphertextBase64, 350000)
-            && !exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
-            && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.senderId == request.auth.uid
-            && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.kind in ['media', 'voice']
-            && request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
-            && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
-              == get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
-          allow update: if false;
+            && isNonEmptyStr(request.resource.data.ciphertextBase64, 700000)
+            && (
+              (
+                exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
+                && get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.senderId == request.auth.uid
+                && get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.attachmentUploadState == 'uploading'
+                && get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.kind in ['media', 'voice']
+                && (!('deletedForEveryone' in get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data)
+                  || get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.deletedForEveryone == false)
+                && (!('expiresAt' in get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data)
+                  || get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.expiresAt > request.time)
+                && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
+              )
+              || (
+                !exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
+                && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.senderId == request.auth.uid
+                && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.kind in ['media', 'voice']
+                && !('attachmentUploadState' in getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data)
+                && request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
+              )
+            )
+            && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
           allow delete: if isVerifiedUser()
             && isValidId(convId)
             && isValidId(messageId)

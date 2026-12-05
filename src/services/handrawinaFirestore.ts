@@ -36,7 +36,12 @@ import type {
   EncryptedMediaAttachment,
   WrappedContentKey,
 } from '../types/handrawina';
-import { MAX_CHAT_ATTACHMENT_SIZE_BYTES } from '../types/handrawina';
+import {
+  CHAT_ATTACHMENT_CHUNK_SIZE_BYTES,
+  LEGACY_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES,
+  MAX_CHAT_ATTACHMENT_CHUNK_COUNT,
+  MAX_CHAT_ATTACHMENT_SIZE_BYTES,
+} from '../types/handrawina';
 import {
   decryptE2eePayloadForRecipient,
   decryptCloudBackup,
@@ -103,16 +108,23 @@ export interface UserDirectoryPage {
 }
 
 const USER_DIRECTORY_PAGE_SIZE = 25;
-const ATTACHMENT_CHUNK_SIZE_BYTES = 256 * 1024;
-const MAX_ATTACHMENT_CHUNK_COUNT = 256;
-const MAX_ATTACHMENT_CHUNK_BASE64_LENGTH = 350_000;
+const ATTACHMENT_CHUNK_SIZE_BYTES = CHAT_ATTACHMENT_CHUNK_SIZE_BYTES;
+const MAX_ATTACHMENT_CHUNK_COUNT = MAX_CHAT_ATTACHMENT_CHUNK_COUNT;
+const MAX_LEGACY_ATTACHMENT_CHUNK_COUNT = 256;
+const MAX_STORED_ATTACHMENT_CHUNK_COUNT = MAX_LEGACY_ATTACHMENT_CHUNK_COUNT;
+const MAX_ATTACHMENT_CHUNK_BASE64_LENGTH = 700_000;
+const ATTACHMENT_CHUNK_BATCH_SIZE = 8;
 
 function isEncryptedMediaAttachment(value: unknown): value is EncryptedMediaAttachment {
   if (!value || typeof value !== 'object') return false;
   const attachment = value as Record<string, unknown>;
+  const chunkSizeBytes = attachment.chunkSizeBytes === undefined
+    ? LEGACY_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES
+    : attachment.chunkSizeBytes;
   const expectedChunkCount =
-    typeof attachment.sizeBytes === 'number' && Number.isInteger(attachment.sizeBytes)
-      ? Math.ceil((attachment.sizeBytes + 16) / ATTACHMENT_CHUNK_SIZE_BYTES)
+    typeof attachment.sizeBytes === 'number' && Number.isInteger(attachment.sizeBytes) &&
+    typeof chunkSizeBytes === 'number' && Number.isInteger(chunkSizeBytes)
+      ? Math.ceil((attachment.sizeBytes + 16) / chunkSizeBytes)
       : 0;
   return (
     typeof attachment.fileName === 'string' &&
@@ -130,10 +142,14 @@ function isEncryptedMediaAttachment(value: unknown): value is EncryptedMediaAtta
     attachment.fileKeyBase64.length === 44 &&
     typeof attachment.ivBase64 === 'string' &&
     attachment.ivBase64.length === 16 &&
+    (chunkSizeBytes === LEGACY_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES ||
+      chunkSizeBytes === CHAT_ATTACHMENT_CHUNK_SIZE_BYTES) &&
     typeof attachment.chunkCount === 'number' &&
     Number.isInteger(attachment.chunkCount) &&
     attachment.chunkCount >= 1 &&
-    attachment.chunkCount <= MAX_ATTACHMENT_CHUNK_COUNT &&
+    attachment.chunkCount <= (chunkSizeBytes === LEGACY_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES
+      ? MAX_LEGACY_ATTACHMENT_CHUNK_COUNT
+      : MAX_ATTACHMENT_CHUNK_COUNT) &&
     attachment.chunkCount === expectedChunkCount
   );
 }
@@ -1201,7 +1217,7 @@ export async function sendFirestoreEncryptedMessage(params: {
     throw new Error('Lampiran hanya dapat dikirim sebagai pesan media atau suara.');
   }
   if (params.attachment && params.attachment.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-    throw new Error('Ukuran lampiran maksimal hampir 64 MiB.');
+    throw new Error('Ukuran lampiran maksimal 100 MiB.');
   }
   if (params.attachment && !params.attachment.name.trim()) {
     throw new Error('Nama lampiran tidak valid.');
@@ -1216,6 +1232,7 @@ export async function sendFirestoreEncryptedMessage(params: {
     params.clientMessageId ?? `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
     'message'
   );
+  let pendingUploadData: DocumentData | null = null;
   if (params.clientMessageId) {
     const existingMessage = await getDocFromServer(
       doc(db, 'conversations', convId, 'messages', messageId)
@@ -1225,7 +1242,14 @@ export async function sendFirestoreEncryptedMessage(params: {
       if (existingData.senderId !== senderUid || existingData.conversationId !== convId) {
         throw new Error('ID pesan pengiriman ulang sudah dipakai oleh pesan lain.');
       }
-      return messageId;
+      if (existingData.deletedForEveryone === true) {
+        throw new Error('Lampiran ini sudah dihapus untuk semua orang dan tidak dapat diunggah ulang.');
+      }
+      if (params.attachment && existingData.attachmentUploadState === 'uploading') {
+        pendingUploadData = existingData;
+      } else {
+        return messageId;
+      }
     }
   }
   const allowedExpiryDurations = new Set([24 * 60 * 60, 7 * 24 * 60 * 60, 90 * 24 * 60 * 60]);
@@ -1284,6 +1308,7 @@ export async function sendFirestoreEncryptedMessage(params: {
       fileKeyBase64: encryptedFile.fileKeyBase64,
       ivBase64: encryptedFile.ivBase64,
       chunkCount: encryptedFileChunks.length,
+      chunkSizeBytes: ATTACHMENT_CHUNK_SIZE_BYTES,
     };
   }
   const encrypted = await encryptE2eePayloadForRecipients({
@@ -1315,22 +1340,9 @@ export async function sendFirestoreEncryptedMessage(params: {
     hour12: false,
   });
 
-  const batch = writeBatch(db);
-  for (const [index, chunk] of encryptedFileChunks.entries()) {
-    batch.set(
-      doc(
-        db,
-        'conversations',
-        convId,
-        'messages',
-        messageId,
-        'attachmentChunks',
-        `chunk_${index}`
-      ),
-      { ciphertextBase64: bytesToBase64(chunk) }
-    );
-  }
-  batch.set(doc(db, 'conversations', convId, 'messages', messageId), {
+  const messageRef = doc(db, 'conversations', convId, 'messages', messageId);
+  const conversationRef = doc(db, 'conversations', convId);
+  const messageData = {
     id: messageId,
     conversationId: convId,
     senderId: senderUid,
@@ -1351,16 +1363,42 @@ export async function sendFirestoreEncryptedMessage(params: {
     voiceDurationSec: 0,
     mediaLabel: '',
     mediaSizeKb: 0,
-    status: 'sent',
-    ...(params.conversation.kind === 'group' ? { readByUids: [] } : {}),
-    timestampLabel,
-    clientTimestampMs: Date.now(),
-    ...(expiresAt ? { expiresAt } : {}),
-    createdAt: serverTimestamp(),
+    status: pendingUploadData?.status ?? 'sent',
+    ...(params.conversation.kind === 'group'
+      ? { readByUids: pendingUploadData?.readByUids ?? [] }
+      : {}),
+    timestampLabel: typeof pendingUploadData?.timestampLabel === 'string'
+      ? pendingUploadData.timestampLabel
+      : timestampLabel,
+    clientTimestampMs: typeof pendingUploadData?.clientTimestampMs === 'number'
+      ? pendingUploadData.clientTimestampMs
+      : Date.now(),
+    ...(pendingUploadData?.expiresAt
+      ? { expiresAt: pendingUploadData.expiresAt }
+      : expiresAt
+        ? { expiresAt }
+        : {}),
+    ...(params.attachment ? { attachmentUploadState: 'uploading' as const } : {}),
+    createdAt: pendingUploadData?.createdAt ?? serverTimestamp(),
     updatedAt: serverTimestamp(),
-  });
+  };
 
-  batch.update(doc(db, 'conversations', convId), {
+  const batch = writeBatch(db);
+  if (pendingUploadData) {
+    batch.update(messageRef, {
+      keyEnvelopes: encrypted.keyEnvelopes,
+      cipherAlgorithm: encrypted.cipherAlgorithm,
+      cipherProtocol: encrypted.cipherProtocol,
+      cipherIvBase64: encrypted.cipherIvBase64,
+      ciphertextBase64: encrypted.ciphertextBase64,
+      cipherAad: encrypted.cipherAad,
+      ratchetStep: Math.max(1, params.ratchetStep),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(messageRef, messageData);
+  }
+  batch.update(conversationRef, {
     lastMessageText: 'Pesan terenkripsi',
     lastMessageSenderUid: senderUid,
     lastActiveText: timestampLabel,
@@ -1370,9 +1408,27 @@ export async function sendFirestoreEncryptedMessage(params: {
   try {
     if (params.attachment) params.onAttachmentProgress?.('uploading');
     await batch.commit();
-    if (params.attachment) params.onAttachmentProgress?.('complete');
+    if (params.attachment) {
+      for (let offset = 0; offset < encryptedFileChunks.length; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
+        const chunkBatch = writeBatch(db);
+        const chunkPage = encryptedFileChunks.slice(offset, offset + ATTACHMENT_CHUNK_BATCH_SIZE);
+        for (const [pageIndex, chunk] of chunkPage.entries()) {
+          const chunkIndex = offset + pageIndex;
+          chunkBatch.set(
+            doc(messageRef, 'attachmentChunks', `chunk_${chunkIndex}`),
+            { ciphertextBase64: bytesToBase64(chunk) }
+          );
+        }
+        await chunkBatch.commit();
+      }
+      await updateDoc(messageRef, {
+        attachmentUploadState: 'ready',
+        updatedAt: serverTimestamp(),
+      });
+      params.onAttachmentProgress?.('complete');
+    }
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, `conversations/${convId}/messages/${messageId}`);
+    handleFirestoreError(error, pendingUploadData ? OperationType.UPDATE : OperationType.CREATE, `conversations/${convId}/messages/${messageId}`);
   }
   return messageId;
 }
@@ -1812,6 +1868,9 @@ export function subscribeConversationMessages(
                   ))).slice(0, 10),
                 }
               : {}),
+            ...(data.attachmentUploadState === 'uploading' || data.attachmentUploadState === 'ready'
+              ? { attachmentUploadState: data.attachmentUploadState }
+              : {}),
             timestampLabel: String(data.timestampLabel ?? '00:00'),
             clientTimestampMs: Number(data.clientTimestampMs ?? 0),
             createdAtMs:
@@ -1858,7 +1917,7 @@ async function deleteExpiredFirestoreMessage(conversationId: string, messageId: 
 
     const chunksRef = collection(db, 'conversations', safeConversationId, 'messages', safeMessageId, 'attachmentChunks');
     const chunks = await getDocs(chunksRef);
-    if (chunks.size > MAX_ATTACHMENT_CHUNK_COUNT) {
+    if (chunks.size > MAX_STORED_ATTACHMENT_CHUNK_COUNT) {
       console.warn('Expired message attachment has too many chunks to clean safely.');
       return;
     }
@@ -1867,8 +1926,14 @@ async function deleteExpiredFirestoreMessage(conversationId: string, messageId: 
     const pinnedMessageIds = Array.isArray(conversationSnapshot.data()?.pinnedMessageIds)
       ? (conversationSnapshot.data()?.pinnedMessageIds as unknown[]).filter((id): id is string => typeof id === 'string')
       : [];
+    for (let offset = 0; offset < chunks.docs.length; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
+      const batch = writeBatch(db);
+      chunks.docs
+        .slice(offset, offset + ATTACHMENT_CHUNK_BATCH_SIZE)
+        .forEach((chunk) => batch.delete(chunk.ref));
+      await batch.commit();
+    }
     const batch = writeBatch(db);
-    chunks.docs.forEach((chunk) => batch.delete(chunk.ref));
     batch.delete(messageRef);
     if (pinnedMessageIds.includes(safeMessageId)) {
       batch.update(conversationRef, {
@@ -2021,16 +2086,18 @@ export async function deleteFirestoreMessageForEveryone(params: {
   if (message.senderId !== safeUid) {
     throw new Error('Kamu hanya dapat menghapus pesan yang kamu kirim.');
   }
-  if (message.deletedForEveryone === true) return;
-  const createdAtMs =
-    typeof message.createdAt?.toMillis === 'function'
-      ? message.createdAt.toMillis()
-      : 0;
-  if (!createdAtMs || Date.now() - createdAtMs > 48 * 60 * 60 * 1000) {
-    throw new Error('Pesan hanya bisa dihapus untuk semua orang dalam 48 jam setelah dikirim.');
-  }
-  if (message.encryptionVersion !== 2 || !Array.isArray(message.keyEnvelopes)) {
-    throw new Error('Pesan lama ini belum mendukung penghapusan untuk semua orang.');
+  const alreadyDeleted = message.deletedForEveryone === true;
+  if (!alreadyDeleted) {
+    const createdAtMs =
+      typeof message.createdAt?.toMillis === 'function'
+        ? message.createdAt.toMillis()
+        : 0;
+    if (!createdAtMs || Date.now() - createdAtMs > 48 * 60 * 60 * 1000) {
+      throw new Error('Pesan hanya bisa dihapus untuk semua orang dalam 48 jam setelah dikirim.');
+    }
+    if (message.encryptionVersion !== 2 || !Array.isArray(message.keyEnvelopes)) {
+      throw new Error('Pesan lama ini belum mendukung penghapusan untuk semua orang.');
+    }
   }
 
   const chunksRef = collection(
@@ -2047,44 +2114,64 @@ export async function deleteFirestoreMessageForEveryone(params: {
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, `${messagePath}/attachmentChunks`);
   }
-  if (chunkSnapshot.size > MAX_ATTACHMENT_CHUNK_COUNT) {
+  if (chunkSnapshot.size > MAX_STORED_ATTACHMENT_CHUNK_COUNT) {
     throw new Error('Jumlah bagian lampiran tidak valid; pesan tidak diubah.');
   }
 
   const conversationRef = doc(db, 'conversations', safeConversationId);
-  let conversationSnapshot;
   try {
-    conversationSnapshot = await getDoc(conversationRef);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, `conversations/${safeConversationId}`);
-  }
-  const batch = writeBatch(db);
-  const pinnedMessageIds = Array.isArray(conversationSnapshot.data()?.pinnedMessageIds)
-    ? (conversationSnapshot.data()?.pinnedMessageIds as unknown[]).filter(
-        (id): id is string => typeof id === 'string'
-      )
-    : [];
-  if (pinnedMessageIds.includes(safeMessageId)) {
-    batch.update(conversationRef, {
-      pinnedMessageIds: pinnedMessageIds.filter((id) => id !== safeMessageId),
-      updatedAt: serverTimestamp(),
-    });
-  }
-  batch.update(messageRef, {
-    deletedForEveryone: true,
-    plaintext: '',
-    ciphertextBase64: '',
-    cipherIvBase64: '',
-    cipherAad: '',
-    keyEnvelopes: [],
-    mediaLabel: '',
-    mediaSizeKb: 0,
-    voiceDurationSec: 0,
-    updatedAt: serverTimestamp(),
-  });
-  chunkSnapshot.docs.forEach((chunk) => batch.delete(chunk.ref));
-  try {
-    await batch.commit();
+    const firstBatch = writeBatch(db);
+    let operationCount = 0;
+    if (!alreadyDeleted) {
+      const conversationSnapshot = await getDoc(conversationRef);
+      const pinnedMessageIds = Array.isArray(conversationSnapshot.data()?.pinnedMessageIds)
+        ? (conversationSnapshot.data()?.pinnedMessageIds as unknown[]).filter(
+            (id): id is string => typeof id === 'string'
+          )
+        : [];
+      if (pinnedMessageIds.includes(safeMessageId)) {
+        firstBatch.update(conversationRef, {
+          pinnedMessageIds: pinnedMessageIds.filter((id) => id !== safeMessageId),
+          updatedAt: serverTimestamp(),
+        });
+        operationCount += 1;
+      }
+      firstBatch.update(messageRef, {
+        deletedForEveryone: true,
+        plaintext: '',
+        ciphertextBase64: '',
+        cipherIvBase64: '',
+        cipherAad: '',
+        keyEnvelopes: [],
+        mediaLabel: '',
+        mediaSizeKb: 0,
+        voiceDurationSec: 0,
+        updatedAt: serverTimestamp(),
+      });
+      operationCount += 1;
+    }
+
+    const firstChunkPage = chunkSnapshot.docs.slice(0, ATTACHMENT_CHUNK_BATCH_SIZE);
+    firstChunkPage.forEach((chunk) => firstBatch.delete(chunk.ref));
+    operationCount += firstChunkPage.length;
+    if (operationCount > 0) await firstBatch.commit();
+
+    for (let offset = firstChunkPage.length; offset < chunkSnapshot.docs.length; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
+      const chunkBatch = writeBatch(db);
+      chunkSnapshot.docs
+        .slice(offset, offset + ATTACHMENT_CHUNK_BATCH_SIZE)
+        .forEach((chunk) => chunkBatch.delete(chunk.ref));
+      await chunkBatch.commit();
+    }
+
+    const leftoverChunks = await getDocs(chunksRef);
+    for (let offset = 0; offset < leftoverChunks.docs.length; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
+      const chunkBatch = writeBatch(db);
+      leftoverChunks.docs
+        .slice(offset, offset + ATTACHMENT_CHUNK_BATCH_SIZE)
+        .forEach((chunk) => chunkBatch.delete(chunk.ref));
+      await chunkBatch.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, messagePath);
   }

@@ -75,7 +75,7 @@ const MAX_STARRED_MESSAGES_PER_CONVERSATION = 500;
 const MAX_HIDDEN_MESSAGES_PER_CONVERSATION = 2000;
 const MAX_PINNED_MESSAGES_PER_CONVERSATION = 3;
 const MAX_CHAT_ATTACHMENT_FILES_PER_BATCH = 10;
-const MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES = 64 * 1024 * 1024;
+const MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES = 100 * 1024 * 1024;
 const VOICE_RECORDING_BITRATE = 32_000;
 const PREVIEWABLE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 const PREVIEWABLE_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm'];
@@ -221,6 +221,10 @@ function EncryptedVoiceNote({
   const loadAudio = async () => {
     const attachment = message.mediaAttachment;
     if (!attachment || loading || audioUrl) return;
+    if (message.attachmentUploadState === 'uploading') {
+      setError('Pesan suara masih diunggah pengirim. Coba lagi sebentar.');
+      return;
+    }
     setError(null);
     setLoading(true);
     try {
@@ -272,11 +276,15 @@ function EncryptedVoiceNote({
         <button
           type="button"
           onClick={() => void loadAudio()}
-          disabled={loading}
+          disabled={loading || message.attachmentUploadState === 'uploading'}
           className="inline-flex items-center gap-2 rounded-lg bg-white/10 px-3 py-2 text-sm text-amber-100 hover:bg-white/15 disabled:opacity-50"
         >
           <Mic className="h-4 w-4" aria-hidden="true" />
-          {loading ? 'Mendekripsi suara...' : 'Muat pesan suara'}
+          {loading
+            ? 'Mendekripsi suara...'
+            : message.attachmentUploadState === 'uploading'
+              ? 'Menunggu unggahan...'
+              : 'Muat pesan suara'}
         </button>
       )}
       <div className="mt-1 text-[11px] text-slate-300">
@@ -592,6 +600,9 @@ export function ChatWorkspace({
     setDeletingMessageId(message.id);
     try {
       await onDeleteMessageForEveryone(message);
+      setFailedAttachmentRetries((current) =>
+        current.filter((item) => item.messageId !== message.id)
+      );
     } catch (error) {
       setChatActionError(
         error instanceof Error ? error.message : 'Pesan gagal dihapus untuk semua orang.'
@@ -775,6 +786,10 @@ export function ChatWorkspace({
       forwarding ||
       forwardingConversationIds.length === 0
     ) return;
+    if (forwardingMessage.attachmentUploadState === 'uploading') {
+      setForwardingError('Lampiran masih diunggah. Tunggu sampai unggahan selesai sebelum meneruskan.');
+      return;
+    }
     setForwarding(true);
     setForwardingError(null);
     let forwardedCount = 0;
@@ -1180,7 +1195,7 @@ export function ChatWorkspace({
         if (voiceBytesRef.current + event.data.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
           cancelVoiceRecordingRef.current = true;
           if (componentMountedRef.current) {
-            setAttachmentError('Rekaman mencapai batas lampiran hampir 64 MiB dan dihentikan.');
+            setAttachmentError('Rekaman mencapai batas lampiran 100 MiB dan dihentikan.');
           }
           if (recorder.state === 'recording') recorder.stop();
           return;
@@ -1224,7 +1239,7 @@ export function ChatWorkspace({
           return;
         }
         if (recorded.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-          setAttachmentError('Rekaman melebihi batas lampiran hampir 64 MiB.');
+          setAttachmentError('Rekaman melebihi batas lampiran 100 MiB.');
           return;
         }
 
@@ -1340,12 +1355,12 @@ export function ChatWorkspace({
     }
     const oversizedFile = files.find((file) => file.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES);
     if (oversizedFile) {
-      setAttachmentError(`"${oversizedFile.name}" melebihi batas hampir 64 MiB per berkas.`);
+      setAttachmentError(`"${oversizedFile.name}" melebihi batas 100 MiB per berkas.`);
       return;
     }
     const batchSize = files.reduce((total, file) => total + file.size, 0);
     if (batchSize > MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES) {
-      setAttachmentError('Total pilihan melebihi batas 64 MiB per pengiriman. Pilih lebih sedikit berkas.');
+      setAttachmentError('Total pilihan melebihi batas 100 MiB per pengiriman. Pilih lebih sedikit berkas.');
       return;
     }
 
@@ -1509,6 +1524,10 @@ export function ChatWorkspace({
 
   const handleDownloadAttachment = async (message: ChatMessage) => {
     if (!activeConv || !message.mediaAttachment || downloadingAttachmentId) return;
+    if (message.attachmentUploadState === 'uploading') {
+      setAttachmentError('Lampiran masih diunggah pengirim. Coba unduh lagi sebentar.');
+      return;
+    }
     setAttachmentError(null);
     setDownloadingAttachmentId(message.id);
     try {
@@ -1538,6 +1557,10 @@ export function ChatWorkspace({
 
   const handlePreviewAttachment = async (message: ChatMessage) => {
     if (!message.mediaAttachment || downloadingAttachmentId) return;
+    if (message.attachmentUploadState === 'uploading') {
+      setAttachmentError('Lampiran masih diunggah pengirim. Coba buka lagi sebentar.');
+      return;
+    }
     const contentType = message.mediaAttachment.contentType.toLowerCase();
     const mediaKind = PREVIEWABLE_IMAGE_MIME_TYPES.includes(contentType)
       ? 'image'
@@ -2497,12 +2520,17 @@ export function ChatWorkspace({
                               {Math.max(1, Math.round(msg.mediaAttachment.sizeBytes / 1024))} KB ·
                               terenkripsi
                             </div>
+                            {msg.attachmentUploadState === 'uploading' && (
+                              <div className="mt-1 text-[11px] text-amber-200" role="status">
+                                Lampiran sedang diunggah pengirim.
+                              </div>
+                            )}
                           </div>
                           {(isPreviewableImage || isPreviewableVideo) && (
                             <button
                               type="button"
                               onClick={() => void handlePreviewAttachment(msg)}
-                              disabled={downloadingAttachmentId !== null}
+                              disabled={downloadingAttachmentId !== null || msg.attachmentUploadState === 'uploading'}
                               aria-label={`${isPreviewableImage ? 'Lihat foto' : 'Putar video'} ${msg.mediaAttachment.fileName}`}
                               className="inline-flex items-center gap-1 rounded-lg bg-[#FDBA74]/15 px-2.5 py-1.5 text-xs text-[#FFEDD5] hover:bg-[#FDBA74]/25 disabled:opacity-50"
                             >
@@ -2511,7 +2539,9 @@ export function ChatWorkspace({
                               ) : (
                                 <Video className="h-3.5 w-3.5" aria-hidden="true" />
                               )}
-                              {downloadingAttachmentId === msg.id
+                              {msg.attachmentUploadState === 'uploading'
+                                ? 'Menunggu...'
+                                : downloadingAttachmentId === msg.id
                                 ? 'Membuka...'
                                 : isPreviewableImage
                                   ? 'Lihat foto'
@@ -2521,12 +2551,16 @@ export function ChatWorkspace({
                           <button
                             type="button"
                             onClick={() => void handleDownloadAttachment(msg)}
-                            disabled={downloadingAttachmentId !== null}
+                            disabled={downloadingAttachmentId !== null || msg.attachmentUploadState === 'uploading'}
                             aria-label={`Unduh ${msg.mediaAttachment.fileName}`}
                             className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-amber-100 hover:bg-white/15 disabled:opacity-50"
                           >
                             <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                            {downloadingAttachmentId === msg.id ? 'Mengunduh...' : 'Unduh'}
+                            {msg.attachmentUploadState === 'uploading'
+                              ? 'Menunggu...'
+                              : downloadingAttachmentId === msg.id
+                                ? 'Mengunduh...'
+                                : 'Unduh'}
                           </button>
                           </div>
                           {msg.plaintext.trim() && (
@@ -2630,8 +2664,12 @@ export function ChatWorkspace({
                                 setForwardingConversationIds([]);
                                 setForwardingMessage(msg);
                               }}
+                              disabled={msg.attachmentUploadState === 'uploading'}
+                              title={msg.attachmentUploadState === 'uploading'
+                                ? 'Tunggu unggahan lampiran selesai'
+                                : 'Teruskan pesan'}
                               aria-label={`Teruskan pesan dari ${msg.senderName}`}
-                              className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5] underline-offset-2 hover:underline cursor-pointer"
+                              className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5] underline-offset-2 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <Forward className="w-3 h-3" aria-hidden="true" />
                               Teruskan
@@ -2925,7 +2963,7 @@ export function ChatWorkspace({
                     onClick={() => fileInputRef.current?.click()}
                     disabled={Boolean(editingMessage) || sending || activePeerBlocked}
                     aria-label="Lampirkan beberapa foto atau berkas terenkripsi"
-                    title="Maksimal hampir 64 MiB per berkas dan 64 MiB per pengiriman; isi berkas dienkripsi sebelum disimpan"
+                    title="Maksimal 100 MiB per berkas dan per pengiriman; isi berkas dienkripsi sebelum disimpan"
                     className="p-2 text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-40 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <Paperclip className="w-4 h-4" />

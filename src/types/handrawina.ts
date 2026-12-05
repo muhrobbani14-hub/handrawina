@@ -41,10 +41,16 @@ export interface EncryptedMediaAttachment {
   fileKeyBase64: string;
   ivBase64: string;
   chunkCount: number;
+  /** Omitted in older messages, which use 256 KiB chunks. */
+  chunkSizeBytes?: number;
 }
 
-// Two hundred fifty-six 256 KiB Firestore chunks minus the AES-GCM tag.
-export const MAX_CHAT_ATTACHMENT_SIZE_BYTES = 256 * 256 * 1024 - 16;
+export const LEGACY_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES = 256 * 1024;
+export const CHAT_ATTACHMENT_CHUNK_SIZE_BYTES = 512 * 1024;
+export const MAX_CHAT_ATTACHMENT_CHUNK_COUNT = 200;
+// Two hundred 512 KiB Firestore chunks minus the AES-GCM tag.
+export const MAX_CHAT_ATTACHMENT_SIZE_BYTES =
+  MAX_CHAT_ATTACHMENT_CHUNK_COUNT * CHAT_ATTACHMENT_CHUNK_SIZE_BYTES - 16;
 
 export interface ChatMessage {
   id: string;
@@ -74,6 +80,7 @@ export interface ChatMessage {
   edited?: boolean;
   status: MessageStatus;
   readByUids?: string[];
+  attachmentUploadState?: 'uploading' | 'ready';
 }
 
 export interface Conversation {

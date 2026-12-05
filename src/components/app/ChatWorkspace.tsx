@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Archive,
   ArrowLeft,
@@ -19,6 +20,7 @@ import {
   Image as ImageIcon,
   Lock,
   Mail,
+  MoreHorizontal,
   MessageSquarePlus,
   Mic,
   Paperclip,
@@ -508,6 +510,10 @@ export function ChatWorkspace({
   const [isDraggingAttachment, setIsDraggingAttachment] = useState(false);
   const [newMessagesWhileReading, setNewMessagesWhileReading] = useState(0);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
+  const [messageActionMenuId, setMessageActionMenuId] = useState<string | null>(null);
+  const [messageActionMenuPosition, setMessageActionMenuPosition] = useState({ top: 8, left: 8 });
+  const messageActionMenuRef = useRef<HTMLDivElement | null>(null);
+  const messageActionMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [forwardingMessage, setForwardingMessage] = useState<ChatMessage | null>(null);
   const [forwardingConversationIds, setForwardingConversationIds] = useState<string[]>([]);
   const [forwarding, setForwarding] = useState(false);
@@ -590,6 +596,64 @@ export function ChatWorkspace({
   const voiceConversationIdRef = useRef<string | null>(null);
   const cancelVoiceRecordingRef = useRef(false);
   const componentMountedRef = useRef(true);
+
+  useLayoutEffect(() => {
+    if (!messageActionMenuId) return;
+    const menu = messageActionMenuRef.current;
+    const trigger = messageActionMenuTriggerRef.current;
+    if (!menu || !trigger) return;
+
+    const triggerRect = trigger.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const edge = 8;
+    const left = Math.max(
+      edge,
+      Math.min(triggerRect.right - menuRect.width, window.innerWidth - menuRect.width - edge)
+    );
+    let top = triggerRect.bottom + edge;
+    if (top + menuRect.height > window.innerHeight - edge) {
+      top = triggerRect.top - menuRect.height - edge;
+    }
+    top = Math.max(edge, Math.min(top, window.innerHeight - menuRect.height - edge));
+    setMessageActionMenuPosition({ top, left });
+    menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [messageActionMenuId]);
+
+  useEffect(() => {
+    if (!messageActionMenuId) return;
+    const closeIfOutside = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        (messageActionMenuRef.current?.contains(target) ||
+          messageActionMenuTriggerRef.current?.contains(target))
+      ) {
+        return;
+      }
+      setMessageActionMenuId(null);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMessageActionMenuId(null);
+        messageActionMenuTriggerRef.current?.focus();
+      }
+    };
+    const closeOnScroll = () => setMessageActionMenuId(null);
+    document.addEventListener('pointerdown', closeIfOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    window.addEventListener('scroll', closeOnScroll, true);
+    window.addEventListener('resize', closeOnScroll);
+    return () => {
+      document.removeEventListener('pointerdown', closeIfOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+      window.removeEventListener('scroll', closeOnScroll, true);
+      window.removeEventListener('resize', closeOnScroll);
+    };
+  }, [messageActionMenuId]);
+
+  useEffect(() => {
+    setMessageActionMenuId(null);
+  }, [activeConvId]);
 
   useEffect(() => {
     if (searchSessionId === 0) return;
@@ -2763,7 +2827,7 @@ export function ChatWorkspace({
                   onClick={() => void handleMarkConversationUnread()}
                   aria-label={`Tandai ${activeConv.name} belum dibaca`}
                   title="Tandai belum dibaca"
-                  className="p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer text-slate-300 hover:text-amber-200 hover:bg-white/8"
+                  className="hidden sm:flex p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer text-slate-300 hover:text-amber-200 hover:bg-white/8"
                 >
                   <Mail className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -2781,7 +2845,7 @@ export function ChatWorkspace({
                       ? 'Nyalakan notifikasi obrolan'
                       : 'Senyapkan notifikasi obrolan'
                   }
-                  className={`p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer disabled:opacity-50 ${
+                  className={`hidden sm:flex p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer disabled:opacity-50 ${
                     mutedConversationIds.includes(activeConv.id)
                       ? 'text-amber-300 bg-amber-400/14'
                       : 'text-slate-300 hover:text-amber-200 hover:bg-white/8'
@@ -2801,7 +2865,7 @@ export function ChatWorkspace({
                       ? `Hapus ${activeConv.name} dari Favorit`
                       : `Tandai ${activeConv.name} sebagai Favorit`
                   }
-                  className={`p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer ${
+                  className={`hidden sm:flex p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer ${
                     activeConv.pinned
                       ? 'text-amber-300 bg-amber-400/14'
                       : 'text-slate-300 hover:text-amber-200 hover:bg-white/8'
@@ -2819,7 +2883,7 @@ export function ChatWorkspace({
                     disabled={changingBlock}
                     aria-label={activePeerBlocked ? `Buka blokir ${activeConv.name}` : `Blokir ${activeConv.name}`}
                     title={activePeerBlocked ? 'Buka blokir kontak' : 'Blokir kontak'}
-                    className={`p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer disabled:opacity-50 ${activePeerBlocked ? 'text-red-300 bg-red-500/15' : 'text-slate-300 hover:text-red-200 hover:bg-red-500/10'}`}
+                    className={`hidden sm:flex p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer disabled:opacity-50 ${activePeerBlocked ? 'text-red-300 bg-red-500/15' : 'text-slate-300 hover:text-red-200 hover:bg-red-500/10'}`}
                   >
                     <Ban className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -2834,7 +2898,7 @@ export function ChatWorkspace({
                       : `Arsipkan ${activeConv.name}`
                   }
                   title={activeConv.archived ? 'Keluarkan dari arsip' : 'Arsipkan obrolan'}
-                  className={`p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer ${
+                  className={`hidden sm:flex p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer ${
                     activeConv.archived
                       ? 'text-amber-300 bg-amber-400/14'
                       : 'text-slate-300 hover:text-amber-200 hover:bg-white/8'
@@ -2847,7 +2911,7 @@ export function ChatWorkspace({
                   type="button"
                   onClick={() => setShowSafetyModal(true)}
                   aria-label={`Verifikasi nomor keamanan ${activeConv.name}`}
-                  className="p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
+                  className="hidden sm:flex p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer"
                 >
                   <ShieldCheck className="w-4 h-4" />
                 </button>
@@ -2890,7 +2954,7 @@ export function ChatWorkspace({
                       }}
                       aria-label={`Info dan anggota grup ${activeConv.name}`}
                       title="Info dan anggota grup"
-                      className="p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
+                      className="hidden sm:flex p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer"
                     >
                       <Users className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -2914,6 +2978,44 @@ export function ChatWorkspace({
                     </button>
                   </>
                 )}
+
+                <details className="relative sm:hidden">
+                  <summary
+                    aria-label="Aksi obrolan lainnya"
+                    className="flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white [&::-webkit-details-marker]:hidden"
+                  >
+                    <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+                  </summary>
+                  <div className="absolute right-0 top-full z-40 mt-2 w-56 rounded-xl border border-white/10 bg-[#101827] p-1.5 text-sm text-slate-100 shadow-2xl">
+                    <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void handleMarkConversationUnread(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">
+                      <Mail className="h-4 w-4" aria-hidden="true" /> Tandai belum dibaca
+                    </button>
+                    <button type="button" disabled={changingMute} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void handleToggleConversationMute(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10 disabled:opacity-50">
+                      {mutedConversationIds.includes(activeConv.id) ? <BellOff className="h-4 w-4" aria-hidden="true" /> : <Bell className="h-4 w-4" aria-hidden="true" />}
+                      {mutedConversationIds.includes(activeConv.id) ? 'Nyalakan notifikasi' : 'Senyapkan obrolan'}
+                    </button>
+                    <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void handleToggleFavorite(activeConv.id); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">
+                      <Star className={`h-4 w-4 ${activeConv.pinned ? 'fill-amber-300 text-amber-300' : ''}`} aria-hidden="true" />
+                      {activeConv.pinned ? 'Hapus dari favorit' : 'Tambahkan ke favorit'}
+                    </button>
+                    {activeConv.kind === 'direct' && activePeerUid && (
+                      <button type="button" disabled={changingBlock} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void handleToggleActivePeerBlock(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10 disabled:opacity-50">
+                        <Ban className="h-4 w-4" aria-hidden="true" /> {activePeerBlocked ? 'Buka blokir kontak' : 'Blokir kontak'}
+                      </button>
+                    )}
+                    {activeConv.kind === 'group' && (
+                      <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setGroupMemberError(null); setGroupNameDraft(activeConv.name); setSelectedNewOwnerUid(''); setShowGroupInfo(true); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">
+                        <Users className="h-4 w-4" aria-hidden="true" /> Info dan anggota grup
+                      </button>
+                    )}
+                    <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); handleToggleArchive(activeConv.id); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">
+                      <Archive className="h-4 w-4" aria-hidden="true" /> {activeConv.archived ? 'Keluarkan dari arsip' : 'Arsipkan obrolan'}
+                    </button>
+                    <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setShowSafetyModal(true); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">
+                      <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Verifikasi keamanan
+                    </button>
+                  </div>
+                </details>
               </div>
             </header>
 
@@ -2931,9 +3033,9 @@ export function ChatWorkspace({
 
             {/* E2EE Status Strip */}
             <div className="px-4 sm:px-5 py-2 bg-[#071329]/68 border-b border-amber-200/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300 shrink-0">
-              <div className="flex items-center gap-1.5">
+              <div className="flex min-w-0 items-start gap-1.5 sm:items-center">
                 <Lock className="w-3 h-3 text-[#FDBA74] shrink-0" aria-hidden="true" />
-                <span>
+                <span className="min-w-0 break-words">
                   {activeConv.kind === 'group'
                     ? `ECDH-ES + AES-256-GCM per anggota · ${activeConv.participantCount.toLocaleString('id-ID')} peserta`
                     : activeConv.kind === 'business'
@@ -2941,7 +3043,7 @@ export function ChatWorkspace({
                     : 'ECDH-ES + AES-256-GCM per penerima'}
                 </span>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 text-[10px] sm:w-auto sm:justify-end sm:gap-3 sm:text-[11px]">
                 <button
                   type="button"
                   onClick={() => setShowStarredMessages(true)}
@@ -3201,7 +3303,7 @@ export function ChatWorkspace({
                     className={`flex flex-col ${isSelf ? 'items-end' : 'items-start'}`}
                   >
                     <div
-                      className={`max-w-[86%] sm:max-w-[70%] rounded-2xl px-4 py-2.5 border shadow-lg ${searchHitId === msg.id || replyJumpedMessageId === msg.id ? 'ring-2 ring-[#FDBA74] ring-offset-2 ring-offset-[#071329]' : ''} ${
+                      className={`relative min-w-0 max-w-[88%] sm:max-w-[70%] rounded-2xl px-3.5 sm:px-4 py-2.5 border shadow-lg ${searchHitId === msg.id || replyJumpedMessageId === msg.id ? 'ring-2 ring-[#FDBA74] ring-offset-2 ring-offset-[#071329]' : ''} ${
                         isSelf
                           ? 'bg-gradient-to-br from-[#3B2318]/94 to-[#291812]/94 text-stone-50 border-[#FDBA74]/28 rounded-tr-sm'
                           : 'bg-[#0B1D3A]/90 text-stone-100 border-sky-200/16 rounded-tl-sm'
@@ -3439,170 +3541,116 @@ export function ChatWorkspace({
                         </p>
                       )}
 
-                      <div className="flex items-center justify-between gap-4 mt-1.5 text-[11px] text-stone-300/80">
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setReplyingTo(msg)}
-                            aria-label={`Balas pesan dari ${msg.senderName}`}
-                            className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5] underline-offset-2 hover:underline cursor-pointer"
+                      <div className="mt-2 flex min-w-0 items-center justify-end gap-1.5 text-[10px] text-stone-300/80">
+                        {isPinned && <Pin className="h-3 w-3 fill-amber-300 text-amber-300" aria-label="Pesan disematkan" />}
+                        {isStarred && <Star className="h-3 w-3 fill-amber-300 text-amber-300" aria-label="Pesan berbintang" />}
+                        {msg.edited && <span className="text-stone-400">diedit</span>}
+                        <span className="font-mono tabular-nums">{msg.timestamp}</span>
+                        {msg.expiresAtMs && (
+                          <span
+                            className="inline-flex items-center text-amber-200/85"
+                            title={`Pesan dan lampiran ini akan dihapus otomatis pada ${new Date(msg.expiresAtMs).toLocaleString('id-ID')}`}
+                            aria-label="Pesan sementara dengan timer penghapusan"
                           >
-                            <Reply className="w-3 h-3" aria-hidden="true" />
-                            Balas
+                            <Clock className="h-3 w-3" aria-hidden="true" />
+                          </span>
+                        )}
+                        {isSelf && (
+                          <span
+                            aria-label={isGroupMessage
+                              ? `Diterima ${groupDeliveredCount} dari ${groupRecipientCount} anggota, dibaca ${groupReadCount} dari ${groupRecipientCount}`
+                              : `Status pesan: ${msg.status}`}
+                            title={isGroupMessage
+                              ? `Diterima ${groupDeliveredCount} dari ${groupRecipientCount} anggota · dibaca ${groupReadCount} dari ${groupRecipientCount}`
+                              : undefined}
+                            className="inline-flex shrink-0 items-center gap-0.5"
+                          >
+                            {(isGroupMessage ? groupReadComplete : msg.status === 'read') ? (
+                              <CheckCheck className="h-3.5 w-3.5 text-[#FDBA74]" />
+                            ) : (isGroupMessage ? groupDeliveredComplete : msg.status === 'delivered') ? (
+                              <CheckCheck className="h-3.5 w-3.5 opacity-80" />
+                            ) : (
+                              <Check className="h-3.5 w-3.5 opacity-80" />
+                            )}
+                            {isGroupMessage && msg.deliveredByUids && (
+                              <span className="text-[9px] text-stone-300">
+                                {groupDeliveredCount}/{groupRecipientCount}
+                              </span>
+                            )}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            if (messageActionMenuId === msg.id) {
+                              setMessageActionMenuId(null);
+                              return;
+                            }
+                            messageActionMenuTriggerRef.current = event.currentTarget;
+                            setMessageActionMenuPosition({ top: 8, left: 8 });
+                            setMessageActionMenuId(msg.id);
+                          }}
+                          aria-label={`Aksi pesan dari ${msg.senderName}`}
+                          aria-haspopup="menu"
+                          aria-expanded={messageActionMenuId === msg.id}
+                          className="ml-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-stone-300 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#FDBA74]"
+                        >
+                          <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      </div>
+
+                      {messageActionMenuId === msg.id && createPortal(
+                        <div
+                          ref={messageActionMenuRef}
+                          role="menu"
+                          aria-label="Aksi pesan"
+                          className="fixed z-[100] max-h-[70vh] w-56 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-white/10 bg-[#17191d] p-1.5 text-sm text-stone-100 shadow-2xl"
+                          style={{ top: messageActionMenuPosition.top, left: messageActionMenuPosition.left }}
+                        >
+                          <button type="button" role="menuitem" onClick={() => { setMessageActionMenuId(null); setReplyingTo(msg); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">
+                            <Reply className="h-4 w-4" aria-hidden="true" /> Balas
                           </button>
                           {canEditMessage && (
-                            <button
-                              type="button"
-                              onClick={() => handleStartEditingMessage(msg)}
-                              aria-label="Edit pesan"
-                              title="Edit pesan · tersedia hingga 15 menit"
-                              className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5]"
-                            >
-                              <Pencil className="h-3 w-3" aria-hidden="true" />
-                              Edit
+                            <button type="button" role="menuitem" onClick={() => { setMessageActionMenuId(null); handleStartEditingMessage(msg); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">
+                              <Pencil className="h-4 w-4" aria-hidden="true" /> Edit
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void handleToggleMessageStar(msg)}
-                            disabled={starSavingMessageId !== null}
-                            aria-label={isStarred ? 'Hapus pesan dari pesan berbintang' : 'Bintangi pesan'}
-                            aria-pressed={isStarred}
-                            title={isStarred ? 'Hapus dari pesan berbintang' : 'Bintangi pesan'}
-                            className={`inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-white/10 disabled:opacity-50 ${isStarred ? 'text-amber-300' : 'text-amber-200/90 hover:text-[#FFEDD5]'}`}
-                          >
-                            <Star className={`h-3 w-3 ${isStarred ? 'fill-amber-300' : ''}`} aria-hidden="true" />
+                          <button type="button" role="menuitem" disabled={starSavingMessageId !== null} onClick={() => { setMessageActionMenuId(null); void handleToggleMessageStar(msg); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10 disabled:opacity-50">
+                            <Star className={`h-4 w-4 ${isStarred ? 'fill-amber-300 text-amber-300' : ''}`} aria-hidden="true" /> {isStarred ? 'Hapus dari berbintang' : 'Bintangi pesan'}
                           </button>
                           {!msg.deletedForEveryone && (
-                            <button
-                              type="button"
-                              onClick={() => void handleTogglePinnedMessage(msg)}
-                              disabled={pinSavingMessageId !== null}
-                              aria-label={isPinned ? 'Lepas sematan pesan' : 'Sematkan pesan'}
-                              aria-pressed={isPinned}
-                              title={isPinned ? 'Lepas sematan pesan' : 'Sematkan untuk semua peserta'}
-                              className={`inline-flex items-center gap-1 disabled:opacity-50 ${isPinned ? 'text-amber-300' : 'text-amber-200/90 hover:text-[#FFEDD5]'}`}
-                            >
-                              <Pin className={`h-3 w-3 ${isPinned ? 'fill-amber-300' : ''}`} aria-hidden="true" />
-                              {pinSavingMessageId === msg.id
-                                ? 'Menyimpan...'
-                                : isPinned
-                                  ? 'Disematkan'
-                                  : 'Sematkan'}
+                            <button type="button" role="menuitem" disabled={pinSavingMessageId !== null} onClick={() => { setMessageActionMenuId(null); void handleTogglePinnedMessage(msg); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10 disabled:opacity-50">
+                              <Pin className={`h-4 w-4 ${isPinned ? 'fill-amber-300 text-amber-300' : ''}`} aria-hidden="true" /> {isPinned ? 'Lepas sematan' : pinSavingMessageId === msg.id ? 'Menyimpan sematan…' : 'Sematkan'}
                             </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => void handleHideMessageForMe(msg)}
-                            disabled={hidingMessageId !== null}
-                            aria-label="Hapus pesan hanya dari obrolan saya"
-                            title="Hapus untuk saya · pesan tetap ada bagi peserta lain"
-                            className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5] disabled:opacity-50"
-                          >
-                            <EyeOff className="h-3 w-3" aria-hidden="true" />
-                            {hidingMessageId === msg.id ? 'Menghapus...' : 'Hapus untuk saya'}
-                          </button>
                           {(msg.plaintext.trim() || msg.mediaAttachment) && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setForwardingError(null);
-                                setForwardingConversationIds([]);
-                                setForwardingMessage(msg);
-                              }}
-                              disabled={msg.attachmentUploadState === 'uploading' || msg.attachmentUploadState === 'failed'}
-                              title={msg.attachmentUploadState === 'uploading'
-                                ? 'Tunggu unggahan lampiran selesai'
-                                : msg.attachmentUploadState === 'failed'
-                                  ? 'Lampiran gagal dikirim'
-                                  : 'Teruskan pesan'}
-                              aria-label={`Teruskan pesan dari ${msg.senderName}`}
-                              className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5] underline-offset-2 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              <Forward className="w-3 h-3" aria-hidden="true" />
-                              Teruskan
+                            <button type="button" role="menuitem" disabled={msg.attachmentUploadState === 'uploading' || msg.attachmentUploadState === 'failed'} onClick={() => { setMessageActionMenuId(null); setForwardingError(null); setForwardingConversationIds([]); setForwardingMessage(msg); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40">
+                              <Forward className="h-4 w-4" aria-hidden="true" /> Teruskan
                             </button>
                           )}
                           {(msg.plaintext.trim() || msg.mediaLabel || msg.mediaAttachment?.fileName) && (
-                            <button
-                              type="button"
-                              onClick={() => void handleCopyMessage(msg)}
-                              aria-label={`Salin pesan dari ${msg.senderName}`}
-                              className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5] underline-offset-2 hover:underline cursor-pointer"
-                            >
-                              {copyFeedback?.messageId === msg.id && copyFeedback.label === 'Tersalin' ? (
-                                <Check className="w-3 h-3" aria-hidden="true" />
-                              ) : (
-                                <Copy className="w-3 h-3" aria-hidden="true" />
-                              )}
+                            <button type="button" role="menuitem" onClick={() => { setMessageActionMenuId(null); void handleCopyMessage(msg); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">
+                              {copyFeedback?.messageId === msg.id && copyFeedback.label === 'Tersalin' ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
                               {copyFeedback?.messageId === msg.id ? copyFeedback.label : 'Salin'}
                             </button>
                           )}
+                          <div role="separator" className="my-1 border-t border-white/10" />
+                          <button type="button" role="menuitem" disabled={hidingMessageId !== null} onClick={() => { setMessageActionMenuId(null); void handleHideMessageForMe(msg); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10 disabled:opacity-50">
+                            <EyeOff className="h-4 w-4" aria-hidden="true" /> {hidingMessageId === msg.id ? 'Menghapus…' : 'Hapus untuk saya'}
+                          </button>
                           {canDeleteForEveryone && (
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteMessageForEveryone(msg)}
-                              disabled={deletingMessageId !== null}
-                              aria-label="Hapus pesan untuk semua orang"
-                              title="Hapus untuk semua orang · tersedia hingga 48 jam"
-                              className="inline-flex items-center gap-1 text-red-200/90 hover:text-red-100 disabled:opacity-50"
-                            >
-                              <Trash2 className="h-3 w-3" aria-hidden="true" />
-                              {deletingMessageId === msg.id ? 'Menghapus...' : 'Hapus'}
+                            <button type="button" role="menuitem" disabled={deletingMessageId !== null} onClick={() => { setMessageActionMenuId(null); void handleDeleteMessageForEveryone(msg); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-red-200 hover:bg-red-500/10 disabled:opacity-50">
+                              <Trash2 className="h-4 w-4" aria-hidden="true" /> {deletingMessageId === msg.id ? 'Menghapus…' : 'Hapus untuk semua'}
                             </button>
                           )}
                           {msg.envelope && (
-                            <button
-                              type="button"
-                              onClick={() => setInspectedMsgId(isInspected ? null : msg.id)}
-                              className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5] underline-offset-2 hover:underline cursor-pointer"
-                            >
-                              <Code2 className="w-3 h-3" aria-hidden="true" />
-                              {isInspected ? 'Tutup Ciphertext' : 'Inspeksi E2EE'}
+                            <button type="button" role="menuitem" onClick={() => { setMessageActionMenuId(null); setInspectedMsgId(isInspected ? null : msg.id); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">
+                              <Code2 className="h-4 w-4" aria-hidden="true" /> {isInspected ? 'Tutup inspeksi E2EE' : 'Inspeksi E2EE'}
                             </button>
                           )}
-                        </div>
-
-                        <div className="flex items-center gap-1 font-mono tabular-nums shrink-0">
-                          {msg.edited && (
-                            <span className="font-sans text-[10px] text-stone-400">diedit</span>
-                          )}
-                          <span>{msg.timestamp}</span>
-                          {msg.expiresAtMs && (
-                            <span
-                              className="inline-flex items-center text-amber-200/85"
-                              title={`Pesan dan lampiran ini akan dihapus otomatis pada ${new Date(msg.expiresAtMs).toLocaleString('id-ID')}`}
-                              aria-label="Pesan sementara dengan timer penghapusan"
-                            >
-                              <Clock className="h-3 w-3" aria-hidden="true" />
-                            </span>
-                          )}
-                          {isSelf && (
-                            <span
-                              aria-label={isGroupMessage
-                                ? `Diterima ${groupDeliveredCount} dari ${groupRecipientCount} anggota, dibaca ${groupReadCount} dari ${groupRecipientCount}`
-                                : `Status pesan: ${msg.status}`}
-                              title={isGroupMessage
-                                ? `Diterima ${groupDeliveredCount} dari ${groupRecipientCount} anggota · dibaca ${groupReadCount} dari ${groupRecipientCount}`
-                                : undefined}
-                              className="inline-flex items-center gap-0.5"
-                            >
-                              {(isGroupMessage ? groupReadComplete : msg.status === 'read') ? (
-                                <CheckCheck className="w-3.5 h-3.5 text-[#FDBA74]" />
-                              ) : (isGroupMessage ? groupDeliveredComplete : msg.status === 'delivered') ? (
-                                <CheckCheck className="w-3.5 h-3.5 opacity-80" />
-                              ) : (
-                                <Check className="w-3.5 h-3.5 opacity-80" />
-                              )}
-                              {isGroupMessage && msg.deliveredByUids && (
-                                <span className="text-[9px] text-stone-300">
-                                  {groupDeliveredCount}/{groupRecipientCount}
-                                </span>
-                              )}
-                            </span>
-                          )}
-                        </div>
-                      </div>
+                        </div>,
+                        document.body
+                      )}
                     </div>
 
                     {isInspected && msg.envelope && (

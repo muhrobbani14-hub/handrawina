@@ -1412,6 +1412,17 @@ export default function App() {
               }
             }}
             onEndCall={handleEndCall}
+            onCallAgain={(record) => {
+              const conversation = cloud.conversations.find(
+                (item) => item.id === record.conversationId
+              );
+              if (!conversation) {
+                setCloudBannerNotice('Obrolan asal panggilan ini sudah tidak tersedia.');
+                window.setTimeout(() => setCloudBannerNotice(null), 8000);
+                return;
+              }
+              handleStartCall(conversation, record.mode);
+            }}
             onOneToOneCallUpgradeComplete={handleOneToOneUpgradeCompleted}
             onGroupCallEnded={handleGroupCallEnded}
             contacts={cloud.contacts}

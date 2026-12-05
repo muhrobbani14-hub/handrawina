@@ -8,6 +8,7 @@ import {
   MicOff,
   MonitorUp,
   Phone,
+  PhoneCall,
   PhoneIncoming,
   PhoneOff,
   PhoneOutgoing,
@@ -38,6 +39,7 @@ interface CallsWorkspaceProps {
   callRecords: CallRecord[];
   activeCall: ActiveCallSession | null;
   onEndCall: (durationSec: number) => Promise<void>;
+  onCallAgain: (record: CallRecord) => void;
   callConnected: boolean;
   groupCallActive: boolean;
   remoteStream?: MediaStream | null;
@@ -72,6 +74,7 @@ export function CallsWorkspace({
   callRecords,
   activeCall,
   onEndCall,
+  onCallAgain,
   callConnected,
   groupCallActive,
   remoteStream = null,
@@ -97,6 +100,15 @@ export function CallsWorkspace({
   onGroupCallSetupStarted,
 }: CallsWorkspaceProps) {
   const [muted, setMuted] = useState(false);
+  const [callHistoryFilter, setCallHistoryFilter] = useState<'all' | 'missed'>('all');
+  const visibleCallRecords = useMemo(
+    () => callRecords.filter((record) => {
+      if (callHistoryFilter === 'all') return true;
+      const outcome = record.outcome ?? (record.durationSec > 0 ? 'completed' : 'missed');
+      return outcome === 'missed';
+    }),
+    [callHistoryFilter, callRecords]
+  );
   const [cameraOn, setCameraOn] = useState(true);
   const [cameraSwitching, setCameraSwitching] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
@@ -774,7 +786,29 @@ export function CallsWorkspace({
 
         {!callOverlay && <div className="bg-stone-950/70 backdrop-blur-xl border border-amber-200/15 rounded-lg overflow-hidden">
           <div className="px-5 py-3.5 border-b border-amber-200/12 bg-stone-950/55">
-            <h2 className="text-sm font-semibold text-amber-50">Semua Panggilan</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold text-amber-50">Semua Panggilan</h2>
+              <div className="flex items-center gap-2" role="group" aria-label="Filter riwayat panggilan">
+                {([
+                  ['all', 'Semua'],
+                  ['missed', 'Terlewat'],
+                ] as const).map(([filter, label]) => (
+                  <button
+                    key={filter}
+                    type="button"
+                    aria-pressed={callHistoryFilter === filter}
+                    onClick={() => setCallHistoryFilter(filter)}
+                    className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${
+                      callHistoryFilter === filter
+                        ? 'border-amber-300 bg-amber-400/15 text-amber-100'
+                        : 'border-stone-700 text-stone-300 hover:bg-stone-800'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -786,17 +820,20 @@ export function CallsWorkspace({
                   <th className="py-3 px-4 font-medium">Topologi WebRTC</th>
                   <th className="py-3 px-4 font-medium">Hasil</th>
                   <th className="py-3 px-4 font-medium">Waktu</th>
+                  <th className="py-3 px-4 font-medium text-right">Aksi</th>
                   <th className="py-3 px-4 font-medium text-right">Durasi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-amber-200/10">
-                {callRecords.length === 0 ? (
+                {visibleCallRecords.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-12 text-center text-sm text-stone-400">
-                      Belum ada riwayat panggilan.
+                    <td colSpan={8} className="px-4 py-12 text-center text-sm text-stone-400">
+                      {callHistoryFilter === 'missed' && callRecords.length > 0
+                        ? 'Tidak ada panggilan terlewat.'
+                        : 'Belum ada riwayat panggilan.'}
                     </td>
                   </tr>
-                ) : callRecords.map((rec) => (
+                ) : visibleCallRecords.map((rec) => (
                   <tr key={rec.id} className="hover:bg-stone-900/45 transition-colors">
                     <td className="py-3 px-4 font-medium text-stone-100 flex items-center gap-2">
                       {rec.participants.length > 2 ? (
@@ -836,6 +873,17 @@ export function CallsWorkspace({
                       } as const)[rec.outcome ?? (rec.durationSec > 0 ? 'completed' : 'missed')]}
                     </td>
                     <td className="py-3 px-4 text-stone-400">{rec.startedAt}</td>
+                    <td className="py-3 px-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onCallAgain(rec)}
+                        aria-label={`${rec.mode === 'video' ? 'Video call' : 'Panggil'} kembali ${rec.peerName}`}
+                        title={`${rec.mode === 'video' ? 'Video call' : 'Panggil'} kembali`}
+                        className="inline-flex items-center justify-center rounded-full border border-amber-200/20 p-2 text-amber-200 transition-colors hover:bg-amber-400/15 hover:text-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                      >
+                        <PhoneCall className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    </td>
                     <td className="py-3 px-4 font-mono tabular-nums text-right text-stone-200">
                       {rec.outcome && rec.outcome !== 'completed' ? '—' : formatDuration(rec.durationSec)}
                     </td>

@@ -1212,7 +1212,13 @@ export function ChatWorkspace({
     [activeMessages, starredMessageIdSet]
   );
   const sharedAttachments = useMemo(
-    () => activeMessages.filter((message) => Boolean(message.mediaAttachment)),
+    () =>
+      activeMessages.filter(
+        (message) =>
+          Boolean(message.mediaAttachment) &&
+          !message.deletedForEveryone &&
+          (!message.expiresAtMs || message.expiresAtMs > Date.now())
+      ),
     [activeMessages]
   );
   const sharedMediaCounts = useMemo(() => {
@@ -3987,7 +3993,9 @@ export function ChatWorkspace({
             <header className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-4 sm:px-6">
               <div className="min-w-0">
                 <h2 className="truncate text-base font-semibold">Media &amp; Dokumen</h2>
-                <p className="mt-0.5 truncate text-xs text-slate-400">{activeConv.name} · {sharedAttachments.length} lampiran</p>
+                <p className="mt-0.5 truncate text-xs text-slate-400">
+                  {activeConv.name} · {sharedAttachments.length} lampiran dari pesan yang dimuat
+                </p>
               </div>
               <button
                 type="button"
@@ -4031,7 +4039,11 @@ export function ChatWorkspace({
               {filteredSharedAttachments.length === 0 ? (
                 <div className="flex min-h-48 flex-col items-center justify-center gap-2 text-center text-sm text-slate-400">
                   <Paperclip className="h-6 w-6 text-slate-500" aria-hidden="true" />
-                  <p>Belum ada {sharedMediaFilter === 'media' ? 'foto atau video' : sharedMediaFilter === 'voice' ? 'pesan suara' : 'dokumen'} di obrolan ini.</p>
+                  <p>
+                    {hasMoreMessages
+                      ? 'Lampiran lama mungkin ada di bagian riwayat yang belum dimuat.'
+                      : `Belum ada ${sharedMediaFilter === 'media' ? 'foto atau video' : sharedMediaFilter === 'voice' ? 'pesan suara' : 'dokumen'} di obrolan ini.`}
+                  </p>
                 </div>
               ) : (
                 filteredSharedAttachments.map((message) => {
@@ -4115,6 +4127,30 @@ export function ChatWorkspace({
                     </article>
                   );
                 })
+              )}
+              {hasMoreMessages && activeConv && (
+                <div className="flex flex-col items-center gap-2 pt-2">
+                  <p className="text-center text-xs text-slate-400">
+                    Muat pesan lama untuk mencari lampiran sebelumnya.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={loadingOlderMessages}
+                    onClick={() => {
+                      setAttachmentError(null);
+                      void onLoadOlderMessages(activeConv.id).catch((error: unknown) => {
+                        setAttachmentError(
+                          error instanceof Error
+                            ? error.message
+                            : 'Pesan sebelumnya gagal dimuat.'
+                        );
+                      });
+                    }}
+                    className="rounded-full border border-[#FDBA74]/30 bg-[#FDBA74]/10 px-4 py-2 text-xs text-amber-100 hover:bg-[#FDBA74]/15 disabled:cursor-wait disabled:opacity-50"
+                  >
+                    {loadingOlderMessages ? 'Memuat pesan lama…' : 'Muat pesan lebih lama'}
+                  </button>
+                </div>
               )}
             </div>
           </section>

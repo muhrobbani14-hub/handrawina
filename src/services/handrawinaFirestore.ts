@@ -1180,6 +1180,7 @@ export async function sendFirestoreEncryptedMessage(params: {
   mediaLabel?: string;
   mediaSizeKb?: number;
   attachment?: File;
+  onAttachmentProgress?: (phase: 'reading' | 'encrypting' | 'uploading' | 'complete') => void;
   replyTo?: NonNullable<ChatMessage['replyTo']>;
   expiresInSec?: number;
   ratchetStep: number;
@@ -1227,6 +1228,7 @@ export async function sendFirestoreEncryptedMessage(params: {
   let mediaAttachment: EncryptedMediaAttachment | undefined;
   let encryptedFileChunks: Uint8Array[] = [];
   if (params.attachment) {
+    params.onAttachmentProgress?.('reading');
     const rawFileName = params.attachment.name
       .replace(/[\\/\u0000-\u001f\u007f]/g, '_')
       .trim()
@@ -1239,8 +1241,10 @@ export async function sendFirestoreEncryptedMessage(params: {
         ? mimeType
         : 'application/octet-stream';
     const attachmentAad = `${convId}:attachment:${messageId}:sender:${senderUid}:v1`;
+    const plaintextFile = new Uint8Array(await params.attachment.arrayBuffer());
+    params.onAttachmentProgress?.('encrypting');
     const encryptedFile = await encryptMediaAttachment({
-      plaintext: new Uint8Array(await params.attachment.arrayBuffer()),
+      plaintext: plaintextFile,
       aad: attachmentAad,
     });
     encryptedFileChunks = [];
@@ -1345,7 +1349,9 @@ export async function sendFirestoreEncryptedMessage(params: {
   });
 
   try {
+    if (params.attachment) params.onAttachmentProgress?.('uploading');
     await batch.commit();
+    if (params.attachment) params.onAttachmentProgress?.('complete');
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `conversations/${convId}/messages/${messageId}`);
   }

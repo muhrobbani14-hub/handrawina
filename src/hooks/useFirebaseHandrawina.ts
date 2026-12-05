@@ -988,6 +988,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       mediaLabel?: string;
       mediaSizeKb?: number;
       attachment?: File;
+      onAttachmentProgress?: (phase: 'reading' | 'encrypting' | 'uploading' | 'complete') => void;
       replyTo?: NonNullable<ChatMessage['replyTo']>;
       expiresInSec?: number;
     }) => {
@@ -1006,6 +1007,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         mediaLabel: params.mediaLabel,
         mediaSizeKb: params.mediaSizeKb,
         attachment: params.attachment,
+        onAttachmentProgress: params.onAttachmentProgress,
         replyTo: params.replyTo,
         expiresInSec: params.expiresInSec,
         ratchetStep: currentMsgs.length + 1,

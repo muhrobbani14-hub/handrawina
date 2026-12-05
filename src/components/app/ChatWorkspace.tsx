@@ -97,6 +97,7 @@ interface ChatWorkspaceProps {
     mediaLabel?: string;
     mediaSizeKb?: number;
     attachment?: File;
+    onAttachmentProgress?: (phase: 'reading' | 'encrypting' | 'uploading' | 'complete') => void;
     product?: ChatMessage['product'];
     replyTo?: NonNullable<ChatMessage['replyTo']>;
   }) => Promise<void>;
@@ -348,6 +349,7 @@ export function ChatWorkspace({
     index: number;
     total: number;
     conversationId: string;
+    phase: 'preparing' | 'reading' | 'encrypting' | 'uploading' | 'complete';
   } | null>(null);
   const [newMessagesWhileReading, setNewMessagesWhileReading] = useState(0);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
@@ -1195,12 +1197,25 @@ export function ChatWorkspace({
           type: mimeType,
         });
         setSending(true);
+        setSendingAttachment({
+          name: file.name,
+          sizeBytes: file.size,
+          index: 1,
+          total: 1,
+          conversationId,
+          phase: 'preparing',
+        });
         void onSendMessage({
           conversationId,
           plaintext: '',
           kind: 'voice',
           voiceDurationSec: duration,
           attachment: file,
+          onAttachmentProgress: (phase) => {
+            if (componentMountedRef.current) {
+              setSendingAttachment((current) => current ? { ...current, phase } : current);
+            }
+          },
           ...(replyingTo
             ? {
                 replyTo: {
@@ -1227,7 +1242,10 @@ export function ChatWorkspace({
             }
           })
           .finally(() => {
-            if (componentMountedRef.current) setSending(false);
+            if (componentMountedRef.current) {
+              setSending(false);
+              setSendingAttachment(null);
+            }
           });
       };
       recorder.start(250);
@@ -1315,6 +1333,7 @@ export function ChatWorkspace({
           index: index + 1,
           total: files.length,
           conversationId,
+          phase: 'preparing',
         });
         try {
           await onSendMessage({
@@ -1324,6 +1343,13 @@ export function ChatWorkspace({
             mediaLabel: file.name,
             mediaSizeKb: Math.max(1, Math.round(file.size / 1024)),
             attachment: file,
+            onAttachmentProgress: (phase) => {
+              setSendingAttachment((current) =>
+                current?.conversationId === conversationId && current.index === index + 1
+                  ? { ...current, phase }
+                  : current
+              );
+            },
             ...(replyTo ? { replyTo } : {}),
           });
           sentCount += 1;
@@ -2622,7 +2648,13 @@ export function ChatWorkspace({
                     className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-amber-200/30 border-t-amber-200"
                   />
                   <span className="truncate">
-                    Mengenkripsi berkas {sendingAttachment.index}/{sendingAttachment.total}: {sendingAttachment.name} (
+                    {({
+                      preparing: 'Menyiapkan',
+                      reading: 'Membaca',
+                      encrypting: 'Mengenkripsi',
+                      uploading: 'Mengirim',
+                      complete: 'Selesai',
+                    } as const)[sendingAttachment.phase]} berkas {sendingAttachment.index}/{sendingAttachment.total}: {sendingAttachment.name} (
                     {(sendingAttachment.sizeBytes / (1024 * 1024)).toFixed(1)} MiB)…
                   </span>
                 </div>

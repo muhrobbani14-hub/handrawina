@@ -11,6 +11,7 @@ import {
   Code2,
   Copy,
   Download,
+  EyeOff,
   FileText,
   Forward,
   Image as ImageIcon,
@@ -68,6 +69,7 @@ import {
 
 const MAX_VOICE_DURATION_SECONDS = 120;
 const MAX_STARRED_MESSAGES_PER_CONVERSATION = 500;
+const MAX_HIDDEN_MESSAGES_PER_CONVERSATION = 2000;
 const MAX_CHAT_ATTACHMENT_FILES_PER_BATCH = 10;
 const MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES = 64 * 1024 * 1024;
 const VOICE_RECORDING_BITRATE = 32_000;
@@ -342,6 +344,7 @@ export function ChatWorkspace({
   const [showStarredMessages, setShowStarredMessages] = useState(false);
   const [starSavingMessageId, setStarSavingMessageId] = useState<string | null>(null);
   const [deletingMessageId, setDeletingMessageId] = useState<string | null>(null);
+  const [hidingMessageId, setHidingMessageId] = useState<string | null>(null);
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
 
   // Voice recording state
@@ -461,6 +464,7 @@ export function ChatWorkspace({
                 archived: legacyArchived.has(conversationId),
                 markedUnread: false,
                 starredMessageIds: [],
+                hiddenMessageIds: [],
               })
             )
         );
@@ -497,6 +501,7 @@ export function ChatWorkspace({
         archived: conversation.archived,
         markedUnread: conversationPreferences[conversationId]?.markedUnread ?? false,
         starredMessageIds: conversationPreferences[conversationId]?.starredMessageIds ?? [],
+        hiddenMessageIds: conversationPreferences[conversationId]?.hiddenMessageIds ?? [],
       });
     } catch (error) {
       setChatActionError(error instanceof Error ? error.message : 'Favorit obrolan gagal disimpan.');
@@ -524,6 +529,7 @@ export function ChatWorkspace({
         archived: activeConv.archived ?? false,
         markedUnread: currentPreference?.markedUnread ?? false,
         starredMessageIds: nextIds,
+        hiddenMessageIds: currentPreference?.hiddenMessageIds ?? [],
       });
     } catch (error) {
       setChatActionError(error instanceof Error ? error.message : 'Perubahan pesan berbintang gagal disimpan.');
@@ -551,6 +557,43 @@ export function ChatWorkspace({
     }
   };
 
+  const handleHideMessageForMe = async (message: ChatMessage) => {
+    if (!activeConv || hidingMessageId) return;
+    const currentPreference = conversationPreferences[activeConv.id];
+    const currentHiddenIds = currentPreference?.hiddenMessageIds ?? [];
+    if (currentHiddenIds.includes(message.id)) return;
+    if (currentHiddenIds.length >= MAX_HIDDEN_MESSAGES_PER_CONVERSATION) {
+      setChatActionError(
+        `Kamu sudah mencapai batas ${MAX_HIDDEN_MESSAGES_PER_CONVERSATION} pesan tersembunyi pada obrolan ini.`
+      );
+      return;
+    }
+    const confirmed = window.confirm(
+      'Sembunyikan pesan ini hanya dari obrolan akunmu? Pesan tetap terlihat oleh peserta lain.'
+    );
+    if (!confirmed) return;
+
+    setChatActionError(null);
+    setHidingMessageId(message.id);
+    try {
+      await onSetConversationPreference(activeConv.id, {
+        pinned: activeConv.pinned ?? false,
+        archived: activeConv.archived ?? false,
+        markedUnread: currentPreference?.markedUnread ?? false,
+        starredMessageIds: (currentPreference?.starredMessageIds ?? []).filter(
+          (messageId) => messageId !== message.id
+        ),
+        hiddenMessageIds: [...currentHiddenIds, message.id],
+      });
+    } catch (error) {
+      setChatActionError(
+        error instanceof Error ? error.message : 'Pesan gagal disembunyikan dari obrolanmu.'
+      );
+    } finally {
+      setHidingMessageId(null);
+    }
+  };
+
   const handleStartEditingMessage = (message: ChatMessage) => {
     setEditingMessage(message);
     setDraftText(message.plaintext);
@@ -573,6 +616,7 @@ export function ChatWorkspace({
         archived: !conversation.archived,
         markedUnread: conversationPreferences[conversationId]?.markedUnread ?? false,
         starredMessageIds: conversationPreferences[conversationId]?.starredMessageIds ?? [],
+        hiddenMessageIds: conversationPreferences[conversationId]?.hiddenMessageIds ?? [],
       });
     } catch (error) {
       setChatActionError(error instanceof Error ? error.message : 'Arsip obrolan gagal disimpan.');
@@ -606,6 +650,7 @@ export function ChatWorkspace({
         archived: activeConv.archived,
         markedUnread: true,
         starredMessageIds: conversationPreferences[activeConv.id]?.starredMessageIds ?? [],
+        hiddenMessageIds: conversationPreferences[activeConv.id]?.hiddenMessageIds ?? [],
       });
       setMobileShowThread(false);
     } catch (error) {
@@ -715,7 +760,13 @@ export function ChatWorkspace({
     conversationsWithFavorites.find((c) => c.id === activeConvId) ??
     conversationsWithFavorites[0] ??
     null;
-  const activeMessages = activeConv ? messagesByConv[activeConv.id] ?? [] : [];
+  const hiddenMessageIdSet = useMemo(
+    () => new Set(activeConv ? conversationPreferences[activeConv.id]?.hiddenMessageIds ?? [] : []),
+    [activeConv?.id, conversationPreferences]
+  );
+  const activeMessages = (activeConv ? messagesByConv[activeConv.id] ?? [] : []).filter(
+    (message) => !hiddenMessageIdSet.has(message.id)
+  );
   const starredMessageIds = activeConv
     ? conversationPreferences[activeConv.id]?.starredMessageIds ?? []
     : [];
@@ -2202,6 +2253,17 @@ export function ChatWorkspace({
                             className={`inline-flex h-5 w-5 items-center justify-center rounded-full hover:bg-white/10 disabled:opacity-50 ${isStarred ? 'text-amber-300' : 'text-amber-200/90 hover:text-[#FFEDD5]'}`}
                           >
                             <Star className={`h-3 w-3 ${isStarred ? 'fill-amber-300' : ''}`} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleHideMessageForMe(msg)}
+                            disabled={hidingMessageId !== null}
+                            aria-label="Hapus pesan hanya dari obrolan saya"
+                            title="Hapus untuk saya · pesan tetap ada bagi peserta lain"
+                            className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5] disabled:opacity-50"
+                          >
+                            <EyeOff className="h-3 w-3" aria-hidden="true" />
+                            {hidingMessageId === msg.id ? 'Menghapus...' : 'Hapus untuk saya'}
                           </button>
                           {(msg.plaintext.trim() || msg.mediaAttachment) && (
                             <button

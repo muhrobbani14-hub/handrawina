@@ -1968,6 +1968,7 @@ export type FirestoreConversationPreference = {
   archived: boolean;
   markedUnread: boolean;
   starredMessageIds: string[];
+  hiddenMessageIds: string[];
 };
 
 export function subscribeUserConversationPreferences(
@@ -1995,6 +1996,9 @@ export function subscribeUserConversationPreferences(
               starredMessageIds: Array.isArray(data.starredMessageIds)
                 ? Array.from(new Set(data.starredMessageIds.filter((id): id is string => typeof id === 'string'))).slice(0, 500)
                 : [],
+              hiddenMessageIds: Array.isArray(data.hiddenMessageIds)
+                ? Array.from(new Set(data.hiddenMessageIds.filter((id): id is string => typeof id === 'string'))).slice(0, 2000)
+                : [],
             },
           ];
         })
@@ -2021,6 +2025,7 @@ export async function setFirestoreConversationPreference(
       archived: Boolean(preference.archived),
       markedUnread: Boolean(preference.markedUnread),
       starredMessageIds: Array.from(new Set(preference.starredMessageIds.filter(Boolean))).slice(0, 500),
+      hiddenMessageIds: Array.from(new Set(preference.hiddenMessageIds.filter(Boolean))).slice(0, 2000),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

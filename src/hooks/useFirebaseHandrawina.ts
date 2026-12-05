@@ -57,6 +57,7 @@ import {
   saveUserContactOnly,
   sendFirestoreEncryptedMessage,
   setFirestoreConversationPreference,
+  setFirestoreConversationPinnedMessages,
   setFirestoreConversationMuted,
   subscribeConversationMessages,
   subscribeUserCallLogs,
@@ -201,6 +202,7 @@ export interface FirebaseHandrawinaState {
     conversationId: string,
     preference: FirestoreConversationPreference
   ) => Promise<void>;
+  setConversationPinnedMessages: (conversationId: string, messageIds: string[]) => Promise<void>;
   createConversation: (params: {
     name: string;
     kind: ConversationKind;
@@ -1039,6 +1041,14 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     [firebaseUser]
   );
 
+  const setConversationPinnedMessages = useCallback(
+    async (conversationId: string, messageIds: string[]) => {
+      if (!firebaseUser) throw new Error('Masuk akun sebelum menyematkan pesan.');
+      await setFirestoreConversationPinnedMessages(conversationId, messageIds);
+    },
+    [firebaseUser]
+  );
+
   const createConversation = useCallback(
     async (params: { name: string; kind: ConversationKind; memberUids?: string[] }) => {
       if (!firebaseUser || !identityKey) return null;
@@ -1271,6 +1281,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     downloadAttachment,
     setConversationMuted,
     setConversationPreference,
+    setConversationPinnedMessages,
     createConversation,
     setTyping,
     markConversationRead,

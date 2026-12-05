@@ -1304,6 +1304,7 @@ export default function App() {
             conversationPreferencesLoaded={cloud.conversationPreferencesLoaded}
             onLoadMessagesForSearch={cloud.loadMessagesForSearch}
             onSetConversationPreference={cloud.setConversationPreference}
+            onSetConversationPinnedMessages={cloud.setConversationPinnedMessages}
             onStartCall={handleStartCall}
             onOpenJoinBarcode={handleOpenJoinBarcode}
             onOpenBackdropSettings={() => {

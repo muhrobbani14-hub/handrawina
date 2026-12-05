@@ -1581,6 +1581,25 @@ export async function updateFirestoreTyping(
   }
 }
 
+export async function setFirestoreConversationPinnedMessages(
+  conversationId: string,
+  messageIds: string[]
+): Promise<void> {
+  const safeConversationId = sanitizeFirestoreId(conversationId, 'conversation');
+  const safeMessageIds = messageIds.map((messageId) => sanitizeFirestoreId(messageId, 'message'));
+  if (safeMessageIds.length > 3 || new Set(safeMessageIds).size !== safeMessageIds.length) {
+    throw new Error('Obrolan hanya dapat menyematkan maksimal tiga pesan yang berbeda.');
+  }
+  try {
+    await updateDoc(doc(db, 'conversations', safeConversationId), {
+      pinnedMessageIds: safeMessageIds,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `conversations/${safeConversationId}`);
+  }
+}
+
 export function subscribeUserConversations(
   uid: string,
   onChange: (records: FirestoreConversationRecord[]) => void
@@ -1620,6 +1639,9 @@ export function subscribeUserConversations(
           initials: String(data.initials ?? 'HN'),
           creatorUid: String(data.creatorUid ?? ''),
           participantIds: Array.isArray(data.participantIds) ? data.participantIds.map(String) : [],
+          pinnedMessageIds: Array.isArray(data.pinnedMessageIds)
+            ? Array.from(new Set(data.pinnedMessageIds.filter((id): id is string => typeof id === 'string'))).slice(0, 3)
+            : [],
           userAUid: String(data.userAUid ?? ''),
           userAName: String(data.userAName ?? ''),
           userAInitials: String(data.userAInitials ?? ''),
@@ -1893,7 +1915,25 @@ export async function deleteFirestoreMessageForEveryone(params: {
     throw new Error('Jumlah bagian lampiran tidak valid; pesan tidak diubah.');
   }
 
+  const conversationRef = doc(db, 'conversations', safeConversationId);
+  let conversationSnapshot;
+  try {
+    conversationSnapshot = await getDoc(conversationRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `conversations/${safeConversationId}`);
+  }
   const batch = writeBatch(db);
+  const pinnedMessageIds = Array.isArray(conversationSnapshot.data()?.pinnedMessageIds)
+    ? (conversationSnapshot.data()?.pinnedMessageIds as unknown[]).filter(
+        (id): id is string => typeof id === 'string'
+      )
+    : [];
+  if (pinnedMessageIds.includes(safeMessageId)) {
+    batch.update(conversationRef, {
+      pinnedMessageIds: pinnedMessageIds.filter((id) => id !== safeMessageId),
+      updatedAt: serverTimestamp(),
+    });
+  }
   batch.update(messageRef, {
     deletedForEveryone: true,
     plaintext: '',

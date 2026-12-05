@@ -21,6 +21,7 @@ import {
   Mic,
   Paperclip,
   Pencil,
+  Pin,
   PhoneOutgoing,
   Reply,
   Search,
@@ -70,6 +71,7 @@ import {
 const MAX_VOICE_DURATION_SECONDS = 120;
 const MAX_STARRED_MESSAGES_PER_CONVERSATION = 500;
 const MAX_HIDDEN_MESSAGES_PER_CONVERSATION = 2000;
+const MAX_PINNED_MESSAGES_PER_CONVERSATION = 3;
 const MAX_CHAT_ATTACHMENT_FILES_PER_BATCH = 10;
 const MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES = 64 * 1024 * 1024;
 const VOICE_RECORDING_BITRATE = 32_000;
@@ -121,6 +123,7 @@ interface ChatWorkspaceProps {
     conversationId: string,
     preference: FirestoreConversationPreference
   ) => Promise<void>;
+  onSetConversationPinnedMessages: (conversationId: string, messageIds: string[]) => Promise<void>;
   onStartCall: (conversation: Conversation, mode: 'audio' | 'video') => void;
   onOpenJoinBarcode: (mode: JoinBarcodeMode) => void;
   onOpenBackdropSettings: () => void;
@@ -272,6 +275,7 @@ export function ChatWorkspace({
   conversationPreferencesLoaded,
   onLoadMessagesForSearch,
   onSetConversationPreference,
+  onSetConversationPinnedMessages,
   onStartCall,
   onOpenJoinBarcode,
   onOpenBackdropSettings,
@@ -345,6 +349,7 @@ export function ChatWorkspace({
   const [starSavingMessageId, setStarSavingMessageId] = useState<string | null>(null);
   const [deletingMessageId, setDeletingMessageId] = useState<string | null>(null);
   const [hidingMessageId, setHidingMessageId] = useState<string | null>(null);
+  const [pinSavingMessageId, setPinSavingMessageId] = useState<string | null>(null);
   const [editingMessage, setEditingMessage] = useState<ChatMessage | null>(null);
 
   // Voice recording state
@@ -594,6 +599,32 @@ export function ChatWorkspace({
     }
   };
 
+  const handleTogglePinnedMessage = async (message: ChatMessage) => {
+    if (!activeConv || pinSavingMessageId) return;
+    const currentIds = activeConv.pinnedMessageIds ?? [];
+    const isPinned = currentIds.includes(message.id);
+    if (!isPinned && currentIds.length >= MAX_PINNED_MESSAGES_PER_CONVERSATION) {
+      setChatActionError(
+        `Obrolan hanya dapat menyematkan maksimal ${MAX_PINNED_MESSAGES_PER_CONVERSATION} pesan.`
+      );
+      return;
+    }
+    const nextIds = isPinned
+      ? currentIds.filter((messageId) => messageId !== message.id)
+      : [...currentIds, message.id];
+    setChatActionError(null);
+    setPinSavingMessageId(message.id);
+    try {
+      await onSetConversationPinnedMessages(activeConv.id, nextIds);
+    } catch (error) {
+      setChatActionError(
+        error instanceof Error ? error.message : 'Perubahan pesan disematkan gagal disimpan.'
+      );
+    } finally {
+      setPinSavingMessageId(null);
+    }
+  };
+
   const handleStartEditingMessage = (message: ChatMessage) => {
     setEditingMessage(message);
     setDraftText(message.plaintext);
@@ -766,6 +797,14 @@ export function ChatWorkspace({
   );
   const activeMessages = (activeConv ? messagesByConv[activeConv.id] ?? [] : []).filter(
     (message) => !hiddenMessageIdSet.has(message.id)
+  );
+  const pinnedMessageIds = activeConv?.pinnedMessageIds ?? [];
+  const pinnedMessages = useMemo(
+    () =>
+      pinnedMessageIds
+        .map((messageId) => activeMessages.find((message) => message.id === messageId))
+        .filter((message): message is ChatMessage => Boolean(message && !message.deletedForEveryone)),
+    [pinnedMessageIds, activeMessages]
   );
   const starredMessageIds = activeConv
     ? conversationPreferences[activeConv.id]?.starredMessageIds ?? []
@@ -1929,6 +1968,35 @@ export function ChatWorkspace({
               </div>
             </div>
 
+            {pinnedMessages.length > 0 && (
+              <div
+                data-testid="pinned-message-strip"
+                className="shrink-0 border-b border-amber-200/15 bg-[#3A2B14]/45 px-4 sm:px-5 py-2"
+              >
+                <div className="flex items-center gap-2 text-[11px] text-amber-100">
+                  <Pin className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                  <span className="shrink-0 font-semibold">Disematkan</span>
+                  <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto">
+                    {pinnedMessages.map((message) => (
+                      <button
+                        key={message.id}
+                        type="button"
+                        onClick={() => handleJumpToMessage(message.id)}
+                        className="max-w-64 shrink-0 truncate rounded-md border border-amber-200/15 bg-stone-950/50 px-2 py-1 text-left hover:bg-stone-900"
+                        title={`${message.senderName}: ${message.plaintext || message.mediaAttachment?.fileName || 'Pesan'}`}
+                      >
+                        <span className="font-medium">{message.senderName}: </span>
+                        {message.plaintext || message.mediaAttachment?.fileName || (message.kind === 'voice' ? 'Pesan suara' : 'Pesan')}
+                      </button>
+                    ))}
+                  </div>
+                  <span className="shrink-0 text-amber-200/70">
+                    {pinnedMessageIds.length}/{MAX_PINNED_MESSAGES_PER_CONVERSATION}
+                  </span>
+                </div>
+              </div>
+            )}
+
             {/* WhatsApp-Style Unsaved Sender Quick-Save Banner */}
             {unsavedPeer &&
               onSaveUnsavedPeer &&
@@ -2058,6 +2126,7 @@ export function ChatWorkspace({
                     Date.now() - msg.createdAtMs <= 15 * 60 * 1000
                 );
                 const isStarred = starredMessageIdSet.has(msg.id);
+                const isPinned = pinnedMessageIds.includes(msg.id);
                 const isInspected = inspectedMsgId === msg.id;
                 const isPreviewableImage = Boolean(
                   msg.mediaAttachment &&
@@ -2254,6 +2323,24 @@ export function ChatWorkspace({
                           >
                             <Star className={`h-3 w-3 ${isStarred ? 'fill-amber-300' : ''}`} aria-hidden="true" />
                           </button>
+                          {!msg.deletedForEveryone && (
+                            <button
+                              type="button"
+                              onClick={() => void handleTogglePinnedMessage(msg)}
+                              disabled={pinSavingMessageId !== null}
+                              aria-label={isPinned ? 'Lepas sematan pesan' : 'Sematkan pesan'}
+                              aria-pressed={isPinned}
+                              title={isPinned ? 'Lepas sematan pesan' : 'Sematkan untuk semua peserta'}
+                              className={`inline-flex items-center gap-1 disabled:opacity-50 ${isPinned ? 'text-amber-300' : 'text-amber-200/90 hover:text-[#FFEDD5]'}`}
+                            >
+                              <Pin className={`h-3 w-3 ${isPinned ? 'fill-amber-300' : ''}`} aria-hidden="true" />
+                              {pinSavingMessageId === msg.id
+                                ? 'Menyimpan...'
+                                : isPinned
+                                  ? 'Disematkan'
+                                  : 'Sematkan'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => void handleHideMessageForMe(msg)}

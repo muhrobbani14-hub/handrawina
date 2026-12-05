@@ -304,7 +304,7 @@ service cloud.firestore {
           'userBUid', 'userBName', 'userBInitials', 'userBFingerprint',
           'userBPublicKeyX', 'userBPublicKeyY', 'senderKeyEpoch',
           'lastMessageText', 'lastMessageSenderUid', 'lastActiveText',
-          'typingUid', 'typingName', 'createdAt', 'updatedAt'
+          'typingUid', 'typingName', 'pinnedMessageIds', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'kind', 'name', 'handle', 'initials', 'creatorUid',
@@ -313,7 +313,7 @@ service cloud.firestore {
           'userBUid', 'userBName', 'userBInitials', 'userBPhone',
           'userBFingerprint', 'userBPublicKeyX', 'userBPublicKeyY', 'senderKeyEpoch',
           'lastMessageText', 'lastMessageSenderUid', 'lastActiveText',
-          'typingUid', 'typingName', 'createdAt', 'updatedAt'
+          'typingUid', 'typingName', 'pinnedMessageIds', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.kind in ['direct', 'group', 'business']
@@ -342,8 +342,43 @@ service cloud.firestore {
         && isOptStr(data.lastActiveText, 40)
         && isOptStr(data.typingUid, 128)
         && isOptStr(data.typingName, 80)
+        && (!('pinnedMessageIds' in data) || isBoundedStringList(data.pinnedMessageIds, 0, 3))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function conversationPinnedMessageIds(data) {
+      return 'pinnedMessageIds' in data ? data.pinnedMessageIds : [];
+    }
+
+    function isPinableConversationMessage(convId, messageId) {
+      return isValidId(messageId)
+        && exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
+        && get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.conversationId == convId
+        && (!('deletedForEveryone' in get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data)
+          || get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.deletedForEveryone == false);
+    }
+
+    function isValidPinnedMessageList(convId, messageIds) {
+      let count = messageIds.size();
+      return isBoundedStringList(messageIds, 0, 3)
+        && (count < 1 || isPinableConversationMessage(convId, messageIds[0]))
+        && (count < 2 || (messageIds[1] != messageIds[0] && isPinableConversationMessage(convId, messageIds[1])))
+        && (count < 3 || (messageIds[2] != messageIds[0]
+          && messageIds[2] != messageIds[1]
+          && isPinableConversationMessage(convId, messageIds[2])));
+    }
+
+    function isValidConversationPinChange(convId, existingData, incomingData) {
+      let oldIds = conversationPinnedMessageIds(existingData);
+      let newIds = conversationPinnedMessageIds(incomingData);
+      return isValidPinnedMessageList(convId, newIds)
+        && (
+          (newIds.size() == oldIds.size() + 1
+            && newIds.hasAll(oldIds)
+            && isPinableConversationMessage(convId, newIds[oldIds.size()]))
+          || (oldIds.size() == newIds.size() + 1 && oldIds.hasAll(newIds))
+        );
     }
 
     function isValidMessage(data) {
@@ -1330,6 +1365,12 @@ service cloud.firestore {
               'userBName', 'userBInitials', 'userBPhone', 'userBFingerprint', 'userBPublicKeyX', 'userBPublicKeyY',
               'updatedAt'
             ])
+          )
+          ||
+          // Action 4: Pin or unpin one existing, non-deleted message for all chat participants
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinnedMessageIds', 'updatedAt'])
+            && isValidConversationPinChange(convId, existing(), incoming())
           )
         );
       allow delete: if false;

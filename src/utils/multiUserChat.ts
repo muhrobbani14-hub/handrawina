@@ -84,6 +84,7 @@ export interface FirestoreConversationRecord {
   initials: string;
   creatorUid: string;
   participantIds: string[];
+  pinnedMessageIds?: string[];
   userAUid: string;
   userAName: string;
   userAInitials: string;

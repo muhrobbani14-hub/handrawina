@@ -77,6 +77,7 @@ export interface ChatMessage {
 export interface Conversation {
   id: string;
   participantIds?: string[];
+  pinnedMessageIds?: string[];
   name: string;
   handle: string;
   kind: ConversationKind;

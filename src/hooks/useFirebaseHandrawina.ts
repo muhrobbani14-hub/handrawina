@@ -208,6 +208,7 @@ export interface FirebaseHandrawinaState {
     messageId: string;
     senderUid: string;
     attachment: EncryptedMediaAttachment;
+    onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
   }) => Promise<Blob>;
   setConversationMuted: (conversationId: string, muted: boolean) => Promise<void>;
   setUserBlocked: (blockedUid: string, blocked: boolean) => Promise<void>;
@@ -1094,6 +1095,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       messageId: string;
       senderUid: string;
       attachment: EncryptedMediaAttachment;
+      onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
     }) => downloadFirestoreEncryptedAttachment(params),
     []
   );

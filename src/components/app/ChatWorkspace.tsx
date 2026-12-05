@@ -126,6 +126,7 @@ interface ChatWorkspaceProps {
     messageId: string;
     senderUid: string;
     attachment: EncryptedMediaAttachment;
+    onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
   }) => Promise<Blob>;
   onDeleteMessageForEveryone?: (message: ChatMessage) => Promise<void>;
   onEditMessage?: (message: ChatMessage, plaintext: string) => Promise<void>;
@@ -215,6 +216,7 @@ function EncryptedVoiceNote({
 }) {
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingProgressPercent, setLoadingProgressPercent] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -267,12 +269,19 @@ function EncryptedVoiceNote({
     }
     setError(null);
     setLoading(true);
+    setLoadingProgressPercent(0);
     try {
       const blob = await onDownloadAttachment({
         conversationId: message.conversationId,
         messageId: message.id,
         senderUid: message.senderId,
         attachment,
+        onProgress: ({ downloadedBytes, totalBytes }) => {
+          if (!mountedRef.current) return;
+          setLoadingProgressPercent(
+            totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 100
+          );
+        },
       });
       if (!mountedRef.current) return;
       if (!blob.type.startsWith('audio/')) {
@@ -285,7 +294,10 @@ function EncryptedVoiceNote({
         setError(loadError instanceof Error ? loadError.message : 'Pesan suara gagal dimuat.');
       }
     } finally {
-      if (mountedRef.current) setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+        setLoadingProgressPercent(null);
+      }
     }
   };
 
@@ -321,7 +333,7 @@ function EncryptedVoiceNote({
         >
           <Mic className="h-4 w-4" aria-hidden="true" />
           {loading
-            ? 'Mendekripsi suara...'
+            ? `Mendekripsi suara ${loadingProgressPercent ?? 0}%`
             : message.attachmentUploadState === 'uploading'
               ? 'Menunggu unggahan...'
               : 'Muat pesan suara'}
@@ -446,6 +458,7 @@ export function ChatWorkspace({
     label: string;
   } | null>(null);
   const [downloadingAttachmentId, setDownloadingAttachmentId] = useState<string | null>(null);
+  const [downloadProgressPercent, setDownloadProgressPercent] = useState<number | null>(null);
   const [mediaPreview, setMediaPreview] = useState<{
     objectUrl: string;
     fileName: string;
@@ -1686,12 +1699,18 @@ export function ChatWorkspace({
     }
     setAttachmentError(null);
     setDownloadingAttachmentId(message.id);
+    setDownloadProgressPercent(0);
     try {
       const blob = await onDownloadAttachment({
         conversationId: activeConv.id,
         messageId: message.id,
         senderUid: message.senderId,
         attachment: message.mediaAttachment,
+        onProgress: ({ downloadedBytes, totalBytes }) => {
+          setDownloadProgressPercent(
+            totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 100
+          );
+        },
       });
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -1708,6 +1727,7 @@ export function ChatWorkspace({
       );
     } finally {
       setDownloadingAttachmentId(null);
+      setDownloadProgressPercent(null);
     }
   };
 
@@ -1726,12 +1746,18 @@ export function ChatWorkspace({
     if (!mediaKind) return;
     setAttachmentError(null);
     setDownloadingAttachmentId(message.id);
+    setDownloadProgressPercent(0);
     try {
       const blob = await onDownloadAttachment({
         conversationId: message.conversationId,
         messageId: message.id,
         senderUid: message.senderId,
         attachment: message.mediaAttachment,
+        onProgress: ({ downloadedBytes, totalBytes }) => {
+          setDownloadProgressPercent(
+            totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 100
+          );
+        },
       });
       if (mediaKind === 'image' ? !blob.type.startsWith('image/') : !blob.type.startsWith('video/')) {
         throw new Error('Format media ini belum bisa dipratinjau. Coba unduh berkasnya.');
@@ -1746,6 +1772,7 @@ export function ChatWorkspace({
       setAttachmentError(error instanceof Error ? error.message : 'Media gagal dibuka.');
     } finally {
       setDownloadingAttachmentId(null);
+      setDownloadProgressPercent(null);
     }
   };
 
@@ -2719,7 +2746,7 @@ export function ChatWorkspace({
                               {msg.attachmentUploadState === 'uploading'
                                 ? 'Menunggu...'
                                 : downloadingAttachmentId === msg.id
-                                ? 'Membuka...'
+                                ? `Membuka ${downloadProgressPercent ?? 0}%`
                                 : isPreviewableImage
                                   ? 'Lihat foto'
                                   : 'Putar video'}
@@ -2736,7 +2763,7 @@ export function ChatWorkspace({
                             {msg.attachmentUploadState === 'uploading'
                               ? 'Menunggu...'
                               : downloadingAttachmentId === msg.id
-                                ? 'Mengunduh...'
+                                ? `Mengunduh ${downloadProgressPercent ?? 0}%`
                                 : 'Unduh'}
                           </button>
                           </div>
@@ -3411,7 +3438,9 @@ export function ChatWorkspace({
                             disabled={downloadingAttachmentId !== null}
                             className="rounded-lg border border-[#FDBA74]/25 px-3 py-2 text-xs text-amber-100 hover:bg-[#FDBA74]/10 disabled:opacity-50"
                           >
-                            {downloadingAttachmentId === message.id ? 'Membuka…' : isImage ? 'Lihat foto' : 'Putar video'}
+                            {downloadingAttachmentId === message.id
+                              ? `Membuka ${downloadProgressPercent ?? 0}%`
+                              : isImage ? 'Lihat foto' : 'Putar video'}
                           </button>
                         )}
                         {message.kind !== 'voice' && (
@@ -3421,7 +3450,9 @@ export function ChatWorkspace({
                             disabled={downloadingAttachmentId !== null}
                             className="rounded-lg border border-white/10 px-3 py-2 text-xs text-stone-200 hover:bg-white/8 disabled:opacity-50"
                           >
-                            {downloadingAttachmentId === message.id ? 'Mengunduh…' : 'Unduh'}
+                            {downloadingAttachmentId === message.id
+                              ? `Mengunduh ${downloadProgressPercent ?? 0}%`
+                              : 'Unduh'}
                           </button>
                         )}
                         <button

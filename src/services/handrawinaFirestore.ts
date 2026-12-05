@@ -1790,12 +1790,14 @@ export async function downloadFirestoreEncryptedAttachment(params: {
   messageId: string;
   senderUid: string;
   attachment: EncryptedMediaAttachment;
+  onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
 }): Promise<Blob> {
   const convId = sanitizeFirestoreId(params.conversationId, 'conv');
   const messageId = sanitizeFirestoreId(params.messageId, 'message');
   if (!isEncryptedMediaAttachment(params.attachment)) {
     throw new Error('Metadata lampiran tidak valid.');
   }
+  params.onProgress?.({ downloadedBytes: 0, totalBytes: params.attachment.sizeBytes });
   const chunksRef = collection(db, 'conversations', convId, 'messages', messageId, 'attachmentChunks');
   const attachmentAad = `${convId}:attachment:${messageId}:sender:${sanitizeFirestoreId(params.senderUid, 'user')}:v1`;
   const blobParts: BlobPart[] = [];
@@ -1847,6 +1849,10 @@ export async function downloadFirestoreEncryptedAttachment(params: {
         blobParts.push(toBlobArrayBuffer(plaintext));
         plaintextSize += plaintext.byteLength;
         nextChunkIndex += 1;
+        params.onProgress?.({
+          downloadedBytes: plaintextSize,
+          totalBytes: params.attachment.sizeBytes,
+        });
       }
       cursor = page.docs[page.docs.length - 1];
     }
@@ -1908,6 +1914,10 @@ export async function downloadFirestoreEncryptedAttachment(params: {
     }
     blobParts.push(toBlobArrayBuffer(plaintext));
     plaintextSize = plaintext.byteLength;
+    params.onProgress?.({
+      downloadedBytes: plaintextSize,
+      totalBytes: params.attachment.sizeBytes,
+    });
   }
   if (plaintextSize !== params.attachment.sizeBytes) {
     throw new Error('Ukuran hasil dekripsi lampiran tidak cocok.');

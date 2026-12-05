@@ -1525,14 +1525,23 @@ service cloud.firestore {
             && isValidConversationPinChange(convId, existing(), incoming())
           )
           ||
-          // Action 5: Group creator adds a saved contact or removes a non-creator member
+          // Action 5: Group creator manages members; other members may leave themselves
           (
             existing().kind == 'group'
-            && existing().creatorUid == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'updatedAt'])
             && (
-              isGroupMemberAddition(existing(), incoming(), request.auth.uid)
-              || isGroupMemberRemoval(existing(), incoming())
+              (
+                existing().creatorUid == request.auth.uid
+                && (
+                  isGroupMemberAddition(existing(), incoming(), request.auth.uid)
+                  || isGroupMemberRemoval(existing(), incoming())
+                )
+              )
+              || (
+                existing().creatorUid != request.auth.uid
+                && !(request.auth.uid in incoming().participantIds)
+                && isGroupMemberRemoval(existing(), incoming())
+              )
             )
           )
         );

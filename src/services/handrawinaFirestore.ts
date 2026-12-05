@@ -1299,15 +1299,20 @@ export async function updateFirestoreGroupMember(params: {
   memberUid: string;
   conversation: FirestoreConversationRecord;
   identityKey: PersistentIdentityKey;
-  action: 'add' | 'remove';
+  action: 'add' | 'remove' | 'leave';
 }): Promise<void> {
   const actorUid = sanitizeFirestoreId(params.actorUid, 'user');
   const memberUid = sanitizeFirestoreId(params.memberUid, 'user');
   const conversation = params.conversation;
-  if (conversation.kind !== 'group' || conversation.creatorUid !== actorUid) {
+  if (conversation.kind !== 'group') throw new Error('Obrolan ini bukan grup.');
+  const isLeaving = params.action === 'leave';
+  if (!isLeaving && conversation.creatorUid !== actorUid) {
     throw new Error('Hanya pembuat grup yang dapat mengelola anggota.');
   }
-  if (!memberUid || memberUid === actorUid) {
+  if (isLeaving && (conversation.creatorUid === actorUid || memberUid !== actorUid)) {
+    throw new Error('Pembuat grup harus tetap menjadi anggota.');
+  }
+  if (!memberUid || (!isLeaving && memberUid === actorUid)) {
     throw new Error('Anggota grup yang dipilih tidak valid.');
   }
 
@@ -1328,7 +1333,7 @@ export async function updateFirestoreGroupMember(params: {
   } else {
     if (!currentUids.includes(memberUid)) throw new Error('Kontak ini bukan anggota grup.');
     nextUids = currentUids.filter((uid) => uid !== memberUid);
-    if (nextUids.length < 1 || !nextUids.includes(actorUid)) {
+    if (nextUids.length < 1 || (params.action === 'remove' && !nextUids.includes(actorUid))) {
       throw new Error('Pembuat grup harus tetap menjadi anggota.');
     }
   }
@@ -1343,16 +1348,24 @@ export async function updateFirestoreGroupMember(params: {
       : [];
     if (
       latest.kind !== 'group' ||
-      latest.creatorUid !== actorUid ||
       JSON.stringify(latestUids) !== JSON.stringify(currentUids)
     ) {
       throw new Error('Daftar anggota berubah. Muat ulang grup lalu coba lagi.');
+    }
+    if (isLeaving && (latest.creatorUid === actorUid || memberUid !== actorUid)) {
+      throw new Error('Pembuat grup harus tetap menjadi anggota.');
+    }
+    if (!isLeaving && latest.creatorUid !== actorUid) {
+      throw new Error('Hanya pembuat grup yang dapat mengelola anggota.');
     }
     if (params.action === 'add' && latestUids.includes(memberUid)) {
       throw new Error('Kontak ini sudah ditambahkan ke grup.');
     }
     if (params.action === 'remove' && !latestUids.includes(memberUid)) {
       throw new Error('Kontak ini sudah bukan anggota grup.');
+    }
+    if (isLeaving && !latestUids.includes(actorUid)) {
+      throw new Error('Kamu sudah bukan anggota grup.');
     }
 
     transaction.update(conversationRef, {

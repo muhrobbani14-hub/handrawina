@@ -218,7 +218,7 @@ export interface FirebaseHandrawinaState {
     kind: ConversationKind;
     memberUids?: string[];
   }) => Promise<string | null>;
-  manageGroupMember: (conversationId: string, memberUid: string, action: 'add' | 'remove') => Promise<void>;
+  manageGroupMember: (conversationId: string, memberUid: string, action: 'add' | 'remove' | 'leave') => Promise<void>;
   setTyping: (conversationId: string, isTyping: boolean) => void;
   markConversationRead: (conversationId: string) => void;
   createStatus: (params: {
@@ -1141,7 +1141,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
   );
 
   const manageGroupMember = useCallback(
-    async (conversationId: string, memberUid: string, action: 'add' | 'remove') => {
+    async (conversationId: string, memberUid: string, action: 'add' | 'remove' | 'leave') => {
       if (!firebaseUser || !identityKey) {
         throw new Error('Masuk akun dan pastikan kunci E2EE siap sebelum mengelola anggota grup.');
       }

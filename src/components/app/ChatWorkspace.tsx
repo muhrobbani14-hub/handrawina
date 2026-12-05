@@ -124,7 +124,7 @@ interface ChatWorkspaceProps {
     participantCount?: number;
     memberUids?: string[];
   }) => Promise<void>;
-  onManageGroupMember: (conversationId: string, memberUid: string, action: 'add' | 'remove') => Promise<void>;
+  onManageGroupMember: (conversationId: string, memberUid: string, action: 'add' | 'remove' | 'leave') => Promise<void>;
   onTypingChange: (conversationId: string, isTyping: boolean) => void;
   typingByConv: Record<string, string | null>;
   mutedConversationIds: string[];
@@ -3514,6 +3514,29 @@ export function ChatWorkspace({
                     </div>
                   )}
                 </div>
+              )}
+              {account.accountId !== activeConv.creatorUid && (
+                <button
+                  type="button"
+                  disabled={groupMemberBusyUid !== null}
+                  onClick={() => {
+                    if (!window.confirm(`Keluar dari grup ${activeConv.name}? Kamu tidak akan menerima pesan baru di grup ini.`)) return;
+                    setGroupMemberError(null);
+                    setGroupMemberBusyUid(account.accountId);
+                    void onManageGroupMember(activeConv.id, account.accountId, 'leave')
+                      .then(() => {
+                        setShowGroupInfo(false);
+                        const fallback = conversations.find((item) => item.id !== activeConv.id);
+                        if (fallback) handleSelectConv(fallback.id);
+                        else onSelectConversation('');
+                      })
+                      .catch((error: unknown) => setGroupMemberError(error instanceof Error ? error.message : 'Tidak bisa keluar dari grup.'))
+                      .finally(() => setGroupMemberBusyUid(null));
+                  }}
+                  className="w-full rounded-xl border border-red-400/30 px-4 py-3 text-left text-sm font-semibold text-red-200 hover:bg-red-500/10 disabled:opacity-50"
+                >
+                  {groupMemberBusyUid === account.accountId ? 'Keluar…' : 'Keluar dari grup'}
+                </button>
               )}
               <p className="text-[11px] leading-relaxed text-slate-400">
                 Saat anggota dikeluarkan, pesan yang sudah pernah diterima mungkin masih tersimpan di perangkatnya. Pesan baru hanya dienkripsi untuk anggota yang masih ada di grup.

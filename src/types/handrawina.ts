@@ -51,8 +51,8 @@ export const LEGACY_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES = 256 * 1024;
 export const PREVIOUS_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES = 512 * 1024;
 // Base64 encoded ciphertext stays below Firestore's 1 MiB document limit.
 export const CHAT_ATTACHMENT_CHUNK_SIZE_BYTES = 736 * 1024;
-export const MAX_CHAT_ATTACHMENT_CHUNK_COUNT = 200;
-// Two hundred 736 KiB Firestore chunks minus the AES-GCM tag.
+export const MAX_CHAT_ATTACHMENT_CHUNK_COUNT = 256;
+// Keep the limit within Firestore Rules' supported chunk_000 through chunk_255 IDs.
 export const MAX_CHAT_ATTACHMENT_SIZE_BYTES =
   MAX_CHAT_ATTACHMENT_CHUNK_COUNT * CHAT_ATTACHMENT_CHUNK_SIZE_BYTES - 16;
 export const MAX_CHAT_ATTACHMENT_SIZE_MIB = Math.round(

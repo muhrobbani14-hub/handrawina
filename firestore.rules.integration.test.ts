@@ -101,9 +101,19 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
       'attachmentChunks',
       'chunk_0'
     );
+    const lastSupportedChunkRef = doc(
+      senderDb,
+      'conversations',
+      conversationId,
+      'messages',
+      messageId,
+      'attachmentChunks',
+      'chunk_255'
+    );
     const batch = writeBatch(senderDb);
     batch.set(messageRef, message);
     batch.set(senderChunkRef, { ciphertextBase64: 'Y2lwaGVy' });
+    batch.set(lastSupportedChunkRef, { ciphertextBase64: 'Y2lwaGVy' });
     await assertSucceeds(batch.commit());
 
     const voiceMessageId = 'message_voice_test';
@@ -145,6 +155,19 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
           messageId,
           'attachmentChunks',
           'chunk_0'
+        )
+      )
+    );
+    await assertSucceeds(
+      getDoc(
+        doc(
+          recipientDb,
+          'conversations',
+          conversationId,
+          'messages',
+          messageId,
+          'attachmentChunks',
+          'chunk_255'
         )
       )
     );

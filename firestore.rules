@@ -1781,19 +1781,19 @@ service cloud.firestore {
               ])
             )
             || (
-              isValidMessage(incoming())
-              &&
               existing().senderId == request.auth.uid
               && existing().attachmentUploadState == 'uploading'
               && incoming().attachmentUploadState == 'ready'
+              && existing().kind in ['media', 'voice']
+              && incoming().kind == existing().kind
               && incoming().diff(existing()).affectedKeys().hasOnly(['attachmentUploadState', 'updatedAt'])
             )
             || (
-              isValidMessage(incoming())
-              &&
               existing().senderId == request.auth.uid
               && existing().attachmentUploadState == 'uploading'
               && incoming().attachmentUploadState == 'failed'
+              && existing().kind in ['media', 'voice']
+              && incoming().kind == existing().kind
               && incoming().diff(existing()).affectedKeys().hasOnly(['attachmentUploadState', 'updatedAt'])
             )
             || (

@@ -101,7 +101,7 @@ export interface UserDirectoryPage {
 
 const USER_DIRECTORY_PAGE_SIZE = 25;
 const ATTACHMENT_CHUNK_SIZE_BYTES = 256 * 1024;
-const MAX_ATTACHMENT_CHUNK_COUNT = 128;
+const MAX_ATTACHMENT_CHUNK_COUNT = 256;
 const MAX_ATTACHMENT_CHUNK_BASE64_LENGTH = 350_000;
 
 function isEncryptedMediaAttachment(value: unknown): value is EncryptedMediaAttachment {
@@ -1181,7 +1181,7 @@ export async function sendFirestoreEncryptedMessage(params: {
     throw new Error('Lampiran hanya dapat dikirim sebagai pesan media atau suara.');
   }
   if (params.attachment && params.attachment.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-    throw new Error('Ukuran lampiran maksimal hampir 32 MiB.');
+    throw new Error('Ukuran lampiran maksimal hampir 64 MiB.');
   }
   if (params.attachment && !params.attachment.name.trim()) {
     throw new Error('Nama lampiran tidak valid.');

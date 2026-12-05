@@ -68,6 +68,8 @@ import {
 
 const MAX_VOICE_DURATION_SECONDS = 120;
 const MAX_STARRED_MESSAGES_PER_CONVERSATION = 500;
+const MAX_CHAT_ATTACHMENT_FILES_PER_BATCH = 10;
+const MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES = 64 * 1024 * 1024;
 const VOICE_RECORDING_BITRATE = 32_000;
 const PREVIEWABLE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 const PREVIEWABLE_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm'];
@@ -312,6 +314,9 @@ export function ChatWorkspace({
   const [sendingAttachment, setSendingAttachment] = useState<{
     name: string;
     sizeBytes: number;
+    index: number;
+    total: number;
+    conversationId: string;
   } | null>(null);
   const [newMessagesWhileReading, setNewMessagesWhileReading] = useState(0);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
@@ -991,7 +996,7 @@ export function ChatWorkspace({
         if (voiceBytesRef.current + event.data.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
           cancelVoiceRecordingRef.current = true;
           if (componentMountedRef.current) {
-            setAttachmentError('Rekaman mencapai batas lampiran hampir 32 MiB dan dihentikan.');
+            setAttachmentError('Rekaman mencapai batas lampiran hampir 64 MiB dan dihentikan.');
           }
           if (recorder.state === 'recording') recorder.stop();
           return;
@@ -1035,7 +1040,7 @@ export function ChatWorkspace({
           return;
         }
         if (recorded.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-          setAttachmentError('Rekaman melebihi batas lampiran hampir 32 MiB.');
+          setAttachmentError('Rekaman melebihi batas lampiran hampir 64 MiB.');
           return;
         }
 
@@ -1119,49 +1124,75 @@ export function ChatWorkspace({
   };
 
   const handleAttachFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !activeConv) return;
-    if (file.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-      setAttachmentError('Ukuran lampiran maksimal hampir 32 MiB.');
-      e.target.value = '';
+    const files = Array.from(e.currentTarget.files ?? []);
+    e.currentTarget.value = '';
+    if (!files.length || !activeConv) return;
+
+    if (files.length > MAX_CHAT_ATTACHMENT_FILES_PER_BATCH) {
+      setAttachmentError(`Pilih maksimal ${MAX_CHAT_ATTACHMENT_FILES_PER_BATCH} berkas sekaligus.`);
       return;
     }
-    const sizeKb = Math.max(1, Math.round(file.size / 1024));
+    const oversizedFile = files.find((file) => file.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES);
+    if (oversizedFile) {
+      setAttachmentError(`"${oversizedFile.name}" melebihi batas hampir 64 MiB per berkas.`);
+      return;
+    }
+    const batchSize = files.reduce((total, file) => total + file.size, 0);
+    if (batchSize > MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES) {
+      setAttachmentError('Total pilihan melebihi batas 64 MiB per pengiriman. Pilih lebih sedikit berkas.');
+      return;
+    }
+
+    const conversationId = activeConv.id;
+    const replyTo = replyingTo
+      ? {
+          messageId: replyingTo.id,
+          senderName: replyingTo.senderName,
+          excerpt:
+            replyingTo.plaintext ||
+            replyingTo.mediaLabel ||
+            replyingTo.mediaAttachment?.fileName ||
+            'Pesan',
+        }
+      : undefined;
     setAttachmentError(null);
     setSending(true);
-    setSendingAttachment({ name: file.name, sizeBytes: file.size });
+    let sentCount = 0;
+    const failedNames: string[] = [];
     try {
-      await onSendMessage({
-        conversationId: activeConv.id,
-        plaintext: '',
-        kind: 'media',
-        mediaLabel: file.name,
-        mediaSizeKb: sizeKb,
-        attachment: file,
-        ...(replyingTo
-          ? {
-              replyTo: {
-                messageId: replyingTo.id,
-                senderName: replyingTo.senderName,
-                excerpt:
-                  replyingTo.plaintext ||
-                  replyingTo.mediaLabel ||
-                  replyingTo.mediaAttachment?.fileName ||
-                  'Pesan',
-              },
-            }
-          : {}),
-      });
-      setReplyingTo(null);
-    } catch (error) {
-      console.error('Failed to send encrypted chat attachment:', error);
-      setAttachmentError(
-        error instanceof Error ? error.message : 'Lampiran gagal dikirim.'
-      );
+      for (const [index, file] of files.entries()) {
+        setSendingAttachment({
+          name: file.name,
+          sizeBytes: file.size,
+          index: index + 1,
+          total: files.length,
+          conversationId,
+        });
+        try {
+          await onSendMessage({
+            conversationId,
+            plaintext: '',
+            kind: 'media',
+            mediaLabel: file.name,
+            mediaSizeKb: Math.max(1, Math.round(file.size / 1024)),
+            attachment: file,
+            ...(replyTo ? { replyTo } : {}),
+          });
+          sentCount += 1;
+        } catch (error) {
+          console.error('Failed to send encrypted chat attachment:', error);
+          failedNames.push(file.name);
+        }
+      }
+      if (sentCount > 0) setReplyingTo(null);
+      if (failedNames.length) {
+        setAttachmentError(
+          `Berhasil mengirim ${sentCount} dari ${files.length} berkas. Gagal: ${failedNames.join(', ')}.`
+        );
+      }
     } finally {
       setSending(false);
       setSendingAttachment(null);
-      e.target.value = '';
     }
   };
 
@@ -2330,6 +2361,7 @@ export function ChatWorkspace({
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple
                 onChange={handleAttachFile}
                 disabled={sending}
                 className="hidden"
@@ -2340,7 +2372,7 @@ export function ChatWorkspace({
                   {attachmentError}
                 </p>
               )}
-              {sendingAttachment && (
+              {sendingAttachment && activeConv.id === sendingAttachment.conversationId && (
                 <div
                   role="status"
                   aria-live="polite"
@@ -2351,7 +2383,7 @@ export function ChatWorkspace({
                     className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-amber-200/30 border-t-amber-200"
                   />
                   <span className="truncate">
-                    Mengenkripsi dan mengirim {sendingAttachment.name} (
+                    Mengenkripsi berkas {sendingAttachment.index}/{sendingAttachment.total}: {sendingAttachment.name} (
                     {(sendingAttachment.sizeBytes / (1024 * 1024)).toFixed(1)} MiB)…
                   </span>
                 </div>
@@ -2434,8 +2466,8 @@ export function ChatWorkspace({
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={Boolean(editingMessage) || sending}
-                    aria-label="Lampirkan berkas terenkripsi, maksimal hampir 32 MiB"
-                    title="Maksimal hampir 32 MiB; isi file dienkripsi sebelum disimpan"
+                    aria-label="Lampirkan beberapa foto atau berkas terenkripsi"
+                    title="Maksimal hampir 64 MiB per berkas dan 64 MiB per pengiriman; isi berkas dienkripsi sebelum disimpan"
                     className="p-2 text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-40 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <Paperclip className="w-4 h-4" />

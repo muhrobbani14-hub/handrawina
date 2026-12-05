@@ -121,6 +121,38 @@ const MAX_STORED_ATTACHMENT_CHUNK_COUNT = 512;
 const MAX_ATTACHMENT_CHUNK_BASE64_LENGTH = 700_000;
 const ATTACHMENT_CHUNK_BATCH_SIZE = 8;
 
+async function commitAttachmentChunkBatch(
+  writes: Array<{ ref: DocumentReference<DocumentData>; data: DocumentData }>
+): Promise<void> {
+  const retryableCodes = new Set([
+    'aborted',
+    'deadline-exceeded',
+    'internal',
+    'unavailable',
+    'unknown',
+  ]);
+
+  for (let attempt = 0; ; attempt += 1) {
+    const batch = writeBatch(db);
+    for (const write of writes) batch.set(write.ref, write.data);
+
+    try {
+      await batch.commit();
+      return;
+    } catch (error) {
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? String((error as { code?: unknown }).code).replace(/^firestore\//, '')
+          : '';
+      if (!retryableCodes.has(code) || attempt >= 2) throw error;
+
+      // Replaying the same set operations is safe if Firestore accepted a batch
+      // but the client lost its acknowledgement. Reuse identical ciphertext.
+      await new Promise((resolve) => setTimeout(resolve, 250 * (2 ** attempt)));
+    }
+  }
+}
+
 function toBlobArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   const buffer = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(buffer).set(bytes);
@@ -1702,7 +1734,10 @@ export async function sendFirestoreEncryptedMessage(params: {
         totalBytes: params.attachment.size,
       });
       for (let offset = 0; offset < mediaAttachment.chunkCount; offset += ATTACHMENT_CHUNK_BATCH_SIZE) {
-        const chunkBatch = writeBatch(db);
+        const chunkWrites: Array<{
+          ref: DocumentReference<DocumentData>;
+          data: DocumentData;
+        }> = [];
         const pageEnd = Math.min(offset + ATTACHMENT_CHUNK_BATCH_SIZE, mediaAttachment.chunkCount);
         for (let chunkIndex = offset; chunkIndex < pageEnd; chunkIndex += 1) {
           const start = chunkIndex * ATTACHMENT_CHUNK_SIZE_BYTES;
@@ -1716,12 +1751,12 @@ export async function sendFirestoreEncryptedMessage(params: {
             aad: attachmentAad,
             chunkIndex,
           });
-          chunkBatch.set(
-            doc(messageRef, 'attachmentChunks', `chunk_${String(chunkIndex).padStart(3, '0')}`),
-            { ciphertextBase64: bytesToBase64(ciphertextChunk) }
-          );
+          chunkWrites.push({
+            ref: doc(messageRef, 'attachmentChunks', `chunk_${String(chunkIndex).padStart(3, '0')}`),
+            data: { ciphertextBase64: bytesToBase64(ciphertextChunk) },
+          });
         }
-        await chunkBatch.commit();
+        await commitAttachmentChunkBatch(chunkWrites);
         params.onAttachmentProgress?.('uploading', {
           uploadedBytes: Math.min(pageEnd * ATTACHMENT_CHUNK_SIZE_BYTES, params.attachment.size),
           totalBytes: params.attachment.size,

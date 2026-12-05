@@ -1814,6 +1814,24 @@ service cloud.firestore {
               ])
             )
           );
+        // Keep attachment finalization independent from unrelated message-update
+        // validations. The sender may only change upload state and updatedAt.
+        allow update: if isVerifiedUser()
+          && isValidId(convId)
+          && isValidId(messageId)
+          && exists(/databases/$(database)/documents/conversations/$(convId))
+          && existing().id == messageId
+          && existing().conversationId == convId
+          && existing().senderId == request.auth.uid
+          && existing().kind in ['media', 'voice']
+          && existing().attachmentUploadState == 'uploading'
+          && incoming().attachmentUploadState in ['ready', 'failed']
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'attachmentUploadState', 'updatedAt'
+          ])
+          && request.auth.uid in existing().participantIds
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
         allow delete: if isVerifiedUser()
           && isValidId(convId)
           && isValidId(messageId)

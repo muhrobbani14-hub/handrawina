@@ -26,6 +26,7 @@ import {
   Paperclip,
   Pencil,
   Pin,
+  MoreVertical,
   PhoneOutgoing,
   Reply,
   Search,
@@ -465,6 +466,17 @@ export function ChatWorkspace({
   const [searchError, setSearchError] = useState<string | null>(null);
   const [filterKind, setFilterKind] = useState<ChatFilterKind>('all');
   const [mobileShowThread, setMobileShowThread] = useState(false);
+  const [conversationActionMenu, setConversationActionMenu] = useState<{
+    conversationId: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const conversationActionMenuRef = useRef<HTMLDivElement | null>(null);
+  const conversationLongPressTimerRef = useRef<number | null>(null);
+  const conversationLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressConversationClickRef = useRef(false);
+  const suppressConversationClickTimerRef = useRef<number | null>(null);
+  const chatSearchInputRef = useRef<HTMLInputElement | null>(null);
   const migratedPreferencesAccountsRef = useRef(new Set<string>());
   const [pendingSearchTarget, setPendingSearchTarget] = useState<{
     conversationId: string;
@@ -654,6 +666,44 @@ export function ChatWorkspace({
   useEffect(() => {
     setMessageActionMenuId(null);
   }, [activeConvId]);
+
+  useEffect(() => {
+    if (!conversationActionMenu) return;
+    const closeIfOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && conversationActionMenuRef.current?.contains(event.target)) {
+        return;
+      }
+      setConversationActionMenu(null);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setConversationActionMenu(null);
+    };
+    const closeOnScroll = () => setConversationActionMenu(null);
+    document.addEventListener('pointerdown', closeIfOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    window.addEventListener('scroll', closeOnScroll, true);
+    window.addEventListener('resize', closeOnScroll);
+    return () => {
+      document.removeEventListener('pointerdown', closeIfOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+      window.removeEventListener('scroll', closeOnScroll, true);
+      window.removeEventListener('resize', closeOnScroll);
+    };
+  }, [conversationActionMenu]);
+
+  useLayoutEffect(() => {
+    if (!conversationActionMenu) return;
+    conversationActionMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [conversationActionMenu?.conversationId]);
+
+  useEffect(() => () => {
+    if (conversationLongPressTimerRef.current !== null) {
+      window.clearTimeout(conversationLongPressTimerRef.current);
+    }
+    if (suppressConversationClickTimerRef.current !== null) {
+      window.clearTimeout(suppressConversationClickTimerRef.current);
+    }
+  }, []);
 
   useEffect(() => {
     if (searchSessionId === 0) return;
@@ -1590,6 +1640,105 @@ export function ChatWorkspace({
     setInspectedMsgId(null);
   };
 
+  const openConversationContextMenu = (conversationId: string, x: number, y: number) => {
+    const menuWidth = 248;
+    const menuHeight = 260;
+    const edge = 8;
+    let left = x + 6;
+    if (left + menuWidth > window.innerWidth - edge) left = x - menuWidth - 6;
+    left = Math.max(edge, Math.min(left, window.innerWidth - menuWidth - edge));
+    let top = y + 6;
+    if (top + menuHeight > window.innerHeight - edge) top = y - menuHeight - 6;
+    top = Math.max(edge, Math.min(top, window.innerHeight - menuHeight - edge));
+    setConversationActionMenu({ conversationId, top, left });
+  };
+
+  const clearConversationLongPress = () => {
+    if (conversationLongPressTimerRef.current !== null) {
+      window.clearTimeout(conversationLongPressTimerRef.current);
+      conversationLongPressTimerRef.current = null;
+    }
+    conversationLongPressStartRef.current = null;
+  };
+
+  const startConversationLongPress = (
+    conversationId: string,
+    pointer: { pointerType: string; clientX: number; clientY: number }
+  ) => {
+    if (pointer.pointerType !== 'touch') return;
+    clearConversationLongPress();
+    suppressConversationClickRef.current = false;
+    if (suppressConversationClickTimerRef.current !== null) {
+      window.clearTimeout(suppressConversationClickTimerRef.current);
+      suppressConversationClickTimerRef.current = null;
+    }
+    conversationLongPressStartRef.current = { x: pointer.clientX, y: pointer.clientY };
+    conversationLongPressTimerRef.current = window.setTimeout(() => {
+      conversationLongPressTimerRef.current = null;
+      suppressConversationClickRef.current = true;
+      suppressConversationClickTimerRef.current = window.setTimeout(() => {
+        suppressConversationClickRef.current = false;
+        suppressConversationClickTimerRef.current = null;
+      }, 1200);
+      openConversationContextMenu(conversationId, pointer.clientX, pointer.clientY);
+    }, 550);
+  };
+
+  const moveConversationLongPress = (pointer: { clientX: number; clientY: number }) => {
+    const start = conversationLongPressStartRef.current;
+    if (!start) return;
+    if (Math.hypot(pointer.clientX - start.x, pointer.clientY - start.y) > 12) {
+      clearConversationLongPress();
+    }
+  };
+
+  const markConversationUnreadById = async (conversationId: string) => {
+    const conversation = conversationsWithFavorites.find((item) => item.id === conversationId);
+    if (!conversation) return;
+    setChatActionError(null);
+    try {
+      await onSetConversationPreference(conversationId, {
+        pinned: conversation.pinned,
+        archived: conversation.archived,
+        markedUnread: true,
+        starredMessageIds: conversationPreferences[conversationId]?.starredMessageIds ?? [],
+        hiddenMessageIds: conversationPreferences[conversationId]?.hiddenMessageIds ?? [],
+      });
+      if (conversationId === activeConvId) setMobileShowThread(false);
+    } catch (error) {
+      setChatActionError(error instanceof Error ? error.message : 'Obrolan gagal ditandai belum dibaca.');
+    }
+  };
+
+  const toggleConversationMuteById = async (conversationId: string) => {
+    if (changingMute) return;
+    setChangingMute(true);
+    setChatActionError(null);
+    try {
+      await onSetConversationMuted(
+        conversationId,
+        !mutedConversationIds.includes(conversationId)
+      );
+    } catch (error) {
+      setChatActionError(error instanceof Error ? error.message : 'Pengaturan notifikasi obrolan gagal disimpan.');
+    } finally {
+      setChangingMute(false);
+    }
+  };
+
+  const toggleConversationBlockById = async (peerUid: string) => {
+    if (!peerUid || changingBlock) return;
+    setChangingBlock(true);
+    setChatActionError(null);
+    try {
+      await onSetUserBlocked(peerUid, !blockedUserIds.includes(peerUid));
+    } catch (error) {
+      setChatActionError(error instanceof Error ? error.message : 'Pengaturan blokir gagal disimpan.');
+    } finally {
+      setChangingBlock(false);
+    }
+  };
+
   const handleSubmitText = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeConv || !draftText.trim() || sending) return;
@@ -2433,6 +2582,12 @@ export function ChatWorkspace({
     { id: 'group', label: 'Grup' },
     { id: 'archived', label: 'Diarsipkan' },
   ];
+  const contextMenuConversation = conversationsWithFavorites.find(
+    (conversation) => conversation.id === conversationActionMenu?.conversationId
+  ) ?? null;
+  const contextMenuPeerUid = contextMenuConversation?.kind === 'direct'
+    ? contextMenuConversation.participantIds?.find((participantUid) => participantUid !== account.accountId) ?? ''
+    : '';
 
   return (
     <div className="flex-1 flex min-h-0 bg-[#071329]/30 overflow-hidden">
@@ -2469,6 +2624,7 @@ export function ChatWorkspace({
             </label>
             <input
               id="chat-search-input"
+              ref={chatSearchInputRef}
               type="text"
               value={searchQuery}
               onChange={(e) => {
@@ -2612,7 +2768,16 @@ export function ChatWorkspace({
                 <button
                   key={conv.id}
                   type="button"
-                  onClick={() => {
+                  onClick={(event) => {
+                    if (suppressConversationClickRef.current) {
+                      suppressConversationClickRef.current = false;
+                      if (suppressConversationClickTimerRef.current !== null) {
+                        window.clearTimeout(suppressConversationClickTimerRef.current);
+                        suppressConversationClickTimerRef.current = null;
+                      }
+                      event.preventDefault();
+                      return;
+                    }
                     if (matchingMessage) {
                       setPendingSearchTarget({
                         conversationId: conv.id,
@@ -2621,7 +2786,16 @@ export function ChatWorkspace({
                     }
                     handleSelectConv(conv.id);
                   }}
-                  className={`w-full text-left px-3.5 py-3 flex items-center gap-3.5 transition-colors cursor-pointer min-h-[72px] ${
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    clearConversationLongPress();
+                    openConversationContextMenu(conv.id, event.clientX, event.clientY);
+                  }}
+                  onPointerDown={(event) => startConversationLongPress(conv.id, event)}
+                  onPointerMove={moveConversationLongPress}
+                  onPointerUp={clearConversationLongPress}
+                  onPointerCancel={clearConversationLongPress}
+                  className={`w-full select-none text-left px-3.5 py-3 flex items-center gap-3.5 transition-colors cursor-pointer min-h-[72px] ${
                     isSelected
                       ? 'bg-[#102A54]/75'
                       : 'bg-transparent hover:bg-[#0B1D3A]/60'
@@ -2696,6 +2870,71 @@ export function ChatWorkspace({
             })
           )}
         </div>
+
+        {conversationActionMenu && contextMenuConversation && createPortal(
+          <div
+            ref={conversationActionMenuRef}
+            role="menu"
+            aria-label={`Aksi obrolan ${contextMenuConversation.name}`}
+            className="fixed z-[100] max-h-[70vh] w-60 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-xl border border-white/10 bg-[#17191c] p-1.5 text-sm text-stone-100 shadow-2xl"
+            style={{ top: conversationActionMenu.top, left: conversationActionMenu.left }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => { setConversationActionMenu(null); void markConversationUnreadById(contextMenuConversation.id); }}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10 focus:bg-white/10 focus:outline-none"
+            >
+              <Mail className="h-4 w-4 shrink-0" aria-hidden="true" /> Tandai belum dibaca
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => { setConversationActionMenu(null); void handleToggleArchive(contextMenuConversation.id); }}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10 focus:bg-white/10 focus:outline-none"
+            >
+              <Archive className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {contextMenuConversation.archived ? 'Keluarkan dari arsip' : 'Arsipkan obrolan'}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={changingMute}
+              onClick={() => { setConversationActionMenu(null); void toggleConversationMuteById(contextMenuConversation.id); }}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10 focus:bg-white/10 focus:outline-none disabled:opacity-50"
+            >
+              {mutedConversationIds.includes(contextMenuConversation.id)
+                ? <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
+                : <BellOff className="h-4 w-4 shrink-0" aria-hidden="true" />}
+              {mutedConversationIds.includes(contextMenuConversation.id) ? 'Nyalakan notifikasi' : 'Senyapkan obrolan'}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => { setConversationActionMenu(null); void handleToggleFavorite(contextMenuConversation.id); }}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10 focus:bg-white/10 focus:outline-none"
+            >
+              <Star className={`h-4 w-4 shrink-0 ${contextMenuConversation.pinned ? 'fill-amber-300 text-amber-300' : ''}`} aria-hidden="true" />
+              {contextMenuConversation.pinned ? 'Hapus dari favorit' : 'Tambahkan ke favorit'}
+            </button>
+            {contextMenuConversation.kind === 'direct' && contextMenuPeerUid && (
+              <>
+                <div className="my-1 border-t border-white/10" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={changingBlock}
+                  onClick={() => { setConversationActionMenu(null); void toggleConversationBlockById(contextMenuPeerUid); }}
+                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-red-100 hover:bg-red-950/50 focus:bg-red-950/50 focus:outline-none disabled:opacity-50"
+                >
+                  <Ban className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  {blockedUserIds.includes(contextMenuPeerUid) ? 'Buka blokir kontak' : 'Blokir kontak'}
+                </button>
+              </>
+            )}
+          </div>,
+          document.body
+        )}
 
         {/* Keep Aku AI available as a separate assistant action */}
         <div className="absolute right-4 bottom-4 z-20 flex flex-col items-center">
@@ -2827,7 +3066,7 @@ export function ChatWorkspace({
                   onClick={() => void handleMarkConversationUnread()}
                   aria-label={`Tandai ${activeConv.name} belum dibaca`}
                   title="Tandai belum dibaca"
-                  className="hidden sm:flex p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer text-slate-300 hover:text-amber-200 hover:bg-white/8"
+                  className="hidden"
                 >
                   <Mail className="w-4 h-4" aria-hidden="true" />
                 </button>
@@ -2845,7 +3084,7 @@ export function ChatWorkspace({
                       ? 'Nyalakan notifikasi obrolan'
                       : 'Senyapkan notifikasi obrolan'
                   }
-                  className={`hidden sm:flex p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer disabled:opacity-50 ${
+                  className={`hidden ${
                     mutedConversationIds.includes(activeConv.id)
                       ? 'text-amber-300 bg-amber-400/14'
                       : 'text-slate-300 hover:text-amber-200 hover:bg-white/8'
@@ -2865,7 +3104,7 @@ export function ChatWorkspace({
                       ? `Hapus ${activeConv.name} dari Favorit`
                       : `Tandai ${activeConv.name} sebagai Favorit`
                   }
-                  className={`hidden sm:flex p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer ${
+                  className={`hidden ${
                     activeConv.pinned
                       ? 'text-amber-300 bg-amber-400/14'
                       : 'text-slate-300 hover:text-amber-200 hover:bg-white/8'
@@ -2883,7 +3122,7 @@ export function ChatWorkspace({
                     disabled={changingBlock}
                     aria-label={activePeerBlocked ? `Buka blokir ${activeConv.name}` : `Blokir ${activeConv.name}`}
                     title={activePeerBlocked ? 'Buka blokir kontak' : 'Blokir kontak'}
-                    className={`hidden sm:flex p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer disabled:opacity-50 ${activePeerBlocked ? 'text-red-300 bg-red-500/15' : 'text-slate-300 hover:text-red-200 hover:bg-red-500/10'}`}
+                    className="hidden"
                   >
                     <Ban className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -2898,7 +3137,7 @@ export function ChatWorkspace({
                       : `Arsipkan ${activeConv.name}`
                   }
                   title={activeConv.archived ? 'Keluarkan dari arsip' : 'Arsipkan obrolan'}
-                  className={`hidden sm:flex p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer ${
+                  className={`hidden ${
                     activeConv.archived
                       ? 'text-amber-300 bg-amber-400/14'
                       : 'text-slate-300 hover:text-amber-200 hover:bg-white/8'
@@ -2911,7 +3150,7 @@ export function ChatWorkspace({
                   type="button"
                   onClick={() => setShowSafetyModal(true)}
                   aria-label={`Verifikasi nomor keamanan ${activeConv.name}`}
-                  className="hidden sm:flex p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer"
+                  className="hidden"
                 >
                   <ShieldCheck className="w-4 h-4" />
                 </button>
@@ -2924,7 +3163,7 @@ export function ChatWorkspace({
                       disabled={activePeerBlocked}
                       aria-label={`Mulai panggilan keluar dengan ${activeConv.name}`}
                       title={activePeerBlocked ? 'Buka blokir kontak untuk menelepon' : 'Panggilan suara'}
-                      className="p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="order-2 p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <PhoneOutgoing className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -2935,7 +3174,7 @@ export function ChatWorkspace({
                       disabled={activePeerBlocked}
                       aria-label={`Mulai panggilan video dengan ${activeConv.name}`}
                       title={activePeerBlocked ? 'Buka blokir kontak untuk menelepon' : 'Panggilan video'}
-                      className="p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="order-1 p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Video className="w-4 h-4" />
                     </button>
@@ -2954,7 +3193,7 @@ export function ChatWorkspace({
                       }}
                       aria-label={`Info dan anggota grup ${activeConv.name}`}
                       title="Info dan anggota grup"
-                      className="hidden sm:flex p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] items-center justify-center cursor-pointer"
+                      className="hidden"
                     >
                       <Users className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -2979,12 +3218,25 @@ export function ChatWorkspace({
                   </>
                 )}
 
-                <details className="relative sm:hidden">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.matchMedia('(max-width: 1023px)').matches) setMobileShowThread(false);
+                    window.setTimeout(() => chatSearchInputRef.current?.focus(), 0);
+                  }}
+                  aria-label="Cari obrolan"
+                  title="Cari obrolan"
+                  className="order-3 p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
+                >
+                  <Search className="w-4 h-4" aria-hidden="true" />
+                </button>
+
+                <details className="relative order-4">
                   <summary
                     aria-label="Aksi obrolan lainnya"
                     className="flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white [&::-webkit-details-marker]:hidden"
                   >
-                    <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+                    <MoreVertical className="h-5 w-5" aria-hidden="true" />
                   </summary>
                   <div className="absolute right-0 top-full z-40 mt-2 w-56 rounded-xl border border-white/10 bg-[#101827] p-1.5 text-sm text-slate-100 shadow-2xl">
                     <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void handleMarkConversationUnread(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">

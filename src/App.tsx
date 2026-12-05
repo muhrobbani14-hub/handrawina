@@ -31,14 +31,9 @@ import type {
   StatusUpdate,
 } from './types/handrawina';
 import { getTotalUnreadCount } from './utils/handrawinaState';
-import { ChatWorkspace } from './components/app/ChatWorkspace';
 import type { ActiveCallSession } from './components/app/CallsWorkspace';
-import { SecurityDevicesWorkspace } from './components/app/SecurityDevicesWorkspace';
-import { JoinBarcodeModal, type JoinBarcodeMode } from './components/app/JoinBarcodeModal';
-import {
-  OutgoingCallModal,
-  type OutgoingCallLaunchParams,
-} from './components/app/OutgoingCallModal';
+import type { JoinBarcodeMode } from './components/app/JoinBarcodeModal';
+import type { OutgoingCallLaunchParams } from './components/app/OutgoingCallModal';
 import type { SettingsCategory } from './components/app/SettingsWorkspace';
 import { CinematicBackdrop } from './components/app/CinematicBackdrop';
 import { AkuAiEmblem } from './components/app/AkuAiEmblem';
@@ -56,6 +51,20 @@ import { getNavbarThemeConfig } from './utils/navbarTheme';
 
 const CallsWorkspace = lazy(() =>
   import('./components/app/CallsWorkspace').then((module) => ({ default: module.CallsWorkspace }))
+);
+const ChatWorkspace = lazy(() =>
+  import('./components/app/ChatWorkspace').then((module) => ({ default: module.ChatWorkspace }))
+);
+const SecurityDevicesWorkspace = lazy(() =>
+  import('./components/app/SecurityDevicesWorkspace').then((module) => ({
+    default: module.SecurityDevicesWorkspace,
+  }))
+);
+const JoinBarcodeModal = lazy(() =>
+  import('./components/app/JoinBarcodeModal').then((module) => ({ default: module.JoinBarcodeModal }))
+);
+const OutgoingCallModal = lazy(() =>
+  import('./components/app/OutgoingCallModal').then((module) => ({ default: module.OutgoingCallModal }))
 );
 const StatusUpdatesWorkspace = lazy(() =>
   import('./components/app/StatusUpdatesWorkspace').then((module) => ({ default: module.StatusUpdatesWorkspace }))
@@ -1290,6 +1299,7 @@ export default function App() {
       <main className="relative z-10 flex-1 min-h-0 flex flex-col max-w-[1440px] w-full mx-auto overflow-hidden pb-16 md:pb-4 md:px-5 md:pt-4">
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden md:rounded-2xl md:border md:border-white/12 md:shadow-[0_24px_80px_rgba(0,0,0,0.68)]">
         {activeTab === 'chats' && (
+          <Suspense fallback={<div className="flex-1" role="status">Memuat obrolanâ€¦</div>}>
           <ChatWorkspace
             account={effectiveSnapshot.account}
             localFingerprint={effectiveFingerprint}
@@ -1373,6 +1383,7 @@ export default function App() {
             onCloseAkuAi={() => setAkuAiOpen(false)}
             onConsumeAkuAiPrompt={() => setAkuAiInitialPrompt(null)}
           />
+          </Suspense>
         )}
 
         {(activeTab === 'calls' || activeCall || groupCallActive || groupCallSetup) && (
@@ -1479,6 +1490,7 @@ export default function App() {
         )}
 
         {activeTab === 'security' && (
+          <Suspense fallback={<div className="flex-1" role="status">Memuat keamananâ€¦</div>}>
           <SecurityDevicesWorkspace
             devices={effectiveSnapshot.devices}
             onOpenJoinBarcode={handleOpenJoinBarcode}
@@ -1494,6 +1506,7 @@ export default function App() {
             }}
             onRevokeDevice={cloud.revokeDevice}
           />
+          </Suspense>
         )}
 
         {activeTab === 'status' && (
@@ -1608,42 +1621,60 @@ export default function App() {
       </nav>
 
       {/* Outgoing Call Contact Picker Modal */}
-      <OutgoingCallModal
-        open={outgoingCallModalOpen}
-        conversations={effectiveSnapshot.conversations}
-        onClose={() => setOutgoingCallModalOpen(false)}
-        onLaunchOutgoingCall={handleLaunchOutgoingCall}
-      />
+      {outgoingCallModalOpen && (
+        <Suspense fallback={null}>
+          <OutgoingCallModal
+            open
+            conversations={effectiveSnapshot.conversations}
+            onClose={() => setOutgoingCallModalOpen(false)}
+            onLaunchOutgoingCall={handleLaunchOutgoingCall}
+          />
+        </Suspense>
+      )}
 
       {/* Barcode & QR Code Join / Pairing / Video Call Modal */}
-      <JoinBarcodeModal
-        open={joinModalOpen}
-        initialMode={joinModalMode}
-        initialCode={joinModalCode}
-        pairingRole={cloud.identityKeyLinked ? 'offer' : 'receive'}
-        onMintToken={(mode) => cloud.mintQrToken(mode, activeCall?.roomCode ?? null)}
-        onRedeemCode={cloud.redeemQrCode}
-        onClose={() => {
-          setJoinModalOpen(false);
-          setJoinModalCode(undefined);
-        }}
-        onRedeemSuccess={(res) => {
-          if (res.mode === 'invite' && res.conversationId) {
-            setActiveConvId(res.conversationId);
-            setActiveTab('chats');
-            setJoinModalOpen(false);
-            setJoinModalCode(undefined);
-          } else if (res.mode === 'pair') {
-            setActiveTab('security');
-            setJoinModalOpen(false);
-            setJoinModalCode(undefined);
-          } else if (res.mode === 'call' && res.callRoomCode) {
-            handleJoinCallByCode(res.callRoomCode);
-            setJoinModalOpen(false);
-            setJoinModalCode(undefined);
+      {joinModalOpen && (
+        <Suspense
+          fallback={
+            <div
+              role="status"
+              aria-live="polite"
+              className="fixed inset-0 z-[80] grid place-items-center bg-black/70 p-4 text-center text-sm text-stone-100"
+            >
+              Menyiapkan barcode dan kameraâ€¦
+            </div>
           }
-        }}
-      />
+        >
+          <JoinBarcodeModal
+            open
+            initialMode={joinModalMode}
+            initialCode={joinModalCode}
+            pairingRole={cloud.identityKeyLinked ? 'offer' : 'receive'}
+            onMintToken={(mode) => cloud.mintQrToken(mode, activeCall?.roomCode ?? null)}
+            onRedeemCode={cloud.redeemQrCode}
+            onClose={() => {
+              setJoinModalOpen(false);
+              setJoinModalCode(undefined);
+            }}
+            onRedeemSuccess={(res) => {
+              if (res.mode === 'invite' && res.conversationId) {
+                setActiveConvId(res.conversationId);
+                setActiveTab('chats');
+                setJoinModalOpen(false);
+                setJoinModalCode(undefined);
+              } else if (res.mode === 'pair') {
+                setActiveTab('security');
+                setJoinModalOpen(false);
+                setJoinModalCode(undefined);
+              } else if (res.mode === 'call' && res.callRoomCode) {
+                handleJoinCallByCode(res.callRoomCode);
+                setJoinModalOpen(false);
+                setJoinModalCode(undefined);
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

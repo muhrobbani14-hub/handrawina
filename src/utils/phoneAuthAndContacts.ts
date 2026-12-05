@@ -257,7 +257,9 @@ export function resolveWhatsAppConversationMeta(
       pinnedMessageIds: doc.pinnedMessageIds ?? [],
       lastMessagePreview: doc.lastMessageText ? 'Pesan terenkripsi' : '',
       lastActiveText: doc.lastActiveText || 'Aktif',
-      online: true,
+      // This metadata is built from conversation records, not a live presence
+      // subscription, so showing a green online dot here would be misleading.
+      online: false,
       participantCount: Math.max(doc.participantIds.length, isDirect ? 2 : 1),
       senderKeyEpoch: doc.senderKeyEpoch,
       peerPublicKeyFingerprint: peer.peerFingerprint || '0000000000000000',

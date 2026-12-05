@@ -197,7 +197,9 @@ export function mapConversationDocToUi(
     unreadCount,
     lastMessagePreview: doc.lastMessageText ? 'Pesan terenkripsi' : '',
     lastActiveText: doc.lastActiveText || 'Aktif',
-    online: true,
+    // Conversation records do not carry a live presence signal. Do not display
+    // every direct-chat peer as online until a reliable presence source exists.
+    online: false,
     participantCount: Math.max(doc.participantIds.length, isDirect ? 2 : 1),
     senderKeyEpoch: doc.senderKeyEpoch,
     peerPublicKeyFingerprint: peer.peerFingerprint || '0000000000000000',

@@ -1342,34 +1342,45 @@ export async function downloadFirestoreEncryptedAttachment(params: {
   if (!isEncryptedMediaAttachment(params.attachment)) {
     throw new Error('Metadata lampiran tidak valid.');
   }
-  const chunkSnapshots = await Promise.all(
-    Array.from({ length: params.attachment.chunkCount }, (_, index) =>
-      getDoc(
-        doc(
-          db,
-          'conversations',
-          convId,
-          'messages',
-          messageId,
-          'attachmentChunks',
-          `chunk_${index}`
-        )
-      )
-    )
+  const chunkSnapshots = await getDocs(
+    collection(db, 'conversations', convId, 'messages', messageId, 'attachmentChunks')
   );
-  const chunks = chunkSnapshots.map((snapshot) => {
+  if (chunkSnapshots.size !== params.attachment.chunkCount) {
+    throw new Error('Data lampiran tidak lengkap atau memiliki jumlah bagian yang tidak cocok.');
+  }
+  const chunksByIndex: Array<Uint8Array | undefined> = Array.from(
+    { length: params.attachment.chunkCount },
+    () => undefined
+  );
+  for (const snapshot of chunkSnapshots.docs) {
+    const chunkIndexMatch = /^chunk_(0|[1-9][0-9]*)$/.exec(snapshot.id);
+    const chunkIndex = chunkIndexMatch ? Number(chunkIndexMatch[1]) : -1;
+    if (
+      !Number.isSafeInteger(chunkIndex) ||
+      chunkIndex < 0 ||
+      chunkIndex >= chunksByIndex.length ||
+      chunksByIndex[chunkIndex]
+    ) {
+      throw new Error('Indeks bagian lampiran tidak valid.');
+    }
     const encoded = snapshot.data()?.ciphertextBase64;
     if (
-      !snapshot.exists() ||
       typeof encoded !== 'string' ||
       encoded.length === 0 ||
       encoded.length > MAX_ATTACHMENT_CHUNK_BASE64_LENGTH
     ) {
       throw new Error('Data lampiran tidak lengkap atau ukurannya tidak valid.');
     }
-    return base64ToBytes(encoded);
+    chunksByIndex[chunkIndex] = base64ToBytes(encoded);
+  }
+  const chunks = chunksByIndex.map((chunk) => {
+    if (!chunk) throw new Error('Bagian lampiran hilang.');
+    return chunk;
   });
   const encryptedSize = chunks.reduce((total, chunk) => total + chunk.length, 0);
+  if (encryptedSize !== params.attachment.sizeBytes + 16) {
+    throw new Error('Ukuran data terenkripsi lampiran tidak cocok.');
+  }
   const ciphertext = new Uint8Array(encryptedSize);
   let offset = 0;
   for (const chunk of chunks) {

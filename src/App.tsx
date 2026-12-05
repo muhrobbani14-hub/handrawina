@@ -1481,6 +1481,14 @@ export default function App() {
             webPushEnabled={cloud.webPushEnabled}
             webPushPermission={cloud.webPushPermission}
             webPushError={cloud.webPushError}
+            blockedUsers={cloud.blockedUserIds.map((uid) => {
+              const savedContact = cloud.contacts.find((contact) => contact.contactUid === uid);
+              return {
+                uid,
+                name: savedContact?.contactName || savedContact?.profileName || `Pengguna ${uid.slice(0, 8)}`,
+              };
+            })}
+            onUnblockUser={(uid) => cloud.setUserBlocked(uid, false)}
             onEnableWebPush={cloud.enableWebPush}
             onDisableWebPush={cloud.disableWebPush}
             onSaveSettings={async (params) => {

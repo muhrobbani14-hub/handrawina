@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Bell,
+  Ban,
   Check,
   Image as ImageIcon,
   Lock,
@@ -46,6 +47,8 @@ interface SettingsWorkspaceProps {
   webPushEnabled: boolean;
   webPushPermission: NotificationPermission | 'unsupported';
   webPushError: string | null;
+  blockedUsers: { uid: string; name: string }[];
+  onUnblockUser: (uid: string) => Promise<void>;
   onEnableWebPush: () => Promise<void>;
   onDisableWebPush: () => Promise<void>;
 }
@@ -111,6 +114,8 @@ export function SettingsWorkspace({
   webPushEnabled,
   webPushPermission,
   webPushError,
+  blockedUsers,
+  onUnblockUser,
   onEnableWebPush,
   onDisableWebPush,
 }: SettingsWorkspaceProps) {
@@ -128,6 +133,7 @@ export function SettingsWorkspace({
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [webPushBusy, setWebPushBusy] = useState(false);
+  const [unblockingUid, setUnblockingUid] = useState<string | null>(null);
 
   useEffect(() => {
     setDisplayName(account.displayName);
@@ -613,6 +619,49 @@ export function SettingsWorkspace({
                     </label>
 
                   </div>
+
+                  <section className="space-y-3" aria-labelledby="blocked-contacts-heading">
+                    <div>
+                      <h3 id="blocked-contacts-heading" className="text-sm font-semibold text-amber-50">
+                        Kontak diblokir ({blockedUsers.length})
+                      </h3>
+                      <p className="mt-0.5 text-xs text-stone-400">
+                        Kontak yang diblokir tidak dapat mengirim pesan atau memulai panggilan langsung denganmu.
+                      </p>
+                    </div>
+                    <div className="divide-y divide-amber-200/10 rounded-md border border-amber-200/15 bg-stone-900/50">
+                      {blockedUsers.length === 0 ? (
+                        <p className="px-4 py-3 text-xs text-stone-400">Belum ada kontak yang diblokir.</p>
+                      ) : blockedUsers.map((blockedUser) => (
+                        <div key={blockedUser.uid} className="flex items-center justify-between gap-3 px-4 py-3">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <Ban className="h-4 w-4 shrink-0 text-red-300" aria-hidden="true" />
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium text-stone-100">{blockedUser.name}</p>
+                              <p className="truncate text-[11px] text-stone-500">ID: {blockedUser.uid}</p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={unblockingUid !== null}
+                            onClick={() => {
+                              setUnblockingUid(blockedUser.uid);
+                              void onUnblockUser(blockedUser.uid)
+                                .then(() => setFeedback({ ok: true, text: `${blockedUser.name} sudah dibuka blokirnya.` }))
+                                .catch((error: unknown) => setFeedback({
+                                  ok: false,
+                                  text: error instanceof Error ? error.message : 'Gagal membuka blokir kontak.',
+                                }))
+                                .finally(() => setUnblockingUid(null));
+                            }}
+                            className="shrink-0 rounded-md border border-amber-200/20 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-200/10 disabled:opacity-50"
+                          >
+                            {unblockingUid === blockedUser.uid ? 'Memproses…' : 'Buka blokir'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
                 </div>
               )}
 

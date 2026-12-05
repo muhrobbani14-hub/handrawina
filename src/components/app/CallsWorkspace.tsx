@@ -48,7 +48,7 @@ interface CallsWorkspaceProps {
   onLocalStreamReady: (stream: MediaStream) => void;
   onCallSetupError: (message: string) => void;
   onEnableAudioPlayback: () => Promise<void>;
-  onReplaceVideoTrack?: (track: MediaStreamTrack | null) => void;
+  onReplaceVideoTrack?: (track: MediaStreamTrack | null) => Promise<void> | void;
   onOneToOneCallUpgradeComplete: () => Promise<void>;
   onGroupCallEnded: (call: Omit<CallRecord, 'id' | 'startedAt'>) => Promise<void>;
   contacts: SavedContactRecord[];
@@ -177,7 +177,10 @@ export function CallsWorkspace({
   const stopAllMediaStreams = () => {
     cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
     cameraStreamRef.current = null;
-    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current?.getTracks().forEach((t) => {
+      t.onended = null;
+      t.stop();
+    });
     screenStreamRef.current = null;
     if (localVideoRef.current) {
       localVideoRef.current.srcObject = null;
@@ -368,12 +371,19 @@ export function CallsWorkspace({
 
   const handleToggleScreenShare = async () => {
     if (screenSharing) {
-      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
-      screenStreamRef.current = null;
-      setScreenSharing(false);
-      setMediaNotice(null);
       const camTrack = cameraStreamRef.current?.getVideoTracks()[0] ?? null;
-      onReplaceVideoTrack?.(camTrack);
+      try {
+        await onReplaceVideoTrack?.(camTrack);
+        screenStreamRef.current?.getTracks().forEach((t) => {
+          t.onended = null;
+          t.stop();
+        });
+        screenStreamRef.current = null;
+        setScreenSharing(false);
+        setMediaNotice(null);
+      } catch (error) {
+        setMediaNotice(error instanceof Error ? `Gagal menghentikan berbagi layar: ${error.message}` : 'Gagal menghentikan berbagi layar.');
+      }
       return;
     }
 
@@ -382,24 +392,41 @@ export function CallsWorkspace({
       return;
     }
 
+    let displayStream: MediaStream | null = null;
     try {
-      const displayStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
-      screenStreamRef.current = displayStream;
+      const activeDisplayStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+      displayStream = activeDisplayStream;
+      const [track] = activeDisplayStream.getVideoTracks();
+      if (!track) throw new Error('Video layar tidak tersedia.');
+      await onReplaceVideoTrack?.(track);
+      screenStreamRef.current = activeDisplayStream;
       setScreenSharing(true);
       setMediaNotice('Berbagi layar aktif.');
-      const [track] = displayStream.getVideoTracks();
-      if (track) {
-        onReplaceVideoTrack?.(track);
-        track.onended = () => {
-          screenStreamRef.current = null;
-          setScreenSharing(false);
-          setMediaNotice(null);
-          const camTrack = cameraStreamRef.current?.getVideoTracks()[0] ?? null;
-          onReplaceVideoTrack?.(camTrack);
-        };
-      }
-    } catch {
-      setMediaNotice('Berbagi layar dibatalkan oleh pengguna.');
+      track.onended = () => {
+        const camTrack = cameraStreamRef.current?.getVideoTracks()[0] ?? null;
+        void (async () => {
+          try {
+            await onReplaceVideoTrack?.(camTrack);
+            setMediaNotice(null);
+          } catch (error) {
+            setMediaNotice(error instanceof Error ? `Gagal mengembalikan kamera: ${error.message}` : 'Gagal mengembalikan kamera.');
+          } finally {
+            screenStreamRef.current = null;
+            setScreenSharing(false);
+            activeDisplayStream.getTracks().forEach((displayTrack) => displayTrack.stop());
+          }
+        })();
+      };
+    } catch (error) {
+      screenStreamRef.current = null;
+      setScreenSharing(false);
+      setMediaNotice(
+        error instanceof Error && error.name !== 'NotAllowedError'
+          ? `Gagal memulai berbagi layar: ${error.message}`
+          : 'Berbagi layar dibatalkan oleh pengguna.'
+      );
+      // If publishing failed, ensure the browser capture indicator is closed.
+      displayStream?.getTracks().forEach((track) => track.stop());
     }
   };
 
@@ -445,7 +472,7 @@ export function CallsWorkspace({
         ...currentStream.getAudioTracks(),
         nextTrack,
       ]);
-      onReplaceVideoTrack?.(nextTrack);
+      await onReplaceVideoTrack?.(nextTrack);
       currentTrack.stop();
       cameraStreamRef.current = updatedStream;
       if (localVideoRef.current) localVideoRef.current.srcObject = updatedStream;

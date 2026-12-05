@@ -1365,24 +1365,16 @@ export default function App() {
             onLocalStreamReady={handleLocalStreamReady}
             onCallSetupError={handleCallFailure}
             onEnableAudioPlayback={handleEnableAudioPlayback}
-            onReplaceVideoTrack={(track) => {
+            onReplaceVideoTrack={async (track) => {
               const room = liveKitDirectRoomRef.current;
-              if (!room || !track) return;
+              if (!room || !track) {
+                throw new Error('Koneksi panggilan video belum siap mengganti sumber kamera.');
+              }
               const publication = room.localParticipant.getTrackPublication(Track.Source.Camera);
               if (publication?.track) {
-                void publication.track.replaceTrack(track).catch((error) => {
-                  setCloudBannerNotice(
-                    error instanceof Error ? error.message : 'Gagal mengganti track video.'
-                  );
-                });
+                await publication.track.replaceTrack(track);
               } else {
-                void room.localParticipant
-                  .publishTrack(track, { source: Track.Source.Camera })
-                  .catch((error) => {
-                    setCloudBannerNotice(
-                      error instanceof Error ? error.message : 'Gagal menerbitkan track video.'
-                    );
-                  });
+                await room.localParticipant.publishTrack(track, { source: Track.Source.Camera });
               }
             }}
             onEndCall={handleEndCall}

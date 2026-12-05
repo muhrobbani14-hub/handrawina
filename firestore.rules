@@ -768,7 +768,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'authorId', 'authorName', 'authorInitials', 'text',
           'captionTag', 'theme', 'audience', 'visibleToUids',
-          'viewerUids', 'viewerNames', 'createdAt', 'updatedAt'
+          'viewerUids', 'viewerNames', 'createdAt', 'updatedAt', 'expiresAt',
+          'encryptionVersion', 'keyEnvelopes', 'cipherAlgorithm',
+          'cipherProtocol', 'cipherIvBase64', 'ciphertextBase64', 'cipherAad'
         ])
         && isValidId(data.id)
         && isValidId(data.authorId)
@@ -784,6 +786,7 @@ service cloud.firestore {
         && data.viewerUids.size() == data.viewerNames.size()
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
+        && (!('expiresAt' in data) || data.expiresAt is timestamp)
         && (
           (!('encryptionVersion' in data) && isNonEmptyStr(data.text, 500))
           || (
@@ -1617,7 +1620,10 @@ service cloud.firestore {
         && incoming().keyEnvelopes.size() == incoming().visibleToUids.size()
         && request.auth.uid in incoming().visibleToUids
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && incoming().expiresAt is timestamp
+        && incoming().expiresAt > request.time
+        && incoming().expiresAt <= request.time + duration.value(24, 'h');
       allow update: if isVerifiedUser()
         && isValidId(statusId)
         && isValidStatusUpdate(incoming())
@@ -1625,6 +1631,10 @@ service cloud.firestore {
         && incoming().id == existing().id
         && incoming().authorId == existing().authorId
         && incoming().createdAt == existing().createdAt
+        && (
+          ('expiresAt' in existing() && incoming().expiresAt == existing().expiresAt)
+          || (!('expiresAt' in existing()) && !('expiresAt' in incoming()))
+        )
         && incoming().updatedAt == request.time
         && (
           // Action 1: Peer records status view monotonically

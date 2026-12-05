@@ -197,6 +197,7 @@ export interface StatusUpdate {
   audience: StatusAudience;
   createdAt: string;
   expiresInLabel: string;
+  expiresAtMs?: number;
   viewedByMe: boolean;
   viewerNames: string[];
   reactions: StatusReaction[];

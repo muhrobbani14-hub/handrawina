@@ -13,6 +13,7 @@ import {
   serverTimestamp,
   startAfter,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -2122,11 +2123,34 @@ export function subscribeUserStatuses(
 ): Unsubscribe {
   const safeUid = sanitizeFirestoreId(uid, 'user');
   const q = query(collection(db, 'statuses'), where('visibleToUids', 'array-contains', safeUid));
-  return onSnapshot(
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let latestStatuses: Array<{ expiresAtMs: number; status: StatusUpdate }> = [];
+  const publishActiveStatuses = () => {
+    if (expiryTimer) clearTimeout(expiryTimer);
+    const now = Date.now();
+    const active = latestStatuses.filter((item) => item.expiresAtMs > now);
+    onChange(active.map((item) => item.status));
+    const nextExpiry = active.reduce<number | null>(
+      (nearest, item) => nearest === null || item.expiresAtMs < nearest ? item.expiresAtMs : nearest,
+      null
+    );
+    if (nextExpiry !== null) {
+      expiryTimer = setTimeout(publishActiveStatuses, Math.max(0, nextExpiry - Date.now() + 25));
+    }
+  };
+  const unsubscribe = onSnapshot(
     q,
     async (snapshot) => {
       const items = await Promise.all(snapshot.docs.map(async (d) => {
         const data = d.data();
+        const createdAtMs = typeof data.createdAt?.toMillis === 'function' ? data.createdAt.toMillis() : 0;
+        const expiresAtMs = typeof data.expiresAt?.toMillis === 'function'
+          ? data.expiresAt.toMillis()
+          : createdAtMs + 24 * 60 * 60 * 1000;
+        if (expiresAtMs <= Date.now()) {
+          if (String(data.authorId ?? '') === safeUid) void deleteFirestoreStatus(d.id);
+          return null;
+        }
         const viewerUids = Array.isArray(data.viewerUids) ? data.viewerUids.map(String) : [];
         const viewerNames = Array.isArray(data.viewerNames) ? data.viewerNames.map(String) : [];
         const createdAt = data.createdAt as { toDate?: () => Date } | undefined;
@@ -2169,7 +2193,8 @@ export function subscribeUserStatuses(
           }
         }
         return {
-          createdMs: createdAt?.toDate ? createdAt.toDate().getTime() : 0,
+          createdMs: createdAtMs,
+          expiresAtMs,
           status: {
             id: String(data.id ?? d.id),
             authorId: String(data.authorId ?? ''),
@@ -2184,7 +2209,8 @@ export function subscribeUserStatuses(
               ? (data.audience as StatusAudience)
               : 'all-contacts',
             createdAt: createdLabel,
-            expiresInLabel: '24 jam tersisa',
+            expiresAtMs,
+            expiresInLabel: `${Math.max(1, Math.ceil((expiresAtMs - Date.now()) / (60 * 60 * 1000)))} jam tersisa`,
             viewedByMe: viewerUids.includes(safeUid) || String(data.authorId) === safeUid,
             viewerNames,
             reactions: [
@@ -2195,13 +2221,19 @@ export function subscribeUserStatuses(
           } satisfies StatusUpdate,
         };
       }));
-      items.sort((a, b) => b.createdMs - a.createdMs);
-      onChange(items.map((x) => x.status));
+      latestStatuses = items
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+        .sort((a, b) => b.createdMs - a.createdMs);
+      publishActiveStatuses();
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, 'statuses');
     }
   );
+  return () => {
+    if (expiryTimer) clearTimeout(expiryTimer);
+    unsubscribe();
+  };
 }
 
 export async function createFirestoreStatus(params: {
@@ -2217,6 +2249,7 @@ export async function createFirestoreStatus(params: {
 }): Promise<string> {
   const safeUid = sanitizeFirestoreId(params.authorUid, 'user');
   const statusId = `st_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  const expiresAt = Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000);
   const cleanName = clampStr(params.authorName, BLUEPRINT_LIMITS.displayNameMax, 'Pengguna Handrawina');
   const audience = isValidStatusAudienceValue(params.audience)
     ? params.audience
@@ -2261,6 +2294,7 @@ export async function createFirestoreStatus(params: {
       visibleToUids,
       viewerUids: [],
       viewerNames: [],
+      expiresAt,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

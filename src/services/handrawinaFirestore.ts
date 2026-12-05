@@ -2314,6 +2314,8 @@ export function subscribeConversationMessages(
   );
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let latestMessages: ChatMessage[] = [];
+  let snapshotGeneration = 0;
+  const decryptedCache = new Map<string, { fingerprint: string; message: ChatMessage }>();
   const publishActiveMessages = () => {
     if (expiryTimer) clearTimeout(expiryTimer);
     const now = Date.now();
@@ -2335,6 +2337,7 @@ export function subscribeConversationMessages(
   const unsubscribe = onSnapshot(
     q,
     async (snapshot) => {
+      const generation = ++snapshotGeneration;
       try {
         const rawRecords = snapshot.docs.map((d) => {
           const data = d.data();
@@ -2400,9 +2403,48 @@ export function subscribeConversationMessages(
           } as FirestoreMessageRecord;
         }).filter((record): record is FirestoreMessageRecord => record !== null);
         const sorted = sortMessagesChronologically(rawRecords);
-        const decrypted = await Promise.all(
-          sorted.map((rec) => decryptMessageRecord(rec, conv, safeUid, identityKey))
-        );
+        const visibleMessageIds = new Set(sorted.map((record) => record.id));
+        const decrypted = await Promise.all(sorted.map(async (rec) => {
+          const fingerprint = JSON.stringify([
+            rec.senderId,
+            rec.kind,
+            rec.plaintext,
+            rec.cipherAlgorithm,
+            rec.cipherProtocol,
+            rec.cipherIvBase64,
+            rec.ciphertextBase64,
+            rec.cipherAad,
+            rec.ratchetStep,
+            rec.encryptionMode,
+            rec.encryptionVersion,
+            rec.keyEnvelopes,
+            rec.deletedForEveryone,
+            conv.senderKeyEpoch,
+          ]);
+          const cached = decryptedCache.get(rec.id);
+          if (cached?.fingerprint === fingerprint) {
+            const refreshed = mapMessageRecordToUi(rec, cached.message.plaintext, cached.message.encryptionState);
+            return {
+              ...cached.message,
+              ...refreshed,
+              plaintext: cached.message.plaintext,
+              mediaAttachment: cached.message.mediaAttachment,
+              replyTo: cached.message.replyTo,
+              mediaLabel: cached.message.mediaLabel,
+              mediaSizeKb: cached.message.mediaSizeKb,
+              voiceDurationSec: cached.message.voiceDurationSec,
+            };
+          }
+          const message = await decryptMessageRecord(rec, conv, safeUid, identityKey);
+          if (generation === snapshotGeneration) {
+            decryptedCache.set(rec.id, { fingerprint, message });
+          }
+          return message;
+        }));
+        if (generation !== snapshotGeneration) return;
+        for (const messageId of decryptedCache.keys()) {
+          if (!visibleMessageIds.has(messageId)) decryptedCache.delete(messageId);
+        }
         latestMessages = decrypted;
         publishActiveMessages();
       } catch (error) {
@@ -2416,7 +2458,9 @@ export function subscribeConversationMessages(
     }
   );
   return () => {
+    snapshotGeneration += 1;
     if (expiryTimer) clearTimeout(expiryTimer);
+    decryptedCache.clear();
     unsubscribe();
   };
 }

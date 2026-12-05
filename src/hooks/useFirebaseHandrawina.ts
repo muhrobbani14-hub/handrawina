@@ -73,6 +73,7 @@ import {
   subscribeUserStatuses,
   updateFirestoreTyping,
   updateFirestoreGroupMember,
+  updateFirestoreGroupName,
   updateUserDirectoryVisibility,
   updateUserPrivateSettings,
   type PersistentIdentityKey,
@@ -219,6 +220,7 @@ export interface FirebaseHandrawinaState {
     memberUids?: string[];
   }) => Promise<string | null>;
   manageGroupMember: (conversationId: string, memberUid: string, action: 'add' | 'remove' | 'leave') => Promise<void>;
+  updateGroupName: (conversationId: string, name: string) => Promise<void>;
   setTyping: (conversationId: string, isTyping: boolean) => void;
   markConversationRead: (conversationId: string) => void;
   createStatus: (params: {
@@ -1158,6 +1160,14 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     [firebaseUser, identityKey, rawConversations]
   );
 
+  const updateGroupName = useCallback(
+    async (conversationId: string, name: string) => {
+      if (!firebaseUser) throw new Error('Masuk akun sebelum mengubah nama grup.');
+      await updateFirestoreGroupName({ actorUid: firebaseUser.uid, conversationId, name });
+    },
+    [firebaseUser]
+  );
+
   const setTyping = useCallback(
     (conversationId: string, isTyping: boolean) => {
       if (!firebaseUser || !settings.typingIndicatorsEnabled) return;
@@ -1388,6 +1398,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     setConversationPinnedMessages,
     createConversation,
     manageGroupMember,
+    updateGroupName,
     setTyping,
     markConversationRead,
     createStatus,

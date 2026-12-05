@@ -125,6 +125,7 @@ interface ChatWorkspaceProps {
     memberUids?: string[];
   }) => Promise<void>;
   onManageGroupMember: (conversationId: string, memberUid: string, action: 'add' | 'remove' | 'leave') => Promise<void>;
+  onUpdateGroupName: (conversationId: string, name: string) => Promise<void>;
   onTypingChange: (conversationId: string, isTyping: boolean) => void;
   typingByConv: Record<string, string | null>;
   mutedConversationIds: string[];
@@ -310,6 +311,7 @@ export function ChatWorkspace({
   onEditMessage,
   onCreateConversation,
   onManageGroupMember,
+  onUpdateGroupName,
   onTypingChange,
   typingByConv,
   mutedConversationIds,
@@ -419,6 +421,8 @@ export function ChatWorkspace({
   const [showGroupInfo, setShowGroupInfo] = useState(false);
   const [selectedGroupContactUid, setSelectedGroupContactUid] = useState('');
   const [groupMemberBusyUid, setGroupMemberBusyUid] = useState<string | null>(null);
+  const [groupNameDraft, setGroupNameDraft] = useState('');
+  const [groupNameBusy, setGroupNameBusy] = useState(false);
   const [groupMemberError, setGroupMemberError] = useState<string | null>(null);
 
   // Inline quick-save banner state for unsaved senders
@@ -2187,6 +2191,7 @@ export function ChatWorkspace({
                       type="button"
                       onClick={() => {
                         setGroupMemberError(null);
+                        setGroupNameDraft(activeConv.name);
                         setShowGroupInfo(true);
                       }}
                       aria-label={`Info dan anggota grup ${activeConv.name}`}
@@ -3469,7 +3474,37 @@ export function ChatWorkspace({
               </div>
 
               {account.accountId === activeConv.creatorUid && (
-                <div className="border-t border-white/10 pt-4">
+                <div className="space-y-4 border-t border-white/10 pt-4">
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      setGroupMemberError(null);
+                      setGroupNameBusy(true);
+                      void onUpdateGroupName(activeConv.id, groupNameDraft)
+                        .catch((error: unknown) => setGroupMemberError(error instanceof Error ? error.message : 'Nama grup gagal diubah.'))
+                        .finally(() => setGroupNameBusy(false));
+                    }}
+                    className="space-y-2"
+                  >
+                    <label htmlFor="group-name-edit" className="block text-sm font-semibold">Nama grup</label>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <input
+                        id="group-name-edit"
+                        value={groupNameDraft}
+                        onChange={(event) => setGroupNameDraft(event.target.value)}
+                        maxLength={80}
+                        disabled={groupNameBusy}
+                        className="min-h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#071329] px-3 text-sm text-white"
+                      />
+                      <button
+                        type="submit"
+                        disabled={groupNameBusy || !groupNameDraft.trim() || groupNameDraft.trim() === activeConv.name}
+                        className="min-h-11 rounded-lg bg-white/10 px-4 text-sm font-medium text-white hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {groupNameBusy ? 'Menyimpan…' : 'Simpan nama'}
+                      </button>
+                    </div>
+                  </form>
                   <h3 className="mb-2 text-sm font-semibold">Tambah anggota</h3>
                   <p className="mb-3 text-xs leading-relaxed text-slate-300">
                     Pilih dari kontak tersimpan. Kontak baru hanya menerima pesan setelah mereka ditambahkan; riwayat lama tetap terlindungi E2EE.

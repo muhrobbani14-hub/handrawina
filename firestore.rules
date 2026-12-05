@@ -1544,6 +1544,14 @@ service cloud.firestore {
               )
             )
           )
+          ||
+          // Action 6: Group creator changes the group subject
+          (
+            existing().kind == 'group'
+            && existing().creatorUid == request.auth.uid
+            && request.auth.uid in existing().participantIds
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'initials', 'updatedAt'])
+          )
         );
       allow delete: if false;
 

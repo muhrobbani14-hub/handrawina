@@ -1375,6 +1375,36 @@ export async function updateFirestoreGroupMember(params: {
   });
 }
 
+export async function updateFirestoreGroupName(params: {
+  actorUid: string;
+  conversationId: string;
+  name: string;
+}): Promise<void> {
+  const actorUid = sanitizeFirestoreId(params.actorUid, 'user');
+  const conversationId = sanitizeFirestoreId(params.conversationId, 'conv');
+  const name = clampStr(params.name.trim(), BLUEPRINT_LIMITS.displayNameMax, '');
+  if (!name) throw new Error('Nama grup tidak boleh kosong.');
+
+  const conversationRef = doc(db, 'conversations', conversationId);
+  try {
+    await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(conversationRef);
+      if (!snapshot.exists()) throw new Error('Grup sudah tidak tersedia.');
+      const conversation = snapshot.data();
+      if (conversation.kind !== 'group' || conversation.creatorUid !== actorUid) {
+        throw new Error('Hanya pembuat grup yang dapat mengubah nama grup.');
+      }
+      transaction.update(conversationRef, {
+        name,
+        initials: deriveInitials(name),
+        updatedAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `conversations/${conversationId}`);
+  }
+}
+
 /**
  * Encrypts the complete message payload for each participant before writing it to Firestore.
  */

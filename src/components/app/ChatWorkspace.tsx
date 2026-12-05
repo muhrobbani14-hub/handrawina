@@ -82,6 +82,13 @@ const PREVIEWABLE_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm'];
 const FAVORITES_STORAGE_KEY = 'handrawina:conversation-favorites:v1';
 const ARCHIVED_STORAGE_KEY = 'handrawina:archived-conversations:v1';
 
+type FailedAttachmentRetry = {
+  file: File;
+  messageId: string;
+  conversationId: string;
+  replyTo?: NonNullable<ChatMessage['replyTo']>;
+};
+
 interface ChatWorkspaceProps {
   account: AccountProfile;
   localFingerprint: string;
@@ -92,6 +99,7 @@ interface ChatWorkspaceProps {
   onSendMessage: (params: {
     conversationId: string;
     plaintext: string;
+    clientMessageId?: string;
     kind?: ChatMessage['kind'];
     voiceDurationSec?: number;
     mediaLabel?: string;
@@ -351,6 +359,7 @@ export function ChatWorkspace({
     conversationId: string;
     phase: 'preparing' | 'reading' | 'encrypting' | 'uploading' | 'complete';
   } | null>(null);
+  const [failedAttachmentRetries, setFailedAttachmentRetries] = useState<FailedAttachmentRetry[]>([]);
   const [newMessagesWhileReading, setNewMessagesWhileReading] = useState(0);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [forwardingMessage, setForwardingMessage] = useState<ChatMessage | null>(null);
@@ -1352,9 +1361,10 @@ export function ChatWorkspace({
     setAttachmentError(null);
     setSending(true);
     let sentCount = 0;
-    const failedNames: string[] = [];
+    const failedItems: FailedAttachmentRetry[] = [];
     try {
       for (const [index, file] of files.entries()) {
+        const clientMessageId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
         setSendingAttachment({
           name: file.name,
           sizeBytes: file.size,
@@ -1367,6 +1377,7 @@ export function ChatWorkspace({
           await onSendMessage({
             conversationId,
             plaintext: '',
+            clientMessageId,
             kind: 'media',
             mediaLabel: file.name,
             mediaSizeKb: Math.max(1, Math.round(file.size / 1024)),
@@ -1383,15 +1394,79 @@ export function ChatWorkspace({
           sentCount += 1;
         } catch (error) {
           console.error('Failed to send encrypted chat attachment:', error);
-          failedNames.push(file.name);
+          failedItems.push({
+            file,
+            messageId: clientMessageId,
+            conversationId,
+            ...(replyTo ? { replyTo } : {}),
+          });
         }
       }
       if (sentCount > 0) setReplyingTo(null);
-      if (failedNames.length) {
+      if (failedItems.length) {
+        setFailedAttachmentRetries((current) => [...current, ...failedItems]);
         setAttachmentError(
-          `Berhasil mengirim ${sentCount} dari ${files.length} berkas. Gagal: ${failedNames.join(', ')}.`
+          `Berhasil mengirim ${sentCount} dari ${files.length} berkas. ${failedItems.length} berkas gagal dan bisa dicoba lagi.`
         );
       }
+    } finally {
+      setSending(false);
+      setSendingAttachment(null);
+    }
+  };
+
+  const handleRetryFailedAttachments = async () => {
+    if (!activeConv || sending) return;
+    const retryItems = failedAttachmentRetries.filter((item) => item.conversationId === activeConv.id);
+    if (retryItems.length === 0) return;
+
+    setSending(true);
+    setAttachmentError(null);
+    const failedAgain: FailedAttachmentRetry[] = [];
+    const retryIds = new Set(retryItems.map((item) => item.messageId));
+    let succeeded = 0;
+    try {
+      for (const [index, item] of retryItems.entries()) {
+        setSendingAttachment({
+          name: item.file.name,
+          sizeBytes: item.file.size,
+          index: index + 1,
+          total: retryItems.length,
+          conversationId: item.conversationId,
+          phase: 'preparing',
+        });
+        try {
+          await onSendMessage({
+            conversationId: item.conversationId,
+            plaintext: '',
+            clientMessageId: item.messageId,
+            kind: 'media',
+            mediaLabel: item.file.name,
+            mediaSizeKb: Math.max(1, Math.round(item.file.size / 1024)),
+            attachment: item.file,
+            ...(item.replyTo ? { replyTo: item.replyTo } : {}),
+            onAttachmentProgress: (phase) => {
+              setSendingAttachment((current) =>
+                current?.conversationId === item.conversationId && current.index === index + 1
+                  ? { ...current, phase }
+                  : current
+              );
+            },
+          });
+          succeeded += 1;
+        } catch (error) {
+          console.error('Failed to retry encrypted chat attachment:', error);
+          failedAgain.push(item);
+        }
+      }
+
+      setFailedAttachmentRetries((current) => [
+        ...current.filter((item) => !retryIds.has(item.messageId)),
+        ...failedAgain,
+      ]);
+      setAttachmentError(failedAgain.length > 0
+        ? `${succeeded} berkas berhasil dicoba lagi; ${failedAgain.length} masih gagal.`
+        : `${succeeded} berkas berhasil dikirim.`);
     } finally {
       setSending(false);
       setSendingAttachment(null);
@@ -2684,6 +2759,16 @@ export function ChatWorkspace({
                 <p role="alert" className="mb-2 text-xs text-red-300">
                   {attachmentError}
                 </p>
+              )}
+              {activeConv && failedAttachmentRetries.some((item) => item.conversationId === activeConv.id) && (
+                <button
+                  type="button"
+                  onClick={() => void handleRetryFailedAttachments()}
+                  disabled={sending}
+                  className="mb-2 rounded-lg border border-amber-200/30 px-3 py-1.5 text-xs font-medium text-amber-100 hover:bg-amber-200/10 disabled:opacity-50"
+                >
+                  Coba lagi {failedAttachmentRetries.filter((item) => item.conversationId === activeConv.id).length} berkas gagal
+                </button>
               )}
               {sendingAttachment && activeConv.id === sendingAttachment.conversationId && (
                 <div

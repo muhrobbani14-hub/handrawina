@@ -991,6 +991,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     async (params: {
       conversationId: string;
       plaintext: string;
+      clientMessageId?: string;
       kind?: ChatMessage['kind'];
       voiceDurationSec?: number;
       mediaLabel?: string;
@@ -1010,6 +1011,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         senderName: displayName || firebaseUser.displayName || 'Pengguna Handrawina',
         identityKey,
         plaintext: params.plaintext,
+        clientMessageId: params.clientMessageId,
         kind: params.kind,
         voiceDurationSec: params.voiceDurationSec,
         mediaLabel: params.mediaLabel,

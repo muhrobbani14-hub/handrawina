@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -1176,6 +1177,7 @@ export async function sendFirestoreEncryptedMessage(params: {
   senderName: string;
   identityKey: PersistentIdentityKey;
   plaintext: string;
+  clientMessageId?: string;
   kind?: ChatMessage['kind'];
   voiceDurationSec?: number;
   mediaLabel?: string;
@@ -1210,7 +1212,22 @@ export async function sendFirestoreEncryptedMessage(params: {
       : 'media'
     : (params.kind ?? 'text');
 
-  const messageId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const messageId = sanitizeFirestoreId(
+    params.clientMessageId ?? `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+    'message'
+  );
+  if (params.clientMessageId) {
+    const existingMessage = await getDocFromServer(
+      doc(db, 'conversations', convId, 'messages', messageId)
+    );
+    if (existingMessage.exists()) {
+      const existingData = existingMessage.data();
+      if (existingData.senderId !== senderUid || existingData.conversationId !== convId) {
+        throw new Error('ID pesan pengiriman ulang sudah dipakai oleh pesan lain.');
+      }
+      return messageId;
+    }
+  }
   const allowedExpiryDurations = new Set([24 * 60 * 60, 7 * 24 * 60 * 60, 90 * 24 * 60 * 60]);
   const expiresAt = allowedExpiryDurations.has(params.expiresInSec ?? 0)
     ? Timestamp.fromMillis(Date.now() + (params.expiresInSec ?? 0) * 1000)

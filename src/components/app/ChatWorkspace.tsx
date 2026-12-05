@@ -360,6 +360,7 @@ export function ChatWorkspace({
     phase: 'preparing' | 'reading' | 'encrypting' | 'uploading' | 'complete';
   } | null>(null);
   const [failedAttachmentRetries, setFailedAttachmentRetries] = useState<FailedAttachmentRetry[]>([]);
+  const [isDraggingAttachment, setIsDraggingAttachment] = useState(false);
   const [newMessagesWhileReading, setNewMessagesWhileReading] = useState(0);
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [forwardingMessage, setForwardingMessage] = useState<ChatMessage | null>(null);
@@ -1322,10 +1323,12 @@ export function ChatWorkspace({
     setRecordingVoice(false);
   };
 
-  const handleAttachFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.currentTarget.files ?? []);
-    e.currentTarget.value = '';
+  const handleAttachFiles = async (files: File[]) => {
     if (!files.length || !activeConv) return;
+    if (sending) {
+      setAttachmentError('Tunggu pengiriman lampiran yang sedang berjalan selesai dulu.');
+      return;
+    }
     if (activePeerBlocked) {
       setChatActionError('Kontak ini diblokir. Buka blokir dulu untuk mengirim lampiran.');
       return;
@@ -1413,6 +1416,37 @@ export function ChatWorkspace({
       setSending(false);
       setSendingAttachment(null);
     }
+  };
+
+  const handleAttachFile = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = '';
+    void handleAttachFiles(files);
+  };
+
+  const handleThreadDragOver = (event: React.DragEvent<HTMLElement>) => {
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    if (akuAiOpen) {
+      event.dataTransfer.dropEffect = 'none';
+      return;
+    }
+    event.dataTransfer.dropEffect = !activeConv || sending || activePeerBlocked ? 'none' : 'copy';
+    setIsDraggingAttachment(Boolean(activeConv));
+  };
+
+  const handleThreadDragLeave = (event: React.DragEvent<HTMLElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setIsDraggingAttachment(false);
+    }
+  };
+
+  const handleThreadDrop = (event: React.DragEvent<HTMLElement>) => {
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    setIsDraggingAttachment(false);
+    if (akuAiOpen || !activeConv) return;
+    void handleAttachFiles(Array.from(event.dataTransfer.files));
   };
 
   const handleRetryFailedAttachments = async () => {
@@ -1895,10 +1929,30 @@ export function ChatWorkspace({
       {/* RIGHT PANE: Aku AI Workspace OR Active E2EE Thread */}
       <section
         aria-label={akuAiOpen ? 'Ruang asisten Aku AI' : 'Ruang percakapan aktif'}
-        className={`${
+        onDragOver={handleThreadDragOver}
+        onDragLeave={handleThreadDragLeave}
+        onDrop={handleThreadDrop}
+        className={`relative ${
           mobileShowThread || akuAiOpen ? 'flex' : 'hidden lg:flex'
         } flex-1 flex-col min-w-0 min-h-0 bg-[#071329]/24`}
       >
+        {isDraggingAttachment && !akuAiOpen && activeConv && (
+          <div role="status" className="pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-2xl border-2 border-dashed border-[#FDBA74] bg-[#071329]/90 text-center shadow-2xl">
+            <div className="px-6 py-8">
+              <Paperclip className="mx-auto mb-3 h-8 w-8 text-[#FDBA74]" aria-hidden="true" />
+              <p className="text-base font-semibold text-stone-100">
+                {sending
+                  ? 'Tunggu pengiriman yang sedang berjalan'
+                  : activePeerBlocked
+                    ? 'Buka blokir kontak untuk mengirim lampiran'
+                    : 'Lepaskan berkas untuk mengirim'}
+              </p>
+              <p className="mt-1 text-sm text-slate-300">
+                Lampiran akan dienkripsi untuk obrolan ini.
+              </p>
+            </div>
+          </div>
+        )}
         {akuAiOpen ? (
           <AkuAiWorkspace
             userName={account.displayName}

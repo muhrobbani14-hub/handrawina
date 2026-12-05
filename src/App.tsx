@@ -1300,6 +1300,7 @@ export default function App() {
             onMarkConversationRead={cloud.markConversationRead}
             onSendMessage={handleSendMessage}
             onDownloadAttachment={cloud.downloadAttachment}
+            onDownloadAttachmentToSink={cloud.downloadAttachmentToSink}
             onDeleteMessageForEveryone={
               cloud.firebaseUser
                 ? (message) =>

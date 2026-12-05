@@ -45,6 +45,7 @@ import {
   deleteFirestoreStatus,
   deleteUserContact,
   downloadFirestoreEncryptedAttachment,
+  downloadFirestoreEncryptedAttachmentToSink,
   getCurrentContactKeyFingerprint,
   loadOrCreateUserIdentityKey,
   logFirestoreCall,
@@ -80,6 +81,7 @@ import {
   updateUserPrivateSettings,
   type PersistentIdentityKey,
   type FirestoreConversationPreference,
+  type EncryptedAttachmentDownloadSink,
   type UserDirectoryCursor,
   type UserDirectoryPage,
 } from '../services/handrawinaFirestore';
@@ -210,6 +212,14 @@ export interface FirebaseHandrawinaState {
     attachment: EncryptedMediaAttachment;
     onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
   }) => Promise<Blob>;
+  downloadAttachmentToSink: (params: {
+    conversationId: string;
+    messageId: string;
+    senderUid: string;
+    attachment: EncryptedMediaAttachment;
+    onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
+    sink: EncryptedAttachmentDownloadSink;
+  }) => Promise<void>;
   setConversationMuted: (conversationId: string, muted: boolean) => Promise<void>;
   setUserBlocked: (blockedUid: string, blocked: boolean) => Promise<void>;
   setConversationPreference: (
@@ -1100,6 +1110,18 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     []
   );
 
+  const downloadAttachmentToSink = useCallback(
+    (params: {
+      conversationId: string;
+      messageId: string;
+      senderUid: string;
+      attachment: EncryptedMediaAttachment;
+      onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
+      sink: EncryptedAttachmentDownloadSink;
+    }) => downloadFirestoreEncryptedAttachmentToSink(params),
+    []
+  );
+
   const setConversationMuted = useCallback(
     async (conversationId: string, muted: boolean) => {
       if (!firebaseUser) throw new Error('Masuk akun sebelum mengubah notifikasi obrolan.');
@@ -1409,6 +1431,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     redeemQrCode,
     sendMessage,
     downloadAttachment,
+    downloadAttachmentToSink,
     setConversationMuted,
     setUserBlocked,
     setConversationPreference,

@@ -1785,13 +1785,42 @@ export async function sendFirestoreEncryptedMessage(params: {
   return messageId;
 }
 
-export async function downloadFirestoreEncryptedAttachment(params: {
+export interface EncryptedAttachmentDownloadSink {
+  write(chunk: Uint8Array): Promise<void>;
+  close(): Promise<void>;
+  abort(reason?: unknown): Promise<void>;
+}
+
+type EncryptedAttachmentDownloadParams = {
   conversationId: string;
   messageId: string;
   senderUid: string;
   attachment: EncryptedMediaAttachment;
   onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
-}): Promise<Blob> {
+};
+
+export async function downloadFirestoreEncryptedAttachment(
+  params: EncryptedAttachmentDownloadParams
+): Promise<Blob> {
+  const blob = await downloadFirestoreEncryptedAttachmentCore(params);
+  if (!blob) throw new Error('Lampiran tidak menghasilkan data untuk disimpan.');
+  return blob;
+}
+
+export async function downloadFirestoreEncryptedAttachmentToSink(
+  params: EncryptedAttachmentDownloadParams & { sink: EncryptedAttachmentDownloadSink }
+): Promise<void> {
+  try {
+    await downloadFirestoreEncryptedAttachmentCore(params);
+  } catch (error) {
+    await params.sink.abort(error).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function downloadFirestoreEncryptedAttachmentCore(
+  params: EncryptedAttachmentDownloadParams & { sink?: EncryptedAttachmentDownloadSink }
+): Promise<Blob | null> {
   const convId = sanitizeFirestoreId(params.conversationId, 'conv');
   const messageId = sanitizeFirestoreId(params.messageId, 'message');
   if (!isEncryptedMediaAttachment(params.attachment)) {
@@ -1846,7 +1875,8 @@ export async function downloadFirestoreEncryptedAttachment(params: {
         if (plaintext.byteLength !== expectedPlaintextSize) {
           throw new Error('Ukuran bagian hasil dekripsi tidak cocok.');
         }
-        blobParts.push(toBlobArrayBuffer(plaintext));
+        if (params.sink) await params.sink.write(plaintext);
+        else blobParts.push(toBlobArrayBuffer(plaintext));
         plaintextSize += plaintext.byteLength;
         nextChunkIndex += 1;
         params.onProgress?.({
@@ -1912,7 +1942,8 @@ export async function downloadFirestoreEncryptedAttachment(params: {
     if (plaintext.byteLength !== params.attachment.sizeBytes) {
       throw new Error('Ukuran hasil dekripsi lampiran tidak cocok.');
     }
-    blobParts.push(toBlobArrayBuffer(plaintext));
+    if (params.sink) await params.sink.write(plaintext);
+    else blobParts.push(toBlobArrayBuffer(plaintext));
     plaintextSize = plaintext.byteLength;
     params.onProgress?.({
       downloadedBytes: plaintextSize,
@@ -1937,6 +1968,10 @@ export async function downloadFirestoreEncryptedAttachment(params: {
   const contentType = supportedContentTypes.includes(params.attachment.contentType.toLowerCase())
     ? params.attachment.contentType.toLowerCase()
     : 'application/octet-stream';
+  if (params.sink) {
+    await params.sink.close();
+    return null;
+  }
   return new Blob(blobParts, { type: contentType });
 }
 

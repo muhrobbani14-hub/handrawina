@@ -63,6 +63,7 @@ import type {
   UserDirectoryCursor,
   UserDirectoryPage,
   FirestoreConversationPreference,
+  EncryptedAttachmentDownloadSink,
 } from '../../services/handrawinaFirestore';
 import { computeSafetyNumber } from '../../crypto/e2eeEngine';
 
@@ -83,6 +84,7 @@ const MAX_HIDDEN_MESSAGES_PER_CONVERSATION = 2000;
 const MAX_PINNED_MESSAGES_PER_CONVERSATION = 3;
 const MAX_CHAT_ATTACHMENT_FILES_PER_BATCH = 10;
 const MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES = MAX_CHAT_ATTACHMENT_SIZE_BYTES + 16;
+const STREAM_TO_FILE_DOWNLOAD_THRESHOLD_BYTES = 32 * 1024 * 1024;
 const VOICE_RECORDING_BITRATE = 32_000;
 const PREVIEWABLE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 const PREVIEWABLE_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm'];
@@ -96,6 +98,15 @@ type FailedAttachmentRetry = {
   conversationId: string;
   replyTo?: NonNullable<ChatMessage['replyTo']>;
 };
+
+type SaveFileWritable = EncryptedAttachmentDownloadSink;
+type BrowserWritableFile = {
+  write(chunk: Uint8Array): Promise<void>;
+  close(): Promise<void>;
+  abort(reason?: unknown): Promise<void>;
+};
+type SaveFileHandle = { createWritable: () => Promise<BrowserWritableFile> };
+type SaveFilePicker = (options: { suggestedName: string }) => Promise<SaveFileHandle>;
 
 interface ChatWorkspaceProps {
   account: AccountProfile;
@@ -128,6 +139,14 @@ interface ChatWorkspaceProps {
     attachment: EncryptedMediaAttachment;
     onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
   }) => Promise<Blob>;
+  onDownloadAttachmentToSink?: (params: {
+    conversationId: string;
+    messageId: string;
+    senderUid: string;
+    attachment: EncryptedMediaAttachment;
+    onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
+    sink: EncryptedAttachmentDownloadSink;
+  }) => Promise<void>;
   onDeleteMessageForEveryone?: (message: ChatMessage) => Promise<void>;
   onEditMessage?: (message: ChatMessage, plaintext: string) => Promise<void>;
   onCreateConversation: (params: {
@@ -357,6 +376,7 @@ export function ChatWorkspace({
   onMarkConversationRead,
   onSendMessage,
   onDownloadAttachment,
+  onDownloadAttachmentToSink,
   onDeleteMessageForEveryone,
   onEditMessage,
   onCreateConversation,
@@ -1698,19 +1718,57 @@ export function ChatWorkspace({
       return;
     }
     setAttachmentError(null);
+    let fileSink: SaveFileWritable | null = null;
+    const pickerWindow = window as Window & { showSaveFilePicker?: SaveFilePicker };
+    if (
+      onDownloadAttachmentToSink &&
+      message.mediaAttachment.chunkedEncryptionVersion === 1 &&
+      message.mediaAttachment.sizeBytes >= STREAM_TO_FILE_DOWNLOAD_THRESHOLD_BYTES &&
+      pickerWindow.showSaveFilePicker
+    ) {
+      try {
+        const fileHandle = await pickerWindow.showSaveFilePicker({
+          suggestedName: message.mediaAttachment.fileName,
+        });
+        const writableFile = await fileHandle.createWritable();
+        fileSink = {
+          write: (chunk) => writableFile.write(chunk),
+          close: () => writableFile.close(),
+          abort: (reason) => writableFile.abort(reason),
+        };
+      } catch (error) {
+        if (error && typeof error === 'object' && 'name' in error && error.name === 'AbortError') {
+          return;
+        }
+        setAttachmentError(error instanceof Error ? error.message : 'Tidak dapat menyiapkan berkas untuk diunduh.');
+        return;
+      }
+    }
     setDownloadingAttachmentId(message.id);
     setDownloadProgressPercent(0);
     try {
+      const onProgress = ({ downloadedBytes, totalBytes }: { downloadedBytes: number; totalBytes: number }) => {
+        setDownloadProgressPercent(
+          totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 100
+        );
+      };
+      if (fileSink && onDownloadAttachmentToSink) {
+        await onDownloadAttachmentToSink({
+          conversationId: activeConv.id,
+          messageId: message.id,
+          senderUid: message.senderId,
+          attachment: message.mediaAttachment,
+          sink: fileSink,
+          onProgress,
+        });
+        return;
+      }
       const blob = await onDownloadAttachment({
         conversationId: activeConv.id,
         messageId: message.id,
         senderUid: message.senderId,
         attachment: message.mediaAttachment,
-        onProgress: ({ downloadedBytes, totalBytes }) => {
-          setDownloadProgressPercent(
-            totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 100
-          );
-        },
+        onProgress,
       });
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');

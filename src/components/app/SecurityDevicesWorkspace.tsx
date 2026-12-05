@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, KeyRound, Laptop, Plus, QrCode, Smartphone, Trash2, Upload } from 'lucide-react';
 import type { PairedDevice } from '../../types/handrawina';
 import type { JoinBarcodeMode } from './JoinBarcodeModal';
@@ -27,27 +27,35 @@ export function SecurityDevicesWorkspace({
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupError, setBackupError] = useState<string | null>(null);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
+  const [backupDownloadUrl, setBackupDownloadUrl] = useState<string | null>(null);
+  const [backupFileName, setBackupFileName] = useState('');
   const [restoreFileText, setRestoreFileText] = useState('');
   const [restoreFileName, setRestoreFileName] = useState('');
   const [restoreRecoveryKey, setRestoreRecoveryKey] = useState('');
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(
+    () => () => {
+      if (backupDownloadUrl) URL.revokeObjectURL(backupDownloadUrl);
+    },
+    [backupDownloadUrl]
+  );
 
   const handleCreateIdentityBackup = async () => {
     setBackupBusy(true);
     setBackupError(null);
     setBackupMessage(null);
     setBackupRecoveryKey('');
+    setBackupDownloadUrl(null);
+    setBackupFileName('');
     try {
       const backup = await onCreateIdentityBackup();
       const blob = new Blob([backup.fileText], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `handrawina-e2ee-key-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setBackupDownloadUrl(url);
+      setBackupFileName(`handrawina-e2ee-key-backup-${new Date().toISOString().slice(0, 10)}.json`);
       setBackupRecoveryKey(backup.recoveryKey);
-      setBackupMessage('File cadangan terenkripsi sudah diunduh. Simpan file dan kode pemulihan secara terpisah.');
+      setBackupMessage('File cadangan terenkripsi siap diunduh. Simpan file dan kode pemulihan secara terpisah.');
     } catch (error) {
       setBackupError(error instanceof Error ? error.message : 'Gagal membuat file cadangan kunci E2EE.');
     } finally {
@@ -73,6 +81,8 @@ export function SecurityDevicesWorkspace({
       setRestoreFileName('');
       setRestoreRecoveryKey('');
       setBackupRecoveryKey('');
+      setBackupDownloadUrl(null);
+      setBackupFileName('');
       if (backupFileInputRef.current) backupFileInputRef.current.value = '';
       setBackupMessage('Kunci E2EE berhasil dipulihkan untuk akun ini. Muat ulang halaman jika obrolan belum terbuka.');
     } catch (error) {
@@ -261,6 +271,16 @@ export function SecurityDevicesWorkspace({
                 <Download className="w-3.5 h-3.5" aria-hidden="true" />
                 {backupBusy ? 'Menyiapkan cadangan...' : 'Unduh Cadangan Kunci'}
               </button>
+              {backupDownloadUrl && (
+                <a
+                  href={backupDownloadUrl}
+                  download={backupFileName}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/40 px-3 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-400/10"
+                >
+                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                  Unduh file cadangan
+                </a>
+              )}
               {backupRecoveryKey && (
                 <div className="rounded-md border border-amber-300/25 bg-stone-950/70 p-3 space-y-2">
                   <label htmlFor="identity-backup-recovery-key" className="block text-xs font-semibold text-amber-100">
@@ -272,6 +292,7 @@ export function SecurityDevicesWorkspace({
                       type="text"
                       readOnly
                       value={backupRecoveryKey}
+                      onFocus={(event) => event.currentTarget.select()}
                       className="min-w-[260px] flex-1 rounded border border-stone-700 bg-black/50 px-2 py-2 font-mono text-xs text-amber-100"
                     />
                     <button

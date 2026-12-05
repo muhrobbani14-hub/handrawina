@@ -1250,7 +1250,7 @@ export async function sendFirestoreEncryptedMessage(params: {
     encryptedFileChunks = [];
     for (let offset = 0; offset < encryptedFile.ciphertext.length; offset += ATTACHMENT_CHUNK_SIZE_BYTES) {
       encryptedFileChunks.push(
-        encryptedFile.ciphertext.slice(offset, offset + ATTACHMENT_CHUNK_SIZE_BYTES)
+        encryptedFile.ciphertext.subarray(offset, offset + ATTACHMENT_CHUNK_SIZE_BYTES)
       );
     }
     if (

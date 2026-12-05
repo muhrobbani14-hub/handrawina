@@ -30,11 +30,13 @@ export function bytesToBase64(bytes: Uint8Array): string {
   if (typeof Buffer !== 'undefined') {
     return Buffer.from(bytes).toString('base64');
   }
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
+  const binaryParts: string[] = [];
+  const conversionChunkSize = 32 * 1024;
+  for (let offset = 0; offset < bytes.length; offset += conversionChunkSize) {
+    const chunk = bytes.subarray(offset, Math.min(offset + conversionChunkSize, bytes.length));
+    binaryParts.push(String.fromCharCode(...chunk));
   }
-  return btoa(binary);
+  return btoa(binaryParts.join(''));
 }
 
 export function base64ToBytes(base64: string): Uint8Array {

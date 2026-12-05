@@ -1814,24 +1814,18 @@ service cloud.firestore {
               ])
             )
           );
-        // Keep attachment finalization independent from unrelated message-update
-        // validations. The sender may only change upload state and updatedAt.
+        // Finalize an attachment with a sender-only, state-only transition.
+        // This avoids coupling the upload completion write to conversation reads.
         allow update: if isVerifiedUser()
-          && isValidId(convId)
-          && isValidId(messageId)
-          && exists(/databases/$(database)/documents/conversations/$(convId))
-          && existing().id == messageId
-          && existing().conversationId == convId
           && existing().senderId == request.auth.uid
+          && request.auth.uid in existing().participantIds
           && existing().kind in ['media', 'voice']
           && existing().attachmentUploadState == 'uploading'
           && incoming().attachmentUploadState in ['ready', 'failed']
           && incoming().updatedAt is timestamp
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'attachmentUploadState', 'updatedAt'
-          ])
-          && request.auth.uid in existing().participantIds
-          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+          ]);
         allow delete: if isVerifiedUser()
           && isValidId(convId)
           && isValidId(messageId)

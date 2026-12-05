@@ -308,6 +308,7 @@ export function LiveKitGroupCallPanel({
   const [mode, setMode] = useState<GroupCallMode>('video');
   const [incomingCalls, setIncomingCalls] = useState<GroupCallRecord[]>([]);
   const [activeGroupCall, setActiveGroupCall] = useState<ActiveGroupCall | null>(null);
+  const [showOneToOneUpgradeSetup, setShowOneToOneUpgradeSetup] = useState(false);
   const [showAddParticipants, setShowAddParticipants] = useState(false);
   const [addParticipantUids, setAddParticipantUids] = useState<string[]>([]);
   const [addingParticipant, setAddingParticipant] = useState(false);
@@ -365,7 +366,12 @@ export function LiveKitGroupCallPanel({
     (contact) => !activeInviteUids.includes(contact.contactUid)
   );
   const shouldShowSetup =
-    showIdleControls || oneToOneCallActive || Boolean(oneToOneCall) || Boolean(groupCallSetup);
+    showIdleControls || Boolean(groupCallSetup) || showOneToOneUpgradeSetup;
+
+  useEffect(() => {
+    setShowOneToOneUpgradeSetup(false);
+    setSelectedUids([]);
+  }, [oneToOneCall?.roomCode]);
 
   useEffect(() => {
     if (!groupCallSetup || oneToOneCall) return;
@@ -1179,7 +1185,14 @@ export function LiveKitGroupCallPanel({
     (participant) => participant.id !== localParticipantId
   );
 
-  if (!shouldShowSetup && !activeGroupCall && incomingCalls.length === 0 && !error) return null;
+  if (
+    !shouldShowSetup &&
+    !activeGroupCall &&
+    incomingCalls.length === 0 &&
+    !error &&
+    !oneToOneCall &&
+    !oneToOneCallActive
+  ) return null;
 
   return (
     <section
@@ -1189,7 +1202,9 @@ export function LiveKitGroupCallPanel({
     >
       <div className="px-5 py-4 border-b border-amber-200/15">
         <h2 className="text-sm font-semibold text-amber-50">
-          {groupCallSetup?.conversationName
+          {oneToOneCall
+            ? 'Peserta panggilan'
+            : groupCallSetup?.conversationName
             ? `Panggilan Grup · ${groupCallSetup.conversationName}`
             : 'Panggilan Grup · LiveKit E2EE'}
         </h2>
@@ -1457,9 +1472,34 @@ export function LiveKitGroupCallPanel({
                 </button>
               </div>
             </div>
+          ) : oneToOneCall && !showOneToOneUpgradeSetup ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200/20 bg-amber-950/20 px-3 py-3">
+              <div>
+                <h3 className="text-sm font-semibold text-stone-100">Panggilan 1:1 sedang berjalan</h3>
+                <p className="mt-1 text-xs text-stone-400">
+                  Kamu bisa mengundang kontak sambil tetap melanjutkan panggilan ini.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedUids([]);
+                  setShowOneToOneUpgradeSetup(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-md bg-amber-400 px-3 py-2 text-xs font-semibold text-stone-950 hover:bg-amber-300"
+              >
+                <UserPlus className="h-4 w-4" aria-hidden="true" />
+                Tambahkan peserta
+              </button>
+            </div>
+          ) : oneToOneCallActive && !oneToOneCall ? (
+            <p className="rounded-md border border-amber-200/20 bg-amber-950/20 px-3 py-3 text-xs text-amber-100">
+              Tunggu sampai panggilan 1:1 tersambung sebelum menambahkan peserta.
+            </p>
           ) : shouldShowSetup ? (
             <div className="space-y-4">
-              <div>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
                 <h3 className="text-sm font-semibold text-stone-100">
                   {oneToOneCall ? 'Tambahkan kontak ke panggilan ini' : 'Buat panggilan grup'}
                 </h3>
@@ -1470,6 +1510,19 @@ export function LiveKitGroupCallPanel({
                       ? 'Anggota grup yang tersimpan sebagai kontak sudah dipilih. Kamu bisa menambah atau menghapus peserta sebelum mengundang.'
                       : 'Pilih kontak tersimpan untuk diundang. Maksimal tujuh undangan selain Anda.'}
                 </p>
+                </div>
+                {oneToOneCall && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowOneToOneUpgradeSetup(false);
+                      setSelectedUids([]);
+                    }}
+                    className="rounded-md border border-stone-700 px-3 py-1.5 text-xs text-stone-200 hover:bg-stone-800"
+                  >
+                    Batal
+                  </button>
+                )}
               </div>
 
               {oneToOneCall ? (

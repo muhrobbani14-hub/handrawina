@@ -81,6 +81,7 @@ export interface ChatMessage {
   deletedForEveryone?: boolean;
   edited?: boolean;
   status: MessageStatus;
+  deliveredByUids?: string[];
   readByUids?: string[];
   attachmentUploadState?: 'uploading' | 'ready';
 }

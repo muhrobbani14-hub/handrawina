@@ -433,6 +433,27 @@ service cloud.firestore {
       return 'readByUids' in data ? data.readByUids : [];
     }
 
+    function messageDeliveredByUids(data) {
+      return 'deliveredByUids' in data ? data.deliveredByUids : [];
+    }
+
+    function isGroupMessageDeliveredReceiptUpdate(convId, existingData, incomingData) {
+      let conversation = get(/databases/$(database)/documents/conversations/$(convId)).data;
+      let previousRecipients = messageDeliveredByUids(existingData);
+      let incomingRecipients = messageDeliveredByUids(incomingData);
+      return conversation.kind == 'group'
+        && existingData.senderId != request.auth.uid
+        && incomingData.status == existingData.status
+        && isBoundedStringList(incomingRecipients, 1, 49)
+        && incomingRecipients.size() == previousRecipients.size() + 1
+        && incomingRecipients.hasAll(previousRecipients)
+        && incomingRecipients.hasOnly(existingData.participantIds)
+        && !(existingData.senderId in incomingRecipients)
+        && request.auth.uid in incomingRecipients
+        && !(request.auth.uid in previousRecipients)
+        && incomingData.diff(existingData).affectedKeys().hasOnly(['deliveredByUids', 'updatedAt']);
+    }
+
     function isGroupMessageReadReceiptUpdate(convId, existingData, incomingData) {
       let conversation = get(/databases/$(database)/documents/conversations/$(convId)).data;
       let previousReaders = messageReadByUids(existingData);
@@ -466,7 +487,7 @@ service cloud.firestore {
           'ratchetStep', 'encryptionMode', 'voiceDurationSec', 'mediaLabel',
           'mediaSizeKb', 'status', 'timestampLabel', 'clientTimestampMs', 'deletedForEveryone', 'edited', 'editedAt',
           'createdAt', 'updatedAt', 'expiresAt', 'encryptionVersion', 'keyEnvelopes',
-          'readByUids', 'attachmentUploadState'
+          'deliveredByUids', 'readByUids', 'attachmentUploadState'
         ])
         && isValidId(data.id)
         && isValidId(data.conversationId)
@@ -492,6 +513,11 @@ service cloud.firestore {
         && (!('edited' in data) || data.edited is bool)
         && (!('editedAt' in data) || data.editedAt is timestamp)
         && (!('expiresAt' in data) || data.expiresAt is timestamp)
+        && (!('deliveredByUids' in data) || (
+          isBoundedStringList(data.deliveredByUids, 0, 49)
+          && data.deliveredByUids.hasOnly(data.participantIds)
+          && !(data.senderId in data.deliveredByUids)
+        ))
         && (!('readByUids' in data) || (
           isBoundedStringList(data.readByUids, 0, 49)
           && data.readByUids.hasOnly(data.participantIds)
@@ -1632,11 +1658,14 @@ service cloud.firestore {
           && (
             (
               get(/databases/$(database)/documents/conversations/$(convId)).data.kind != 'group'
-              && existing().status != 'read'
               && existing().senderId != request.auth.uid
-              && incoming().status in ['delivered', 'read']
+              && (
+                (existing().status == 'sent' && incoming().status == 'delivered')
+                || (existing().status in ['sent', 'delivered'] && incoming().status == 'read')
+              )
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
             )
+            || isGroupMessageDeliveredReceiptUpdate(convId, existing(), incoming())
             || isGroupMessageReadReceiptUpdate(convId, existing(), incoming())
             || (
               existing().senderId == request.auth.uid

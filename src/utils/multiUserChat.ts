@@ -227,6 +227,7 @@ export interface FirestoreMessageRecord {
   mediaLabel: string;
   mediaSizeKb: number;
   status: 'sent' | 'delivered' | 'read';
+  deliveredByUids?: string[];
   readByUids?: string[];
   attachmentUploadState?: 'uploading' | 'ready';
   timestampLabel: string;
@@ -282,6 +283,7 @@ export function mapMessageRecordToUi(
     ...(rec.deletedForEveryone ? { deletedForEveryone: true } : {}),
     ...(rec.edited ? { edited: true } : {}),
     status: rec.status,
+    ...(rec.deliveredByUids ? { deliveredByUids: rec.deliveredByUids } : {}),
     ...(rec.readByUids ? { readByUids: rec.readByUids } : {}),
     ...(rec.attachmentUploadState ? { attachmentUploadState: rec.attachmentUploadState } : {}),
   };

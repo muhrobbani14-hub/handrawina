@@ -1649,7 +1649,10 @@ export async function sendFirestoreEncryptedMessage(params: {
     mediaSizeKb: 0,
     status: pendingUploadData?.status ?? 'sent',
     ...(params.conversation.kind === 'group'
-      ? { readByUids: pendingUploadData?.readByUids ?? [] }
+      ? {
+          deliveredByUids: pendingUploadData?.deliveredByUids ?? [],
+          readByUids: pendingUploadData?.readByUids ?? [],
+        }
       : {}),
     timestampLabel: typeof pendingUploadData?.timestampLabel === 'string'
       ? pendingUploadData.timestampLabel
@@ -2008,6 +2011,40 @@ export async function decryptMessageRecord(
   return mapMessageRecordToUi(rec, rec.plaintext, 'legacy');
 }
 
+export async function markFirestoreMessagesDelivered(
+  convId: string,
+  messages: ChatMessage[],
+  currentUid: string,
+  isGroupConversation = false
+): Promise<void> {
+  const incoming = messages.filter(
+    (message) =>
+      message.senderId !== currentUid &&
+      message.senderId !== 'system' &&
+      (isGroupConversation
+        ? !message.deliveredByUids?.includes(currentUid)
+        : message.status === 'sent')
+  );
+  if (incoming.length === 0) return;
+
+  for (let offset = 0; offset < incoming.length; offset += 25) {
+    const batch = writeBatch(db);
+    for (const message of incoming.slice(offset, offset + 25)) {
+      batch.update(doc(db, 'conversations', convId, 'messages', message.id), {
+        ...(isGroupConversation
+          ? { deliveredByUids: arrayUnion(currentUid) }
+          : { status: 'delivered' }),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `conversations/${convId}/messages`);
+    }
+  }
+}
+
 export async function markFirestoreMessagesRead(
   convId: string,
   messages: ChatMessage[],
@@ -2227,11 +2264,18 @@ export function subscribeConversationMessages(
             mediaLabel: String(data.mediaLabel ?? ''),
             mediaSizeKb: Number(data.mediaSizeKb ?? 0),
             status: (data.status as 'sent' | 'delivered' | 'read') ?? 'sent',
+            ...(Array.isArray(data.deliveredByUids)
+              ? {
+                  deliveredByUids: Array.from(new Set(data.deliveredByUids.filter(
+                    (uid): uid is string => typeof uid === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(uid)
+                  ))).slice(0, 49),
+                }
+              : {}),
             ...(Array.isArray(data.readByUids)
               ? {
                   readByUids: Array.from(new Set(data.readByUids.filter(
                     (uid): uid is string => typeof uid === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(uid)
-                  ))).slice(0, 10),
+                  ))).slice(0, 49),
                 }
               : {}),
             ...(data.attachmentUploadState === 'uploading' || data.attachmentUploadState === 'ready'

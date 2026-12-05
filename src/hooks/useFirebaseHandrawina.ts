@@ -49,6 +49,7 @@ import {
   loadOrCreateUserIdentityKey,
   logFirestoreCall,
   lookupPhoneDirectory,
+  markFirestoreMessagesDelivered,
   markFirestoreMessagesRead,
   markFirestoreStatusViewed,
   mintFirestoreQrToken,
@@ -510,14 +511,12 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
           ...prev,
           [activeCloudConv.id]: msgs,
         }));
-        if (settings.readReceiptsEnabled) {
-          void markFirestoreMessagesRead(
-            activeCloudConv.id,
-            msgs,
-            firebaseUser.uid,
-            activeCloudConv.kind === 'group'
-          ).catch(() => {});
-        }
+        void markFirestoreMessagesDelivered(
+          activeCloudConv.id,
+          msgs,
+          firebaseUser.uid,
+          activeCloudConv.kind === 'group'
+        ).catch(() => {});
       }
     );
     return () => unsub();
@@ -528,7 +527,6 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     activeCloudConv?.senderKeyEpoch,
     activeCloudConv?.userAPublicKeyX,
     activeCloudConv?.userBPublicKeyX,
-    settings.readReceiptsEnabled,
   ]);
 
   const loadMessagesForSearch = useCallback(async () => {

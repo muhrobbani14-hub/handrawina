@@ -261,7 +261,7 @@ export default function App() {
       );
       if (targetConversation) {
         setActiveConvId(targetConversation.id);
-        cloud.markConversationRead(targetConversation.id);
+        setActiveTab('chats');
         const preference = cloud.conversationPreferences[targetConversation.id];
         if (preference?.markedUnread) {
           void cloud.setConversationPreference(targetConversation.id, {
@@ -279,7 +279,6 @@ export default function App() {
     isCloudMultiUser,
     cloud.conversations,
     cloud.conversationPreferences,
-    cloud.markConversationRead,
     cloud.setConversationPreference,
     activeConvId,
   ]);
@@ -316,13 +315,12 @@ export default function App() {
   const handleSelectConversation = useCallback(
     (id: string) => {
       setActiveConvId(id);
-      cloud.markConversationRead(id);
       const preference = cloud.conversationPreferences[id];
       if (preference?.markedUnread) {
         void cloud.setConversationPreference(id, { ...preference, markedUnread: false });
       }
     },
-    [cloud.conversationPreferences, cloud.markConversationRead, cloud.setConversationPreference]
+    [cloud.conversationPreferences, cloud.setConversationPreference]
   );
 
   const handleSendMessage = useCallback(
@@ -1299,6 +1297,7 @@ export default function App() {
             messagesByConv={effectiveSnapshot.messages}
             activeConvId={activeConvId}
             onSelectConversation={handleSelectConversation}
+            onMarkConversationRead={cloud.markConversationRead}
             onSendMessage={handleSendMessage}
             onDownloadAttachment={cloud.downloadAttachment}
             onDeleteMessageForEveryone={

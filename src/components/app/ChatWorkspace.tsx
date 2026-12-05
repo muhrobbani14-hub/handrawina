@@ -100,6 +100,7 @@ interface ChatWorkspaceProps {
   messagesByConv: Record<string, ChatMessage[]>;
   activeConvId: string;
   onSelectConversation: (id: string) => void;
+  onMarkConversationRead: (id: string) => void;
   onSendMessage: (params: {
     conversationId: string;
     plaintext: string;
@@ -312,6 +313,7 @@ export function ChatWorkspace({
   messagesByConv,
   activeConvId,
   onSelectConversation,
+  onMarkConversationRead,
   onSendMessage,
   onDownloadAttachment,
   onDeleteMessageForEveryone,
@@ -387,6 +389,12 @@ export function ChatWorkspace({
     setDraftText(value);
   };
   const [sending, setSending] = useState(false);
+  const [documentIsVisible, setDocumentIsVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState === 'visible'
+  );
+  const [isMobileViewport, setIsMobileViewport] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+  );
   const [sendingAttachment, setSendingAttachment] = useState<{
     name: string;
     sizeBytes: number;
@@ -998,6 +1006,32 @@ export function ChatWorkspace({
         .reverse(),
     [sharedAttachments, sharedMediaFilter]
   );
+  useEffect(() => {
+    const updateDocumentVisibility = () => {
+      setDocumentIsVisible(document.visibilityState === 'visible');
+    };
+    const mobileQuery = window.matchMedia('(max-width: 767px)');
+    const updateViewportSize = () => setIsMobileViewport(mobileQuery.matches);
+    document.addEventListener('visibilitychange', updateDocumentVisibility);
+    mobileQuery.addEventListener('change', updateViewportSize);
+    updateDocumentVisibility();
+    updateViewportSize();
+    return () => {
+      document.removeEventListener('visibilitychange', updateDocumentVisibility);
+      mobileQuery.removeEventListener('change', updateViewportSize);
+    };
+  }, []);
+  useEffect(() => {
+    if (!activeConv || !documentIsVisible || (isMobileViewport && !mobileShowThread)) return;
+    onMarkConversationRead(activeConv.id);
+  }, [
+    activeConv?.id,
+    activeMessages,
+    documentIsVisible,
+    isMobileViewport,
+    mobileShowThread,
+    onMarkConversationRead,
+  ]);
   useLayoutEffect(() => {
     const previousConversationId = draftConversationIdRef.current;
     if (previousConversationId && previousConversationId !== activeConvId) {
@@ -2510,9 +2544,14 @@ export function ChatWorkspace({
                 const isGroupMessage = activeConv.kind === 'group';
                 const groupRecipientCount = Math.max(0, activeConv.participantCount - 1);
                 const groupReadCount = msg.readByUids?.length ?? 0;
+                const groupDeliveredCount = new Set([
+                  ...(msg.deliveredByUids ?? []),
+                  ...(msg.readByUids ?? []),
+                ]).size;
                 const groupReadComplete = msg.readByUids
                   ? groupReadCount >= groupRecipientCount
                   : msg.status === 'read';
+                const groupDeliveredComplete = groupDeliveredCount >= groupRecipientCount;
                 const canDeleteForEveryone = Boolean(
                   onDeleteMessageForEveryone &&
                     isSelf &&
@@ -2841,23 +2880,23 @@ export function ChatWorkspace({
                           {isSelf && (
                             <span
                               aria-label={isGroupMessage
-                                ? `Dibaca ${groupReadCount} dari ${groupRecipientCount} anggota`
+                                ? `Diterima ${groupDeliveredCount} dari ${groupRecipientCount} anggota, dibaca ${groupReadCount} dari ${groupRecipientCount}`
                                 : `Status pesan: ${msg.status}`}
                               title={isGroupMessage
-                                ? `Dibaca ${groupReadCount} dari ${groupRecipientCount} anggota`
+                                ? `Diterima ${groupDeliveredCount} dari ${groupRecipientCount} anggota · dibaca ${groupReadCount} dari ${groupRecipientCount}`
                                 : undefined}
                               className="inline-flex items-center gap-0.5"
                             >
                               {(isGroupMessage ? groupReadComplete : msg.status === 'read') ? (
                                 <CheckCheck className="w-3.5 h-3.5 text-[#FDBA74]" />
-                              ) : (isGroupMessage ? groupReadCount > 0 : msg.status === 'delivered') ? (
+                              ) : (isGroupMessage ? groupDeliveredComplete : msg.status === 'delivered') ? (
                                 <CheckCheck className="w-3.5 h-3.5 opacity-80" />
                               ) : (
                                 <Check className="w-3.5 h-3.5 opacity-80" />
                               )}
-                              {isGroupMessage && msg.readByUids && (
+                              {isGroupMessage && msg.deliveredByUids && (
                                 <span className="text-[9px] text-stone-300">
-                                  {groupReadCount}/{groupRecipientCount}
+                                  {groupDeliveredCount}/{groupRecipientCount}
                                 </span>
                               )}
                             </span>

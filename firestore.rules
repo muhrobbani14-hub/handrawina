@@ -1491,7 +1491,16 @@ service cloud.firestore {
         && request.auth.uid in existing().participantIds
         && incoming().id == existing().id
         && incoming().kind == existing().kind
-        && incoming().creatorUid == existing().creatorUid
+        && (
+          incoming().creatorUid == existing().creatorUid
+          || (
+            existing().kind == 'group'
+            && existing().creatorUid == request.auth.uid
+            && incoming().creatorUid != existing().creatorUid
+            && incoming().creatorUid in existing().participantIds
+            && incoming().diff(existing()).affectedKeys().hasOnly(['creatorUid', 'updatedAt'])
+          )
+        )
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
@@ -1551,6 +1560,15 @@ service cloud.firestore {
             && existing().creatorUid == request.auth.uid
             && request.auth.uid in existing().participantIds
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'initials', 'updatedAt'])
+          )
+          ||
+          // Action 7: Group creator transfers ownership to a current member
+          (
+            existing().kind == 'group'
+            && existing().creatorUid == request.auth.uid
+            && incoming().creatorUid != request.auth.uid
+            && incoming().creatorUid in existing().participantIds
+            && incoming().diff(existing()).affectedKeys().hasOnly(['creatorUid', 'updatedAt'])
           )
         );
       allow delete: if false;

@@ -1405,6 +1405,39 @@ export async function updateFirestoreGroupName(params: {
   }
 }
 
+export async function transferFirestoreGroupOwnership(params: {
+  actorUid: string;
+  conversationId: string;
+  newOwnerUid: string;
+}): Promise<void> {
+  const actorUid = sanitizeFirestoreId(params.actorUid, 'user');
+  const newOwnerUid = sanitizeFirestoreId(params.newOwnerUid, 'user');
+  const conversationId = sanitizeFirestoreId(params.conversationId, 'conv');
+  if (!newOwnerUid || newOwnerUid === actorUid) {
+    throw new Error('Pilih anggota lain sebagai pengelola baru.');
+  }
+
+  const conversationRef = doc(db, 'conversations', conversationId);
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(conversationRef);
+    if (!snapshot.exists()) throw new Error('Grup sudah tidak tersedia.');
+    const conversation = snapshot.data();
+    const participantIds = Array.isArray(conversation.participantIds)
+      ? conversation.participantIds.filter((uid): uid is string => typeof uid === 'string')
+      : [];
+    if (conversation.kind !== 'group' || conversation.creatorUid !== actorUid) {
+      throw new Error('Hanya pengelola grup saat ini yang bisa menyerahkan kepemilikan.');
+    }
+    if (!participantIds.includes(newOwnerUid)) {
+      throw new Error('Pengelola baru harus sudah menjadi anggota grup.');
+    }
+    transaction.update(conversationRef, {
+      creatorUid: newOwnerUid,
+      updatedAt: serverTimestamp(),
+    });
+  });
+}
+
 /**
  * Encrypts the complete message payload for each participant before writing it to Firestore.
  */

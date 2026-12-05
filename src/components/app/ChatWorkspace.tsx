@@ -126,6 +126,7 @@ interface ChatWorkspaceProps {
   }) => Promise<void>;
   onManageGroupMember: (conversationId: string, memberUid: string, action: 'add' | 'remove' | 'leave') => Promise<void>;
   onUpdateGroupName: (conversationId: string, name: string) => Promise<void>;
+  onTransferGroupOwnership: (conversationId: string, newOwnerUid: string) => Promise<void>;
   onTypingChange: (conversationId: string, isTyping: boolean) => void;
   typingByConv: Record<string, string | null>;
   mutedConversationIds: string[];
@@ -312,6 +313,7 @@ export function ChatWorkspace({
   onCreateConversation,
   onManageGroupMember,
   onUpdateGroupName,
+  onTransferGroupOwnership,
   onTypingChange,
   typingByConv,
   mutedConversationIds,
@@ -423,6 +425,8 @@ export function ChatWorkspace({
   const [groupMemberBusyUid, setGroupMemberBusyUid] = useState<string | null>(null);
   const [groupNameDraft, setGroupNameDraft] = useState('');
   const [groupNameBusy, setGroupNameBusy] = useState(false);
+  const [selectedNewOwnerUid, setSelectedNewOwnerUid] = useState('');
+  const [transferOwnerBusy, setTransferOwnerBusy] = useState(false);
   const [groupMemberError, setGroupMemberError] = useState<string | null>(null);
 
   // Inline quick-save banner state for unsaved senders
@@ -2192,6 +2196,7 @@ export function ChatWorkspace({
                       onClick={() => {
                         setGroupMemberError(null);
                         setGroupNameDraft(activeConv.name);
+                        setSelectedNewOwnerUid('');
                         setShowGroupInfo(true);
                       }}
                       aria-label={`Info dan anggota grup ${activeConv.name}`}
@@ -3505,6 +3510,50 @@ export function ChatWorkspace({
                       </button>
                     </div>
                   </form>
+                  <div className="border-t border-white/10 pt-4">
+                    <h3 className="mb-2 text-sm font-semibold">Serahkan pengelolaan grup</h3>
+                    <p className="mb-3 text-xs leading-relaxed text-slate-300">
+                      Anggota yang dipilih akan menjadi pengelola baru. Setelah itu kamu bisa keluar dari grup.
+                    </p>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <select
+                        value={selectedNewOwnerUid}
+                        onChange={(event) => setSelectedNewOwnerUid(event.target.value)}
+                        disabled={transferOwnerBusy}
+                        className="min-h-11 min-w-0 flex-1 rounded-lg border border-white/15 bg-[#071329] px-3 text-sm text-white"
+                        aria-label="Pilih pengelola baru grup"
+                      >
+                        <option value="">Pilih anggota…</option>
+                        {(activeConv.participantIds ?? []).filter((uid) => uid !== account.accountId).map((uid) => {
+                          const contact = contacts.find((item) => item.contactUid === uid);
+                          return (
+                            <option key={uid} value={uid}>
+                              {contact?.contactName || contact?.profileName || `Pengguna ${uid.slice(0, 8)}`}
+                            </option>
+                          );
+                        })}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!selectedNewOwnerUid || transferOwnerBusy}
+                        onClick={() => {
+                          const newOwnerUid = selectedNewOwnerUid;
+                          const newOwner = contacts.find((item) => item.contactUid === newOwnerUid);
+                          const name = newOwner?.contactName || newOwner?.profileName || 'anggota terpilih';
+                          if (!window.confirm(`Serahkan pengelolaan grup kepada ${name}? Kamu tidak lagi menjadi pengelola.`)) return;
+                          setGroupMemberError(null);
+                          setTransferOwnerBusy(true);
+                          void onTransferGroupOwnership(activeConv.id, newOwnerUid)
+                            .then(() => setSelectedNewOwnerUid(''))
+                            .catch((error: unknown) => setGroupMemberError(error instanceof Error ? error.message : 'Pengelolaan grup gagal diserahkan.'))
+                            .finally(() => setTransferOwnerBusy(false));
+                        }}
+                        className="min-h-11 rounded-lg border border-amber-200/25 bg-amber-300/10 px-4 text-sm font-medium text-amber-100 hover:bg-amber-300/15 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {transferOwnerBusy ? 'Menyerahkan…' : 'Jadikan pengelola'}
+                      </button>
+                    </div>
+                  </div>
                   <h3 className="mb-2 text-sm font-semibold">Tambah anggota</h3>
                   <p className="mb-3 text-xs leading-relaxed text-slate-300">
                     Pilih dari kontak tersimpan. Kontak baru hanya menerima pesan setelah mereka ditambahkan; riwayat lama tetap terlindungi E2EE.

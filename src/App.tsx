@@ -1323,6 +1323,7 @@ export default function App() {
             onCreateConversation={handleCreateConversation}
             onManageGroupMember={cloud.manageGroupMember}
             onUpdateGroupName={cloud.updateGroupName}
+            onTransferGroupOwnership={cloud.transferGroupOwnership}
             onTypingChange={handleTypingChange}
             typingByConv={effectiveTypingByConv}
             mutedConversationIds={cloud.mutedConversationIds}

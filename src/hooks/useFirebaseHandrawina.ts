@@ -74,6 +74,7 @@ import {
   updateFirestoreTyping,
   updateFirestoreGroupMember,
   updateFirestoreGroupName,
+  transferFirestoreGroupOwnership,
   updateUserDirectoryVisibility,
   updateUserPrivateSettings,
   type PersistentIdentityKey,
@@ -221,6 +222,7 @@ export interface FirebaseHandrawinaState {
   }) => Promise<string | null>;
   manageGroupMember: (conversationId: string, memberUid: string, action: 'add' | 'remove' | 'leave') => Promise<void>;
   updateGroupName: (conversationId: string, name: string) => Promise<void>;
+  transferGroupOwnership: (conversationId: string, newOwnerUid: string) => Promise<void>;
   setTyping: (conversationId: string, isTyping: boolean) => void;
   markConversationRead: (conversationId: string) => void;
   createStatus: (params: {
@@ -1168,6 +1170,18 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     [firebaseUser]
   );
 
+  const transferGroupOwnership = useCallback(
+    async (conversationId: string, newOwnerUid: string) => {
+      if (!firebaseUser) throw new Error('Masuk akun sebelum menyerahkan pengelolaan grup.');
+      await transferFirestoreGroupOwnership({
+        actorUid: firebaseUser.uid,
+        conversationId,
+        newOwnerUid,
+      });
+    },
+    [firebaseUser]
+  );
+
   const setTyping = useCallback(
     (conversationId: string, isTyping: boolean) => {
       if (!firebaseUser || !settings.typingIndicatorsEnabled) return;
@@ -1399,6 +1413,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     createConversation,
     manageGroupMember,
     updateGroupName,
+    transferGroupOwnership,
     setTyping,
     markConversationRead,
     createStatus,

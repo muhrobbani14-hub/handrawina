@@ -36,6 +36,8 @@ import {
 } from '../utils/phoneAuthAndContacts';
 import {
   searchUserDirectoryPage,
+  createIdentityKeyBackupFile,
+  restoreIdentityKeyFromBackupFile,
   saveUserDirectoryContact,
   bootstrapAuthenticatedUser,
   createFirestoreGroupConversation,
@@ -109,6 +111,8 @@ export interface FirebaseHandrawinaState {
   cloudBootstrapping: boolean;
   identityKey: PersistentIdentityKey | null;
   identityKeyLinked: boolean;
+  createIdentityBackup: () => Promise<{ fileText: string; recoveryKey: string }>;
+  restoreIdentityBackup: (fileText: string, recoveryKey: string) => Promise<void>;
   account: AccountProfile | null;
   settings: AppSettings;
   rawConversations: FirestoreConversationRecord[];
@@ -999,6 +1003,30 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     [firebaseUser, identityKey, displayName, rawConversations]
   );
 
+  const createIdentityBackup = useCallback(async () => {
+    if (!firebaseUser || !identityKey) {
+      throw new Error('Akun dan kunci E2EE belum siap untuk membuat cadangan.');
+    }
+    return createIdentityKeyBackupFile(firebaseUser.uid, identityKey);
+  }, [firebaseUser, identityKey]);
+
+  const restoreIdentityBackup = useCallback(
+    async (fileText: string, recoveryKey: string) => {
+      if (!firebaseUser || !identityKey) {
+        throw new Error('Masuk ke akun Handrawina yang sama sebelum memulihkan kunci.');
+      }
+      const restoredIdentityKey = await restoreIdentityKeyFromBackupFile(
+        firebaseUser.uid,
+        fileText,
+        recoveryKey
+      );
+      const hydrated = await bootstrapAuthenticatedUser(firebaseUser, restoredIdentityKey);
+      setIdentityKey(restoredIdentityKey);
+      setIdentityKeyLinked(hydrated.identityKeyLinked);
+    },
+    [firebaseUser, identityKey]
+  );
+
   const sendMessage = useCallback(
     async (params: {
       conversationId: string;
@@ -1289,6 +1317,8 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     cloudBootstrapping,
     identityKey,
     identityKeyLinked,
+    createIdentityBackup,
+    restoreIdentityBackup,
     account,
     settings,
     rawConversations,

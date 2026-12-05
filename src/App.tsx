@@ -1453,6 +1453,8 @@ export default function App() {
           <SecurityDevicesWorkspace
             devices={effectiveSnapshot.devices}
             onOpenJoinBarcode={handleOpenJoinBarcode}
+            onCreateIdentityBackup={cloud.createIdentityBackup}
+            onRestoreIdentityBackup={cloud.restoreIdentityBackup}
             onPairDevice={async (name, platform) => {
               const token = await cloud.mintQrToken('pair');
               const result = await cloud.redeemQrCode({

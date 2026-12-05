@@ -744,17 +744,16 @@ export async function searchUserDirectoryPage(
   }
 }
 
-async function restoreIdentityKeyFromTransfer(
+interface IdentityKeyBundleBackup {
+  privateJwk?: JsonWebKey;
+  publicJwk?: JsonWebKey;
+  fingerprintHex?: string;
+}
+
+async function restoreIdentityKeyFromBundle(
   uid: string,
-  transfer: { saltBase64: string; ivBase64: string; ciphertextBase64: string },
-  secret: string
+  bundle: IdentityKeyBundleBackup
 ): Promise<PersistentIdentityKey> {
-  const serialized = await decryptCloudBackup(transfer, secret);
-  const bundle = JSON.parse(serialized) as {
-    privateJwk?: JsonWebKey;
-    publicJwk?: JsonWebKey;
-    fingerprintHex?: string;
-  };
   if (
     !bundle.privateJwk ||
     !bundle.publicJwk?.x ||
@@ -804,6 +803,117 @@ async function restoreIdentityKeyFromTransfer(
     })
   );
   return identityKey;
+}
+
+async function restoreIdentityKeyFromTransfer(
+  uid: string,
+  transfer: { saltBase64: string; ivBase64: string; ciphertextBase64: string },
+  secret: string
+): Promise<PersistentIdentityKey> {
+  const serialized = await decryptCloudBackup(transfer, secret);
+  return restoreIdentityKeyFromBundle(uid, JSON.parse(serialized) as IdentityKeyBundleBackup);
+}
+
+export async function createIdentityKeyBackupFile(
+  uid: string,
+  identityKey: PersistentIdentityKey
+): Promise<{ fileText: string; recoveryKey: string }> {
+  const safeUid = sanitizeFirestoreId(uid, 'user');
+  const privateJwk = await globalThis.crypto.subtle.exportKey(
+    'jwk',
+    identityKey.keyPair.privateKey
+  );
+  const recoveryKey = generate64DigitRecoveryKey();
+  const encrypted = await encryptCloudBackup(
+    JSON.stringify({
+      ownerUid: safeUid,
+      privateJwk,
+      publicJwk: identityKey.publicKeyJwk,
+      fingerprintHex: identityKey.fingerprintHex,
+    }),
+    recoveryKey
+  );
+  return {
+    recoveryKey,
+    fileText: JSON.stringify(
+      {
+        format: 'handrawina-e2ee-identity-backup',
+        version: 1,
+        createdAt: new Date().toISOString(),
+        payload: encrypted,
+      },
+      null,
+      2
+    ),
+  };
+}
+
+export async function restoreIdentityKeyFromBackupFile(
+  uid: string,
+  fileText: string,
+  recoveryKey: string
+): Promise<PersistentIdentityKey> {
+  if (fileText.length > 50_000) {
+    throw new Error('File cadangan terlalu besar atau bukan file Handrawina yang valid.');
+  }
+  if (!/^[0-9a-f]{64}$/i.test(recoveryKey.trim())) {
+    throw new Error('Kode pemulihan harus terdiri dari 64 karakter heksadesimal.');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fileText);
+  } catch {
+    throw new Error('Isi file cadangan bukan JSON yang valid.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Format file cadangan Handrawina tidak valid.');
+  }
+  const backup = parsed as Record<string, unknown>;
+  const payload = backup.payload;
+  if (
+    backup.format !== 'handrawina-e2ee-identity-backup' ||
+    backup.version !== 1 ||
+    !payload ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload)
+  ) {
+    throw new Error('File ini bukan cadangan kunci E2EE Handrawina yang didukung.');
+  }
+
+  const encrypted = payload as Record<string, unknown>;
+  if (
+    typeof encrypted.saltBase64 !== 'string' ||
+    typeof encrypted.ivBase64 !== 'string' ||
+    typeof encrypted.ciphertextBase64 !== 'string'
+  ) {
+    throw new Error('Data terenkripsi pada file cadangan tidak lengkap.');
+  }
+
+  let decoded: unknown;
+  try {
+    const serialized = await decryptCloudBackup(
+      {
+        saltBase64: encrypted.saltBase64,
+        ivBase64: encrypted.ivBase64,
+        ciphertextBase64: encrypted.ciphertextBase64,
+      },
+      recoveryKey.trim()
+    );
+    decoded = JSON.parse(serialized);
+  } catch {
+    throw new Error('Kode pemulihan salah atau file cadangan rusak.');
+  }
+
+  if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
+    throw new Error('Isi terenkripsi pada file cadangan tidak valid.');
+  }
+  const bundle = decoded as IdentityKeyBundleBackup & { ownerUid?: string };
+  const safeUid = sanitizeFirestoreId(uid, 'user');
+  if (bundle.ownerUid !== safeUid) {
+    throw new Error('Cadangan ini dibuat untuk akun Handrawina yang berbeda.');
+  }
+  return restoreIdentityKeyFromBundle(safeUid, bundle);
 }
 
 /**

@@ -1725,10 +1725,11 @@ service cloud.firestore {
         allow update: if isVerifiedUser()
           && isValidId(convId)
           && isValidId(messageId)
-          && isValidMessage(incoming())
           && request.auth.uid in existing().participantIds
-          && incoming().id == existing().id
-          && incoming().conversationId == existing().conversationId
+          && existing().id == messageId
+          && incoming().id == messageId
+          && existing().conversationId == convId
+          && incoming().conversationId == convId
           && incoming().senderId == existing().senderId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
@@ -1745,12 +1746,18 @@ service cloud.firestore {
               && (
                 (existing().status == 'sent' && incoming().status == 'delivered')
                 || (existing().status in ['sent', 'delivered'] && incoming().status == 'read')
+                || (
+                  existing().status == incoming().status
+                  && incoming().status in ['delivered', 'read']
+                )
               )
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
             )
             || isGroupMessageDeliveredReceiptUpdate(convId, existing(), incoming())
             || isGroupMessageReadReceiptUpdate(convId, existing(), incoming())
             || (
+              isValidMessage(incoming())
+              &&
               existing().senderId == request.auth.uid
               && (!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false)
               && existing().createdAt > request.time - duration.value(2, 'd')
@@ -1773,6 +1780,8 @@ service cloud.firestore {
               ])
             )
             || (
+              isValidMessage(incoming())
+              &&
               existing().senderId == request.auth.uid
               && existing().kind == 'text'
               && existing().encryptionVersion == 2
@@ -1791,18 +1800,24 @@ service cloud.firestore {
               ])
             )
             || (
+              isValidMessage(incoming())
+              &&
               existing().senderId == request.auth.uid
               && existing().attachmentUploadState == 'uploading'
               && incoming().attachmentUploadState == 'ready'
               && incoming().diff(existing()).affectedKeys().hasOnly(['attachmentUploadState', 'updatedAt'])
             )
             || (
+              isValidMessage(incoming())
+              &&
               existing().senderId == request.auth.uid
               && existing().attachmentUploadState == 'uploading'
               && incoming().attachmentUploadState == 'failed'
               && incoming().diff(existing()).affectedKeys().hasOnly(['attachmentUploadState', 'updatedAt'])
             )
             || (
+              isValidMessage(incoming())
+              &&
               existing().senderId == request.auth.uid
               && existing().attachmentUploadState in ['uploading', 'failed']
               && (!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false)

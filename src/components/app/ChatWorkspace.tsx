@@ -192,6 +192,8 @@ function EncryptedVoiceNote({
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [playbackRate, setPlaybackRate] = useState<1 | 1.5 | 2>(1);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -234,12 +236,29 @@ function EncryptedVoiceNote({
     }
   };
 
+  const cyclePlaybackRate = () => {
+    const nextRate: 1 | 1.5 | 2 = playbackRate === 1 ? 1.5 : playbackRate === 1.5 ? 2 : 1;
+    setPlaybackRate(nextRate);
+    if (audioRef.current) audioRef.current.playbackRate = nextRate;
+  };
+
   return (
     <div className="min-w-[220px] py-1">
       {audioUrl ? (
-        <audio controls preload="none" src={audioUrl} className="max-w-full">
-          Browser ini tidak mendukung pemutaran pesan suara.
-        </audio>
+        <div className="flex items-center gap-2">
+          <audio ref={audioRef} controls preload="none" src={audioUrl} className="max-w-full min-w-0 flex-1">
+            Browser ini tidak mendukung pemutaran pesan suara.
+          </audio>
+          <button
+            type="button"
+            onClick={cyclePlaybackRate}
+            aria-label={`Kecepatan pemutaran ${playbackRate} kali. Ubah ke ${playbackRate === 1 ? '1,5' : playbackRate === 1.5 ? '2' : '1'} kali`}
+            title="Ubah kecepatan pemutaran pesan suara"
+            className="shrink-0 rounded-md border border-amber-200/20 bg-white/5 px-2 py-1 text-xs font-semibold tabular-nums text-amber-100 hover:bg-white/10"
+          >
+            {playbackRate}×
+          </button>
+        </div>
       ) : (
         <button
           type="button"

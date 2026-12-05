@@ -336,6 +336,8 @@ export default function App() {
     async (params: {
       conversationId: string;
       plaintext: string;
+      clientMessageId?: string;
+      retryExistingClientMessage?: boolean;
       kind?: ChatMessage['kind'];
       voiceDurationSec?: number;
       mediaLabel?: string;
@@ -347,6 +349,8 @@ export default function App() {
       const result = await cloud.sendMessage({
         conversationId: params.conversationId,
         plaintext: params.plaintext,
+        clientMessageId: params.clientMessageId,
+        retryExistingClientMessage: params.retryExistingClientMessage,
         kind: params.kind,
         voiceDurationSec: params.voiceDurationSec,
         mediaLabel: params.mediaLabel,

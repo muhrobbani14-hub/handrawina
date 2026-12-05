@@ -24,6 +24,7 @@ import {
   type DocumentReference,
   type QueryDocumentSnapshot,
   type Unsubscribe,
+  type WriteBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
@@ -122,37 +123,40 @@ const MAX_LEGACY_ATTACHMENT_CHUNK_COUNT = 256;
 const MAX_STORED_ATTACHMENT_CHUNK_COUNT = 512;
 const MAX_ATTACHMENT_CHUNK_BASE64_LENGTH = 1_010_000;
 const ATTACHMENT_CHUNK_BATCH_SIZE = 8;
+const RETRYABLE_FIRESTORE_WRITE_CODES = new Set([
+  'aborted',
+  'deadline-exceeded',
+  'internal',
+  'unavailable',
+  'unknown',
+]);
 
-async function commitAttachmentChunkBatch(
-  writes: Array<{ ref: DocumentReference<DocumentData>; data: DocumentData }>
-): Promise<void> {
-  const retryableCodes = new Set([
-    'aborted',
-    'deadline-exceeded',
-    'internal',
-    'unavailable',
-    'unknown',
-  ]);
-
+async function commitFirestoreBatchWithRetry(createBatch: () => WriteBatch): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
-    const batch = writeBatch(db);
-    for (const write of writes) batch.set(write.ref, write.data);
-
     try {
-      await batch.commit();
+      await createBatch().commit();
       return;
     } catch (error) {
       const code =
         error && typeof error === 'object' && 'code' in error
           ? String((error as { code?: unknown }).code).replace(/^firestore\//, '')
           : '';
-      if (!retryableCodes.has(code) || attempt >= 2) throw error;
-
-      // Replaying the same set operations is safe if Firestore accepted a batch
-      // but the client lost its acknowledgement. Reuse identical ciphertext.
+      if (!RETRYABLE_FIRESTORE_WRITE_CODES.has(code) || attempt >= 2) throw error;
+      // Rebuild the same document operations after transient errors; callers must
+      // keep message IDs and encrypted payloads stable across these attempts.
       await new Promise((resolve) => setTimeout(resolve, 250 * (2 ** attempt)));
     }
   }
+}
+
+async function commitAttachmentChunkBatch(
+  writes: Array<{ ref: DocumentReference<DocumentData>; data: DocumentData }>
+): Promise<void> {
+  await commitFirestoreBatchWithRetry(() => {
+    const batch = writeBatch(db);
+    for (const write of writes) batch.set(write.ref, write.data);
+    return batch;
+  });
 }
 
 function toBlobArrayBuffer(bytes: Uint8Array): ArrayBuffer {
@@ -1528,6 +1532,8 @@ export async function sendFirestoreEncryptedMessage(params: {
   identityKey: PersistentIdentityKey;
   plaintext: string;
   clientMessageId?: string;
+  // Set only after an earlier send with this ID returned an ambiguous failure.
+  retryExistingClientMessage?: boolean;
   kind?: ChatMessage['kind'];
   voiceDurationSec?: number;
   mediaLabel?: string;
@@ -1570,7 +1576,7 @@ export async function sendFirestoreEncryptedMessage(params: {
     'message'
   );
   let pendingUploadData: DocumentData | null = null;
-  if (params.clientMessageId) {
+  if (params.clientMessageId && (params.attachment || params.retryExistingClientMessage)) {
     const existingMessage = await getDocFromServer(
       doc(db, 'conversations', convId, 'messages', messageId)
     );
@@ -1712,30 +1718,31 @@ export async function sendFirestoreEncryptedMessage(params: {
     updatedAt: serverTimestamp(),
   };
 
-  const batch = writeBatch(db);
-  if (pendingUploadData) {
-    batch.update(messageRef, {
-      keyEnvelopes: encrypted.keyEnvelopes,
-      cipherAlgorithm: encrypted.cipherAlgorithm,
-      cipherProtocol: encrypted.cipherProtocol,
-      cipherIvBase64: encrypted.cipherIvBase64,
-      ciphertextBase64: encrypted.ciphertextBase64,
-      cipherAad: encrypted.cipherAad,
-      ratchetStep: Math.max(1, params.ratchetStep),
-      updatedAt: serverTimestamp(),
-    });
-  } else {
-    batch.set(messageRef, messageData);
-  }
-  batch.update(conversationRef, {
-    lastMessageText: 'Pesan terenkripsi',
-    lastMessageSenderUid: senderUid,
-    lastActiveText: timestampLabel,
-    updatedAt: serverTimestamp(),
-  });
-
   try {
-    await batch.commit();
+    await commitFirestoreBatchWithRetry(() => {
+      const batch = writeBatch(db);
+      if (pendingUploadData) {
+        batch.update(messageRef, {
+          keyEnvelopes: encrypted.keyEnvelopes,
+          cipherAlgorithm: encrypted.cipherAlgorithm,
+          cipherProtocol: encrypted.cipherProtocol,
+          cipherIvBase64: encrypted.cipherIvBase64,
+          ciphertextBase64: encrypted.ciphertextBase64,
+          cipherAad: encrypted.cipherAad,
+          ratchetStep: Math.max(1, params.ratchetStep),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(messageRef, messageData);
+      }
+      batch.update(conversationRef, {
+        lastMessageText: 'Pesan terenkripsi',
+        lastMessageSenderUid: senderUid,
+        lastActiveText: timestampLabel,
+        updatedAt: serverTimestamp(),
+      });
+      return batch;
+    });
     if (params.attachment && mediaAttachment && mediaChunkCryptoContext) {
       if (pendingUploadData) await clearAttachmentChunkDocuments(messageRef);
       const attachmentAad = `${convId}:attachment:${messageId}:sender:${senderUid}:v1`;

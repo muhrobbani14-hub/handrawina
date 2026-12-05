@@ -197,6 +197,8 @@ export interface FirebaseHandrawinaState {
   sendMessage: (params: {
     conversationId: string;
     plaintext: string;
+    clientMessageId?: string;
+    retryExistingClientMessage?: boolean;
     kind?: ChatMessage['kind'];
     voiceDurationSec?: number;
     mediaLabel?: string;
@@ -1072,6 +1074,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       conversationId: string;
       plaintext: string;
       clientMessageId?: string;
+      retryExistingClientMessage?: boolean;
       kind?: ChatMessage['kind'];
       voiceDurationSec?: number;
       mediaLabel?: string;
@@ -1095,6 +1098,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         identityKey,
         plaintext: params.plaintext,
         clientMessageId: params.clientMessageId,
+        retryExistingClientMessage: params.retryExistingClientMessage,
         kind: params.kind,
         voiceDurationSec: params.voiceDurationSec,
         mediaLabel: params.mediaLabel,

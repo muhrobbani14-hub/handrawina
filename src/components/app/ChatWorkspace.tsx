@@ -123,6 +123,7 @@ interface ChatWorkspaceProps {
     conversationId: string;
     plaintext: string;
     clientMessageId?: string;
+    retryExistingClientMessage?: boolean;
     kind?: ChatMessage['kind'];
     voiceDurationSec?: number;
     mediaLabel?: string;
@@ -443,6 +444,7 @@ export function ChatWorkspace({
   draftTextRef.current = draftText;
   const draftConversationIdRef = useRef(activeConvId);
   const draftsByConversationRef = useRef(new Map<string, string>());
+  const pendingTextMessageIdsRef = useRef(new Map<string, string>());
   const preEditDraftsRef = useRef(new Map<string, string>());
   const editingConversationIdRef = useRef<string | null>(null);
   const saveDraftForConversation = (conversationId: string, value: string) => {
@@ -1297,9 +1299,24 @@ export function ChatWorkspace({
         editingConversationIdRef.current = null;
       } else {
         onTypingChange(activeConv.id, false);
+        const pendingKey = JSON.stringify([
+          sendingConversationId,
+          content,
+          replyingTo?.id ?? '',
+        ]);
+        const previousMessageId = pendingTextMessageIdsRef.current.get(pendingKey);
+        const clientMessageId = previousMessageId ??
+          `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+        if (!previousMessageId && pendingTextMessageIdsRef.current.size >= 50) {
+          const oldestPendingKey = pendingTextMessageIdsRef.current.keys().next().value;
+          if (oldestPendingKey) pendingTextMessageIdsRef.current.delete(oldestPendingKey);
+        }
+        if (!previousMessageId) pendingTextMessageIdsRef.current.set(pendingKey, clientMessageId);
         await onSendMessage({
           conversationId: activeConv.id,
           plaintext: content,
+          clientMessageId,
+          retryExistingClientMessage: Boolean(previousMessageId),
           kind: 'text',
           ...(replyingTo
             ? {
@@ -1315,6 +1332,7 @@ export function ChatWorkspace({
               }
             : {}),
         });
+        pendingTextMessageIdsRef.current.delete(pendingKey);
         setReplyingTo(null);
       }
       if (activeConvId === sendingConversationId) {

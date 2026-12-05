@@ -293,6 +293,10 @@ function EncryptedVoiceNote({
       setError('Pesan suara masih diunggah pengirim. Coba lagi sebentar.');
       return;
     }
+    if (message.attachmentUploadState === 'failed') {
+      setError('Pengiriman pesan suara gagal. Minta pengirim mencoba mengirim ulang.');
+      return;
+    }
     setError(null);
     setLoading(true);
     setLoadingProgressPercent(0);
@@ -354,7 +358,7 @@ function EncryptedVoiceNote({
         <button
           type="button"
           onClick={() => void loadAudio()}
-          disabled={loading || message.attachmentUploadState === 'uploading'}
+          disabled={loading || message.attachmentUploadState === 'uploading' || message.attachmentUploadState === 'failed'}
           className="inline-flex items-center gap-2 rounded-lg bg-white/10 px-3 py-2 text-sm text-amber-100 hover:bg-white/15 disabled:opacity-50"
         >
           <Mic className="h-4 w-4" aria-hidden="true" />
@@ -362,6 +366,8 @@ function EncryptedVoiceNote({
             ? `Mendekripsi suara ${loadingProgressPercent ?? 0}%`
             : message.attachmentUploadState === 'uploading'
               ? 'Menunggu unggahan...'
+              : message.attachmentUploadState === 'failed'
+                ? 'Unggahan gagal'
               : 'Muat pesan suara'}
         </button>
       )}
@@ -911,8 +917,10 @@ export function ChatWorkspace({
       forwarding ||
       forwardingConversationIds.length === 0
     ) return;
-    if (forwardingMessage.attachmentUploadState === 'uploading') {
-      setForwardingError('Lampiran masih diunggah. Tunggu sampai unggahan selesai sebelum meneruskan.');
+    if (forwardingMessage.attachmentUploadState === 'uploading' || forwardingMessage.attachmentUploadState === 'failed') {
+      setForwardingError(forwardingMessage.attachmentUploadState === 'uploading'
+        ? 'Lampiran masih diunggah. Tunggu sampai unggahan selesai sebelum meneruskan.'
+        : 'Lampiran gagal dikirim dan tidak dapat diteruskan.');
       return;
     }
     setForwarding(true);
@@ -1742,6 +1750,10 @@ export function ChatWorkspace({
       setAttachmentError('Lampiran masih diunggah pengirim. Coba unduh lagi sebentar.');
       return;
     }
+    if (message.attachmentUploadState === 'failed') {
+      setAttachmentError('Pengiriman lampiran gagal. Minta pengirim mencoba mengirim ulang.');
+      return;
+    }
     setAttachmentError(null);
     let fileSink: SaveFileWritable | null = null;
     const pickerWindow = window as Window & { showSaveFilePicker?: SaveFilePicker };
@@ -1827,6 +1839,10 @@ export function ChatWorkspace({
     if (!message.mediaAttachment || downloadingAttachmentId) return;
     if (message.attachmentUploadState === 'uploading') {
       setAttachmentError('Lampiran masih diunggah pengirim. Coba buka lagi sebentar.');
+      return;
+    }
+    if (message.attachmentUploadState === 'failed') {
+      setAttachmentError('Pengiriman lampiran gagal. Minta pengirim mencoba mengirim ulang.');
       return;
     }
     const contentType = message.mediaAttachment.contentType.toLowerCase();
@@ -2828,12 +2844,17 @@ export function ChatWorkspace({
                                 Lampiran sedang diunggah pengirim.
                               </div>
                             )}
+                            {msg.attachmentUploadState === 'failed' && (
+                              <div className="mt-1 text-[11px] text-red-300" role="status">
+                                Pengiriman gagal. Minta pengirim mencoba lagi.
+                              </div>
+                            )}
                           </div>
                           {(isPreviewableImage || isPreviewableVideo) && (
                             <button
                               type="button"
                               onClick={() => void handlePreviewAttachment(msg)}
-                              disabled={downloadingAttachmentId !== null || msg.attachmentUploadState === 'uploading'}
+                              disabled={downloadingAttachmentId !== null || msg.attachmentUploadState === 'uploading' || msg.attachmentUploadState === 'failed'}
                               aria-label={`${isPreviewableImage ? 'Lihat foto' : 'Putar video'} ${msg.mediaAttachment.fileName}`}
                               className="inline-flex items-center gap-1 rounded-lg bg-[#FDBA74]/15 px-2.5 py-1.5 text-xs text-[#FFEDD5] hover:bg-[#FDBA74]/25 disabled:opacity-50"
                             >
@@ -2844,6 +2865,8 @@ export function ChatWorkspace({
                               )}
                               {msg.attachmentUploadState === 'uploading'
                                 ? 'Menunggu...'
+                                : msg.attachmentUploadState === 'failed'
+                                ? 'Gagal'
                                 : downloadingAttachmentId === msg.id
                                 ? `Membuka ${downloadProgressPercent ?? 0}%`
                                 : isPreviewableImage
@@ -2854,13 +2877,15 @@ export function ChatWorkspace({
                           <button
                             type="button"
                             onClick={() => void handleDownloadAttachment(msg)}
-                            disabled={downloadingAttachmentId !== null || msg.attachmentUploadState === 'uploading'}
+                            disabled={downloadingAttachmentId !== null || msg.attachmentUploadState === 'uploading' || msg.attachmentUploadState === 'failed'}
                             aria-label={`Unduh ${msg.mediaAttachment.fileName}`}
                             className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-amber-100 hover:bg-white/15 disabled:opacity-50"
                           >
                             <Download className="h-3.5 w-3.5" aria-hidden="true" />
                             {msg.attachmentUploadState === 'uploading'
                               ? 'Menunggu...'
+                              : msg.attachmentUploadState === 'failed'
+                                ? 'Gagal'
                               : downloadingAttachmentId === msg.id
                                 ? `Mengunduh ${downloadProgressPercent ?? 0}%`
                                 : 'Unduh'}
@@ -2976,10 +3001,12 @@ export function ChatWorkspace({
                                 setForwardingConversationIds([]);
                                 setForwardingMessage(msg);
                               }}
-                              disabled={msg.attachmentUploadState === 'uploading'}
+                              disabled={msg.attachmentUploadState === 'uploading' || msg.attachmentUploadState === 'failed'}
                               title={msg.attachmentUploadState === 'uploading'
                                 ? 'Tunggu unggahan lampiran selesai'
-                                : 'Teruskan pesan'}
+                                : msg.attachmentUploadState === 'failed'
+                                  ? 'Lampiran gagal dikirim'
+                                  : 'Teruskan pesan'}
                               aria-label={`Teruskan pesan dari ${msg.senderName}`}
                               className="inline-flex items-center gap-1 text-amber-200/90 hover:text-[#FFEDD5] underline-offset-2 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
                             >

@@ -232,7 +232,7 @@ export interface FirestoreMessageRecord {
   status: 'sent' | 'delivered' | 'read';
   deliveredByUids?: string[];
   readByUids?: string[];
-  attachmentUploadState?: 'uploading' | 'ready';
+  attachmentUploadState?: 'uploading' | 'ready' | 'failed';
   timestampLabel: string;
   clientTimestampMs: number;
   createdAtMs?: number;

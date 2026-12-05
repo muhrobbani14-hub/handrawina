@@ -524,7 +524,7 @@ service cloud.firestore {
           && data.readByUids.hasOnly(data.participantIds)
           && !(data.senderId in data.readByUids)
         ))
-        && (!('attachmentUploadState' in data) || data.attachmentUploadState in ['uploading', 'ready'])
+        && (!('attachmentUploadState' in data) || data.attachmentUploadState in ['uploading', 'ready', 'failed'])
         && (
           (!('edited' in data) && !('editedAt' in data))
           || (data.edited == true && data.editedAt is timestamp)
@@ -1728,6 +1728,12 @@ service cloud.firestore {
             || (
               existing().senderId == request.auth.uid
               && existing().attachmentUploadState == 'uploading'
+              && incoming().attachmentUploadState == 'failed'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['attachmentUploadState', 'updatedAt'])
+            )
+            || (
+              existing().senderId == request.auth.uid
+              && existing().attachmentUploadState in ['uploading', 'failed']
               && (!('deletedForEveryone' in existing()) || existing().deletedForEveryone == false)
               && incoming().attachmentUploadState == 'uploading'
               && existing().kind in ['media', 'voice']
@@ -1736,7 +1742,8 @@ service cloud.firestore {
               && incoming().status == existing().status
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'keyEnvelopes', 'cipherAlgorithm', 'cipherProtocol', 'cipherIvBase64',
-                'ciphertextBase64', 'cipherAad', 'ratchetStep', 'updatedAt'
+                'ciphertextBase64', 'cipherAad', 'ratchetStep', 'updatedAt',
+                'attachmentUploadState'
               ])
             )
           );

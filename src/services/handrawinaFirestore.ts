@@ -1588,7 +1588,11 @@ export async function sendFirestoreEncryptedMessage(params: {
       if (existingData.deletedForEveryone === true) {
         throw new Error('Lampiran ini sudah dihapus untuk semua orang dan tidak dapat diunggah ulang.');
       }
-      if (params.attachment && existingData.attachmentUploadState === 'uploading') {
+      if (
+        params.attachment &&
+        (existingData.attachmentUploadState === 'uploading' ||
+          existingData.attachmentUploadState === 'failed')
+      ) {
         pendingUploadData = existingData;
       } else {
         return messageId;
@@ -1730,6 +1734,7 @@ export async function sendFirestoreEncryptedMessage(params: {
           ciphertextBase64: encrypted.ciphertextBase64,
           cipherAad: encrypted.cipherAad,
           ratchetStep: Math.max(1, params.ratchetStep),
+          attachmentUploadState: 'uploading',
           updatedAt: serverTimestamp(),
         });
       } else {
@@ -1789,6 +1794,14 @@ export async function sendFirestoreEncryptedMessage(params: {
       });
     }
   } catch (error) {
+    if (params.attachment) {
+      await updateDoc(messageRef, {
+        attachmentUploadState: 'failed',
+        updatedAt: serverTimestamp(),
+      }).catch((markFailedError) => {
+        console.warn('Could not mark failed chat attachment upload:', markFailedError);
+      });
+    }
     handleFirestoreError(error, pendingUploadData ? OperationType.UPDATE : OperationType.CREATE, `conversations/${convId}/messages/${messageId}`);
   }
   return messageId;
@@ -2395,7 +2408,9 @@ export function subscribeConversationMessages(
                   ))).slice(0, 49),
                 }
               : {}),
-            ...(data.attachmentUploadState === 'uploading' || data.attachmentUploadState === 'ready'
+            ...(data.attachmentUploadState === 'uploading' ||
+              data.attachmentUploadState === 'ready' ||
+              data.attachmentUploadState === 'failed'
               ? { attachmentUploadState: data.attachmentUploadState }
               : {}),
             timestampLabel: String(data.timestampLabel ?? '00:00'),

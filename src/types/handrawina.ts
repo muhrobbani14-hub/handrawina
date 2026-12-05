@@ -88,7 +88,7 @@ export interface ChatMessage {
   status: MessageStatus;
   deliveredByUids?: string[];
   readByUids?: string[];
-  attachmentUploadState?: 'uploading' | 'ready';
+  attachmentUploadState?: 'uploading' | 'ready' | 'failed';
 }
 
 export interface Conversation {

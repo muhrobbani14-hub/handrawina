@@ -3031,7 +3031,7 @@ export function ChatWorkspace({
         ) : (
           <>
             {/* Thread Header */}
-            <header className="px-4 sm:px-5 py-3 bg-[#0B1D3A]/86 backdrop-blur-md border-b border-[#FDBA74]/18 flex items-center justify-between gap-3 shrink-0">
+            <header className="relative z-50 isolate px-4 sm:px-5 py-3 bg-[#0B1D3A]/95 backdrop-blur-md border-b border-[#FDBA74]/18 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
@@ -3231,14 +3231,14 @@ export function ChatWorkspace({
                   <Search className="w-4 h-4" aria-hidden="true" />
                 </button>
 
-                <details className="relative order-4">
+                <details className="relative z-[60] order-4">
                   <summary
                     aria-label="Aksi obrolan lainnya"
                     className="flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-full text-slate-300 hover:bg-white/10 hover:text-white [&::-webkit-details-marker]:hidden"
                   >
                     <MoreVertical className="h-5 w-5" aria-hidden="true" />
                   </summary>
-                  <div className="absolute right-0 top-full z-40 mt-2 w-56 rounded-xl border border-white/10 bg-[#101827] p-1.5 text-sm text-slate-100 shadow-2xl">
+                  <div className="absolute right-0 top-full z-[60] mt-2 max-h-[min(70dvh,calc(100dvh-5rem))] w-60 max-w-[calc(100vw-1rem)] overflow-y-auto overscroll-contain rounded-xl border border-white/15 bg-[#101827] p-1.5 text-sm text-slate-100 shadow-[0_20px_60px_rgba(0,0,0,0.75)] ring-1 ring-black/50">
                     <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void handleMarkConversationUnread(); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">
                       <Mail className="h-4 w-4" aria-hidden="true" /> Tandai belum dibaca
                     </button>

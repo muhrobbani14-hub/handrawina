@@ -1797,7 +1797,15 @@ type EncryptedAttachmentDownloadParams = {
   senderUid: string;
   attachment: EncryptedMediaAttachment;
   onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
+  signal?: AbortSignal;
 };
+
+function throwIfAttachmentDownloadAborted(signal?: AbortSignal): void {
+  if (!signal?.aborted) return;
+  const error = new Error('Unduhan lampiran dibatalkan.');
+  error.name = 'AbortError';
+  throw error;
+}
 
 export async function downloadFirestoreEncryptedAttachment(
   params: EncryptedAttachmentDownloadParams
@@ -1826,6 +1834,7 @@ async function downloadFirestoreEncryptedAttachmentCore(
   if (!isEncryptedMediaAttachment(params.attachment)) {
     throw new Error('Metadata lampiran tidak valid.');
   }
+  throwIfAttachmentDownloadAborted(params.signal);
   params.onProgress?.({ downloadedBytes: 0, totalBytes: params.attachment.sizeBytes });
   const chunksRef = collection(db, 'conversations', convId, 'messages', messageId, 'attachmentChunks');
   const attachmentAad = `${convId}:attachment:${messageId}:sender:${sanitizeFirestoreId(params.senderUid, 'user')}:v1`;
@@ -1837,12 +1846,15 @@ async function downloadFirestoreEncryptedAttachmentCore(
     let cursor: QueryDocumentSnapshot<DocumentData> | undefined;
     let nextChunkIndex = 0;
     while (true) {
+      throwIfAttachmentDownloadAborted(params.signal);
       const pageQuery = cursor
         ? query(chunksRef, orderBy(documentId()), startAfter(cursor), limit(ATTACHMENT_CHUNK_BATCH_SIZE))
         : query(chunksRef, orderBy(documentId()), limit(ATTACHMENT_CHUNK_BATCH_SIZE));
       const page = await getDocs(pageQuery);
+      throwIfAttachmentDownloadAborted(params.signal);
       if (page.empty) break;
       for (const snapshot of page.docs) {
+        throwIfAttachmentDownloadAborted(params.signal);
         const chunkIndexMatch = /^chunk_(\d{3})$/.exec(snapshot.id);
         const chunkIndex = chunkIndexMatch ? Number(chunkIndexMatch[1]) : -1;
         if (chunkIndex !== nextChunkIndex || chunkIndex >= params.attachment.chunkCount) {
@@ -1872,6 +1884,7 @@ async function downloadFirestoreEncryptedAttachmentCore(
           chunkIndex,
           key: decryptionKey,
         });
+        throwIfAttachmentDownloadAborted(params.signal);
         if (plaintext.byteLength !== expectedPlaintextSize) {
           throw new Error('Ukuran bagian hasil dekripsi tidak cocok.');
         }
@@ -1890,7 +1903,9 @@ async function downloadFirestoreEncryptedAttachmentCore(
       throw new Error('Lampiran tidak lengkap. Ada bagian yang belum tersedia.');
     }
   } else {
+    throwIfAttachmentDownloadAborted(params.signal);
     const chunkSnapshots = await getDocs(chunksRef);
+    throwIfAttachmentDownloadAborted(params.signal);
     if (chunkSnapshots.size !== params.attachment.chunkCount) {
       throw new Error('Data lampiran tidak lengkap atau memiliki jumlah bagian yang tidak cocok.');
     }
@@ -1939,6 +1954,7 @@ async function downloadFirestoreEncryptedAttachmentCore(
       ivBase64: params.attachment.ivBase64,
       aad: attachmentAad,
     });
+    throwIfAttachmentDownloadAborted(params.signal);
     if (plaintext.byteLength !== params.attachment.sizeBytes) {
       throw new Error('Ukuran hasil dekripsi lampiran tidak cocok.');
     }

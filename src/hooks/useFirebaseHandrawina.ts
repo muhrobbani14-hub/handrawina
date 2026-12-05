@@ -211,6 +211,7 @@ export interface FirebaseHandrawinaState {
     senderUid: string;
     attachment: EncryptedMediaAttachment;
     onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
+    signal?: AbortSignal;
   }) => Promise<Blob>;
   downloadAttachmentToSink: (params: {
     conversationId: string;
@@ -218,6 +219,7 @@ export interface FirebaseHandrawinaState {
     senderUid: string;
     attachment: EncryptedMediaAttachment;
     onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
+    signal?: AbortSignal;
     sink: EncryptedAttachmentDownloadSink;
   }) => Promise<void>;
   setConversationMuted: (conversationId: string, muted: boolean) => Promise<void>;
@@ -1106,6 +1108,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       senderUid: string;
       attachment: EncryptedMediaAttachment;
       onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
+      signal?: AbortSignal;
     }) => downloadFirestoreEncryptedAttachment(params),
     []
   );
@@ -1117,6 +1120,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       senderUid: string;
       attachment: EncryptedMediaAttachment;
       onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
+      signal?: AbortSignal;
       sink: EncryptedAttachmentDownloadSink;
     }) => downloadFirestoreEncryptedAttachmentToSink(params),
     []

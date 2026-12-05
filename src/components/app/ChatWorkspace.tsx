@@ -138,6 +138,7 @@ interface ChatWorkspaceProps {
     senderUid: string;
     attachment: EncryptedMediaAttachment;
     onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
+    signal?: AbortSignal;
   }) => Promise<Blob>;
   onDownloadAttachmentToSink?: (params: {
     conversationId: string;
@@ -145,6 +146,7 @@ interface ChatWorkspaceProps {
     senderUid: string;
     attachment: EncryptedMediaAttachment;
     onProgress?: (progress: { downloadedBytes: number; totalBytes: number }) => void;
+    signal?: AbortSignal;
     sink: EncryptedAttachmentDownloadSink;
   }) => Promise<void>;
   onDeleteMessageForEveryone?: (message: ChatMessage) => Promise<void>;
@@ -479,6 +481,7 @@ export function ChatWorkspace({
   } | null>(null);
   const [downloadingAttachmentId, setDownloadingAttachmentId] = useState<string | null>(null);
   const [downloadProgressPercent, setDownloadProgressPercent] = useState<number | null>(null);
+  const downloadAbortControllerRef = useRef<AbortController | null>(null);
   const [mediaPreview, setMediaPreview] = useState<{
     objectUrl: string;
     fileName: string;
@@ -1746,6 +1749,8 @@ export function ChatWorkspace({
     }
     setDownloadingAttachmentId(message.id);
     setDownloadProgressPercent(0);
+    const controller = new AbortController();
+    downloadAbortControllerRef.current = controller;
     try {
       const onProgress = ({ downloadedBytes, totalBytes }: { downloadedBytes: number; totalBytes: number }) => {
         setDownloadProgressPercent(
@@ -1760,6 +1765,7 @@ export function ChatWorkspace({
           attachment: message.mediaAttachment,
           sink: fileSink,
           onProgress,
+          signal: controller.signal,
         });
         return;
       }
@@ -1769,6 +1775,7 @@ export function ChatWorkspace({
         senderUid: message.senderId,
         attachment: message.mediaAttachment,
         onProgress,
+        signal: controller.signal,
       });
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -1780,10 +1787,15 @@ export function ChatWorkspace({
       window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
     } catch (error) {
       console.error('Failed to download encrypted chat attachment:', error);
-      setAttachmentError(
-        error instanceof Error ? error.message : 'Lampiran gagal diunduh.'
-      );
+      if (!(error && typeof error === 'object' && 'name' in error && error.name === 'AbortError')) {
+        setAttachmentError(
+          error instanceof Error ? error.message : 'Lampiran gagal diunduh.'
+        );
+      }
     } finally {
+      if (downloadAbortControllerRef.current === controller) {
+        downloadAbortControllerRef.current = null;
+      }
       setDownloadingAttachmentId(null);
       setDownloadProgressPercent(null);
     }
@@ -1805,12 +1817,15 @@ export function ChatWorkspace({
     setAttachmentError(null);
     setDownloadingAttachmentId(message.id);
     setDownloadProgressPercent(0);
+    const controller = new AbortController();
+    downloadAbortControllerRef.current = controller;
     try {
       const blob = await onDownloadAttachment({
         conversationId: message.conversationId,
         messageId: message.id,
         senderUid: message.senderId,
         attachment: message.mediaAttachment,
+          signal: controller.signal,
         onProgress: ({ downloadedBytes, totalBytes }) => {
           setDownloadProgressPercent(
             totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 100
@@ -1827,8 +1842,13 @@ export function ChatWorkspace({
       });
     } catch (error) {
       console.error('Failed to preview encrypted chat media:', error);
-      setAttachmentError(error instanceof Error ? error.message : 'Media gagal dibuka.');
+      if (!(error && typeof error === 'object' && 'name' in error && error.name === 'AbortError')) {
+        setAttachmentError(error instanceof Error ? error.message : 'Media gagal dibuka.');
+      }
     } finally {
+      if (downloadAbortControllerRef.current === controller) {
+        downloadAbortControllerRef.current = null;
+      }
       setDownloadingAttachmentId(null);
       setDownloadProgressPercent(null);
     }
@@ -2824,6 +2844,15 @@ export function ChatWorkspace({
                                 ? `Mengunduh ${downloadProgressPercent ?? 0}%`
                                 : 'Unduh'}
                           </button>
+                          {downloadingAttachmentId === msg.id && (
+                            <button
+                              type="button"
+                              onClick={() => downloadAbortControllerRef.current?.abort()}
+                              className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-stone-300 hover:bg-white/15"
+                            >
+                              Batalkan
+                            </button>
+                          )}
                           </div>
                           {msg.plaintext.trim() && (
                             <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
@@ -3511,6 +3540,15 @@ export function ChatWorkspace({
                             {downloadingAttachmentId === message.id
                               ? `Mengunduh ${downloadProgressPercent ?? 0}%`
                               : 'Unduh'}
+                          </button>
+                        )}
+                        {downloadingAttachmentId === message.id && (
+                          <button
+                            type="button"
+                            onClick={() => downloadAbortControllerRef.current?.abort()}
+                            className="rounded-lg px-3 py-2 text-xs text-slate-300 hover:bg-white/8"
+                          >
+                            Batalkan
                           </button>
                         )}
                         <button

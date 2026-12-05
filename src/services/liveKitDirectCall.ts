@@ -77,6 +77,29 @@ function getErrorMessage(error: unknown): string | null {
   return error instanceof Error ? error.message : null;
 }
 
+async function validateOutgoingConversation(params: LiveKitDirectCallParams): Promise<void> {
+  if (!params.conversationId || params.conversationId.includes('/')) {
+    throw new Error('ID percakapan tidak valid untuk memulai panggilan.');
+  }
+
+  const conversationSnapshot = await getDoc(doc(db, 'conversations', params.conversationId));
+  if (!conversationSnapshot.exists()) {
+    throw new Error('Percakapan belum tersinkron ke server. Muat ulang obrolan lalu coba lagi.');
+  }
+
+  const conversation = conversationSnapshot.data();
+  const participantIds = conversation.participantIds;
+  if (
+    conversation.kind !== 'direct' ||
+    !Array.isArray(participantIds) ||
+    participantIds.length !== 2 ||
+    !participantIds.includes(params.user.uid) ||
+    !participantIds.includes(params.peerUid)
+  ) {
+    throw new Error('Daftar peserta percakapan tidak cocok dengan kontak yang akan dipanggil.');
+  }
+}
+
 export async function connectLiveKitDirectCall(
   params: LiveKitDirectCallParams
 ): Promise<LiveKitDirectCallConnection> {
@@ -95,6 +118,8 @@ export async function connectLiveKitDirectCall(
     failureStage = 'refresh_auth_claims';
     await refreshVerifiedCallIdentity(params.user);
     if (params.direction === 'outgoing') {
+      failureStage = 'validate_conversation_membership';
+      await validateOutgoingConversation(params);
       failureStage = 'load_identity';
       const identity =
         params.identityKey ?? (await loadOrCreateUserIdentityKey(params.user.uid));

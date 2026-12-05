@@ -1383,6 +1383,8 @@ export default function App() {
             contacts={cloud.contacts}
             firebaseUser={cloud.firebaseUser}
             displayName={effectiveSnapshot.account.displayName}
+            defaultVideoQuality={effectiveSnapshot.settings.defaultVideoQuality}
+            lowDataCalls={effectiveSnapshot.settings.lowDataCalls}
             onGroupCallActiveChange={setGroupCallActive}
             callOverlay={activeTab !== 'calls'}
             onMinimizeCall={() => {

@@ -169,6 +169,8 @@ export interface AppSettings {
   aboutText: string;
   readReceiptsEnabled: boolean;
   typingIndicatorsEnabled: boolean;
+  defaultVideoQuality: '720p' | '480p' | '360p';
+  lowDataCalls: boolean;
   backdropPreset: BackdropPresetId;
   backdropIntensity: BackdropIntensity;
   backdropMotion: boolean;

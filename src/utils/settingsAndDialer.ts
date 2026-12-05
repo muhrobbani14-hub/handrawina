@@ -4,6 +4,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   aboutText: 'Tersedia · Enkripsi Signal Protocol E2EE Aktif',
   readReceiptsEnabled: true,
   typingIndicatorsEnabled: true,
+  defaultVideoQuality: '720p',
+  lowDataCalls: false,
   backdropPreset: 'obsidian-gold',
   backdropIntensity: 'balanced',
   backdropMotion: true,
@@ -45,6 +47,12 @@ export function mergeSettingsPatch(
   }
   if (typeof patch.typingIndicatorsEnabled === 'boolean') {
     next.typingIndicatorsEnabled = patch.typingIndicatorsEnabled;
+  }
+  if (patch.defaultVideoQuality === '720p' || patch.defaultVideoQuality === '480p' || patch.defaultVideoQuality === '360p') {
+    next.defaultVideoQuality = patch.defaultVideoQuality;
+  }
+  if (typeof patch.lowDataCalls === 'boolean') {
+    next.lowDataCalls = patch.lowDataCalls;
   }
   if (patch.backdropPreset && VALID_BACKDROP_PRESETS.has(patch.backdropPreset)) {
     next.backdropPreset = patch.backdropPreset;

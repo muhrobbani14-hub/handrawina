@@ -18,7 +18,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import type { CallRecord, Conversation } from '../../types/handrawina';
+import type { AppSettings, CallRecord, Conversation } from '../../types/handrawina';
 import type { SavedContactRecord } from '../../utils/phoneAuthAndContacts';
 import type { RemoteTrack } from 'livekit-client';
 import { formatDuration } from '../../utils/handrawinaState';
@@ -54,6 +54,8 @@ interface CallsWorkspaceProps {
   contacts: SavedContactRecord[];
   firebaseUser: User | null;
   displayName: string;
+  defaultVideoQuality: AppSettings['defaultVideoQuality'];
+  lowDataCalls: boolean;
   onGroupCallActiveChange: (active: boolean) => void;
   callOverlay: boolean;
   onMinimizeCall: () => void;
@@ -86,6 +88,8 @@ export function CallsWorkspace({
   contacts,
   firebaseUser,
   displayName,
+  defaultVideoQuality,
+  lowDataCalls,
   onGroupCallActiveChange,
   callOverlay,
   onMinimizeCall,
@@ -218,10 +222,17 @@ export function CallsWorkspace({
       }
 
       try {
+        const videoHeight = lowDataCalls ? 360 : Number.parseInt(defaultVideoQuality, 10);
+        const videoWidth = Math.round((videoHeight * 16) / 9);
         const stream = await navigator.mediaDevices.getUserMedia({
           audio: true,
           video: isVideoMode
-            ? { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }
+            ? {
+                width: { ideal: videoWidth },
+                height: { ideal: videoHeight },
+                frameRate: { ideal: lowDataCalls ? 20 : 30, max: lowDataCalls ? 20 : 30 },
+                facingMode: 'user',
+              }
             : false,
         });
         if (cancelled) {
@@ -422,8 +433,9 @@ export function CallsWorkspace({
         audio: false,
         video: {
           deviceId: { exact: nextCamera.deviceId },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: Math.round(((lowDataCalls ? 360 : Number.parseInt(defaultVideoQuality, 10)) * 16) / 9) },
+          height: { ideal: lowDataCalls ? 360 : Number.parseInt(defaultVideoQuality, 10) },
+          frameRate: { ideal: lowDataCalls ? 20 : 30, max: lowDataCalls ? 20 : 30 },
         },
       });
       const nextTrack = nextStream.getVideoTracks()[0];
@@ -499,6 +511,8 @@ export function CallsWorkspace({
           contacts={contacts}
           firebaseUser={firebaseUser}
           displayName={displayName}
+          defaultVideoQuality={defaultVideoQuality}
+          lowDataCalls={lowDataCalls}
           identityKeyLinked={identityKeyLinked}
           oneToOneCallActive={Boolean(activeCall)}
           oneToOneCall={oneToOneCallContext}

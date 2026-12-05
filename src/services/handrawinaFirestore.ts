@@ -340,6 +340,10 @@ export async function bootstrapAuthenticatedUser(
         aboutText: clampStr(String(data.aboutText ?? DEFAULT_APP_SETTINGS.aboutText), 200, DEFAULT_APP_SETTINGS.aboutText),
         readReceiptsEnabled: Boolean(data.readReceiptsEnabled ?? DEFAULT_APP_SETTINGS.readReceiptsEnabled),
         typingIndicatorsEnabled: Boolean(data.typingIndicatorsEnabled ?? DEFAULT_APP_SETTINGS.typingIndicatorsEnabled),
+        defaultVideoQuality: ['720p', '480p', '360p'].includes(String(data.defaultVideoQuality))
+          ? (data.defaultVideoQuality as AppSettings['defaultVideoQuality'])
+          : DEFAULT_APP_SETTINGS.defaultVideoQuality,
+        lowDataCalls: Boolean(data.lowDataCalls ?? DEFAULT_APP_SETTINGS.lowDataCalls),
         backdropPreset: (data.backdropPreset as AppSettings['backdropPreset']) ?? DEFAULT_APP_SETTINGS.backdropPreset,
         backdropIntensity: (data.backdropIntensity as AppSettings['backdropIntensity']) ?? DEFAULT_APP_SETTINGS.backdropIntensity,
         backdropMotion: Boolean(data.backdropMotion ?? DEFAULT_APP_SETTINGS.backdropMotion),
@@ -574,6 +578,10 @@ export async function updateUserPrivateSettings(
     if (s.backdropMotion !== undefined) patch.backdropMotion = Boolean(s.backdropMotion);
     if (s.readReceiptsEnabled !== undefined) patch.readReceiptsEnabled = Boolean(s.readReceiptsEnabled);
     if (s.typingIndicatorsEnabled !== undefined) patch.typingIndicatorsEnabled = Boolean(s.typingIndicatorsEnabled);
+    if (s.defaultVideoQuality === '720p' || s.defaultVideoQuality === '480p' || s.defaultVideoQuality === '360p') {
+      patch.defaultVideoQuality = s.defaultVideoQuality;
+    }
+    if (s.lowDataCalls !== undefined) patch.lowDataCalls = Boolean(s.lowDataCalls);
   }
 
   try {

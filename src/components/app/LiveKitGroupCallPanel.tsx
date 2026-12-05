@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import type { CallRecord } from '../../types/handrawina';
+import type { AppSettings, CallRecord } from '../../types/handrawina';
 import {
   collection,
   doc,
@@ -25,6 +25,7 @@ import {
 import {
   RoomEvent,
   Track,
+  VideoPresets,
   type RemoteTrack,
   type Room,
 } from 'livekit-client';
@@ -270,6 +271,8 @@ export function LiveKitGroupCallPanel({
   contacts,
   firebaseUser,
   displayName,
+  defaultVideoQuality,
+  lowDataCalls,
   identityKeyLinked,
   oneToOneCallActive,
   oneToOneCall,
@@ -283,6 +286,8 @@ export function LiveKitGroupCallPanel({
   contacts: SavedContactRecord[];
   firebaseUser: User | null;
   displayName: string;
+  defaultVideoQuality: AppSettings['defaultVideoQuality'];
+  lowDataCalls: boolean;
   identityKeyLinked: boolean;
   oneToOneCallActive: boolean;
   oneToOneCall: OneToOneCallContext | null;
@@ -667,7 +672,16 @@ export function LiveKitGroupCallPanel({
         await enableLiveKitE2EE(room);
         await room.localParticipant.setMicrophoneEnabled(true);
         if (call.mode === 'video') {
-          await room.localParticipant.setCameraEnabled(true);
+          const resolution = lowDataCalls
+            ? VideoPresets.h360.resolution
+            : defaultVideoQuality === '360p'
+              ? VideoPresets.h360.resolution
+              : defaultVideoQuality === '480p'
+                ? { width: 854, height: 480, frameRate: 30 }
+                : VideoPresets.h720.resolution;
+          await room.localParticipant.setCameraEnabled(true, {
+            resolution: { ...resolution, frameRate: lowDataCalls ? 20 : resolution.frameRate ?? 30 },
+          });
           const cameraTrack = room.localParticipant.getTrackPublication(Track.Source.Camera)?.track;
           if (cameraTrack) {
             setLocalVideoStream(new MediaStream([cameraTrack.mediaStreamTrack]));
@@ -1031,7 +1045,16 @@ export function LiveKitGroupCallPanel({
     const room = liveKitRoomRef.current;
     if (!room) return;
     try {
-      await room.localParticipant.setCameraEnabled(!cameraOn);
+      const resolution = lowDataCalls
+        ? VideoPresets.h360.resolution
+        : defaultVideoQuality === '360p'
+          ? VideoPresets.h360.resolution
+          : defaultVideoQuality === '480p'
+            ? { width: 854, height: 480, frameRate: 30 }
+            : VideoPresets.h720.resolution;
+      await room.localParticipant.setCameraEnabled(!cameraOn, {
+        resolution: { ...resolution, frameRate: lowDataCalls ? 20 : resolution.frameRate ?? 30 },
+      });
       if (cameraOn) {
         setLocalVideoStream(null);
       } else {

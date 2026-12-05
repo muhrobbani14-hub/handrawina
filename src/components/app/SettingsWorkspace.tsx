@@ -606,8 +606,37 @@ export function SettingsWorkspace({
                       Panggilan Keluar &amp; Jaringan WebRTC
                     </h2>
                     <p className="text-xs text-stone-300 mt-0.5">
-                      Pengaturan jaringan tambahan untuk panggilan belum tersedia.
+                      Atur kualitas video awal dan pemakaian data untuk panggilan berikutnya.
                     </p>
+                  </div>
+                  <div className="divide-y divide-amber-200/10 border border-amber-200/15 rounded-md bg-stone-900/50">
+                    <label className="p-4 flex items-center justify-between gap-4">
+                      <span>
+                        <span className="block text-sm font-medium text-stone-100">Kualitas video bawaan</span>
+                        <span className="mt-0.5 block text-xs text-stone-400">Kualitas yang dipakai saat kamera dinyalakan. Hemat data akan membatasi ke 360p.</span>
+                      </span>
+                      <select
+                        value={draft.defaultVideoQuality}
+                        onChange={(event) => setDraft({ ...draft, defaultVideoQuality: event.target.value as AppSettings['defaultVideoQuality'] })}
+                        className="rounded-md border border-amber-200/20 bg-stone-950 px-3 py-2 text-sm text-stone-100"
+                      >
+                        <option value="720p">720p · Jernih</option>
+                        <option value="480p">480p · Seimbang</option>
+                        <option value="360p">360p · Hemat</option>
+                      </select>
+                    </label>
+                    <label className="p-4 flex items-center justify-between gap-4 cursor-pointer">
+                      <span>
+                        <span className="block text-sm font-medium text-stone-100">Hemat data panggilan</span>
+                        <span className="mt-0.5 block text-xs text-stone-400">Gunakan video 360p dan frame rate lebih rendah untuk mengurangi pemakaian data.</span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={draft.lowDataCalls}
+                        onChange={(event) => setDraft({ ...draft, lowDataCalls: event.target.checked })}
+                        className="h-4 w-4 shrink-0 cursor-pointer accent-amber-400"
+                      />
+                    </label>
                   </div>
                 </div>
               )}

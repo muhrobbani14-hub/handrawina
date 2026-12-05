@@ -1281,6 +1281,7 @@ export async function redeemFirestoreQrToken(params: {
       lastActiveText: 'Baru saja',
       typingUid: '',
       typingName: '',
+      typingExpiresAtMs: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1363,6 +1364,7 @@ export async function createFirestoreGroupConversation(params: {
       lastActiveText: 'Baru saja',
       typingUid: '',
       typingName: '',
+      typingExpiresAtMs: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -2196,6 +2198,7 @@ export async function updateFirestoreTyping(
     await updateDoc(doc(db, 'conversations', convId), {
       typingUid: isTyping ? sanitizeFirestoreId(currentUid, 'user') : '',
       typingName: isTyping ? clampStr(displayName, 80, '') : '',
+      typingExpiresAtMs: isTyping ? Date.now() + 6_000 : 0,
       updatedAt: serverTimestamp(),
     });
   } catch {
@@ -2284,6 +2287,7 @@ export function subscribeUserConversations(
           lastActiveText: String(data.lastActiveText ?? 'Aktif'),
           typingUid: String(data.typingUid ?? ''),
           typingName: String(data.typingName ?? ''),
+          typingExpiresAtMs: Number(data.typingExpiresAtMs ?? 0),
           updatedAtMs: updatedAt?.toMillis ? updatedAt.toMillis() : 0,
         };
       });
@@ -3601,6 +3605,7 @@ export async function saveContactAndStartDirectChat(params: {
       lastActiveText: 'Baru saja',
       typingUid: '',
       typingName: '',
+      typingExpiresAtMs: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });

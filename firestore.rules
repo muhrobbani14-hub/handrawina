@@ -328,7 +328,7 @@ service cloud.firestore {
           'userBUid', 'userBName', 'userBInitials', 'userBPhone',
           'userBFingerprint', 'userBPublicKeyX', 'userBPublicKeyY', 'senderKeyEpoch',
           'lastMessageText', 'lastMessageSenderUid', 'lastActiveText',
-          'typingUid', 'typingName', 'pinnedMessageIds', 'createdAt', 'updatedAt'
+          'typingUid', 'typingName', 'typingExpiresAtMs', 'pinnedMessageIds', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.id)
         && data.kind in ['direct', 'group', 'business']
@@ -357,6 +357,7 @@ service cloud.firestore {
         && isOptStr(data.lastActiveText, 40)
         && isOptStr(data.typingUid, 128)
         && isOptStr(data.typingName, 80)
+        && (!('typingExpiresAtMs' in data) || (data.typingExpiresAtMs is int && data.typingExpiresAtMs >= 0))
         && (!('pinnedMessageIds' in data) || isBoundedStringList(data.pinnedMessageIds, 0, 3))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -1541,7 +1542,7 @@ service cloud.firestore {
           // Action 2: Update typing indicator
           (
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'typingUid', 'typingName', 'updatedAt'
+              'typingUid', 'typingName', 'typingExpiresAtMs', 'updatedAt'
             ])
           )
           ||

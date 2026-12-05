@@ -106,6 +106,7 @@ export interface FirestoreConversationRecord {
   lastActiveText: string;
   typingUid: string;
   typingName: string;
+  typingExpiresAtMs?: number;
   updatedAtMs?: number;
 }
 

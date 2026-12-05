@@ -268,6 +268,8 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
   const [displayName, setDisplayName] = useState<string>('');
   const [phoneNumber, setPhoneNumber] = useState<string>('+62 812-0000-0000');
   const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_APP_SETTINGS });
+  const typingWriteStateRef = useRef(new Map<string, { isTyping: boolean; writtenAtMs: number }>());
+  const [typingClockMs, setTypingClockMs] = useState(() => Date.now());
   const [directoryVisible, setDirectoryVisibleState] = useState(true);
 
   const [rawConversations, setRawConversations] = useState<FirestoreConversationRecord[]>([]);
@@ -678,7 +680,13 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     const map: Record<string, string | null> = {};
     if (!firebaseUser) return map;
     for (const rec of rawConversations) {
-      if (rec.typingUid && rec.typingUid !== firebaseUser.uid && rec.typingName) {
+      const expiresAtMs = rec.typingExpiresAtMs || (rec.updatedAtMs ? rec.updatedAtMs + 6_000 : 0);
+      if (
+        rec.typingUid &&
+        rec.typingUid !== firebaseUser.uid &&
+        rec.typingName &&
+        expiresAtMs > typingClockMs
+      ) {
         const saved = contactsByUid[rec.typingUid];
         map[rec.id] = saved ? saved.contactName : rec.typingName;
       } else {
@@ -686,7 +694,22 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       }
     }
     return map;
-  }, [rawConversations, firebaseUser, contactsByUid]);
+  }, [rawConversations, firebaseUser, contactsByUid, typingClockMs]);
+
+  useEffect(() => {
+    const now = Date.now();
+    const nextExpiry = rawConversations
+      .filter((rec) => rec.typingUid && rec.typingUid !== firebaseUser?.uid)
+      .map((rec) => rec.typingExpiresAtMs || (rec.updatedAtMs ? rec.updatedAtMs + 6_000 : 0))
+      .filter((expiry) => expiry > now)
+      .sort((a, b) => a - b)[0];
+    if (!nextExpiry) return;
+    const timer = window.setTimeout(
+      () => setTypingClockMs(Date.now()),
+      Math.max(0, nextExpiry - now + 20)
+    );
+    return () => window.clearTimeout(timer);
+  }, [rawConversations, firebaseUser?.uid]);
 
   const account: AccountProfile | null = useMemo(() => {
     if (!firebaseUser) return null;
@@ -1213,16 +1236,44 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
 
   const setTyping = useCallback(
     (conversationId: string, isTyping: boolean) => {
-      if (!firebaseUser || !settings.typingIndicatorsEnabled) return;
+      if (!firebaseUser) return;
+      const enabled = settings.typingIndicatorsEnabled;
+      const nextIsTyping = isTyping && enabled;
+      const previous = typingWriteStateRef.current.get(conversationId);
+      const now = Date.now();
+      if (nextIsTyping && previous?.isTyping && now - previous.writtenAtMs < 2_000) return;
+      if (!nextIsTyping && !previous?.isTyping) return;
+      typingWriteStateRef.current.set(conversationId, {
+        isTyping: nextIsTyping,
+        writtenAtMs: now,
+      });
       void updateFirestoreTyping(
         conversationId,
         firebaseUser.uid,
         displayName || firebaseUser.displayName || 'Pengguna',
-        isTyping
+        nextIsTyping
       );
     },
     [firebaseUser, displayName, settings.typingIndicatorsEnabled]
   );
+
+  useEffect(() => {
+    if (settings.typingIndicatorsEnabled) return;
+    if (!firebaseUser) {
+      typingWriteStateRef.current.clear();
+      return;
+    }
+    for (const [conversationId, state] of typingWriteStateRef.current) {
+      if (!state.isTyping) continue;
+      typingWriteStateRef.current.set(conversationId, { isTyping: false, writtenAtMs: Date.now() });
+      void updateFirestoreTyping(
+        conversationId,
+        firebaseUser.uid,
+        displayName || firebaseUser.displayName || 'Pengguna',
+        false
+      );
+    }
+  }, [settings.typingIndicatorsEnabled, firebaseUser, displayName]);
 
   const markConversationRead = useCallback(
     (conversationId: string) => {

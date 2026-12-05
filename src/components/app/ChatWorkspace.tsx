@@ -40,7 +40,7 @@ import {
 } from 'lucide-react';
 import { AkuAiEmblem } from './AkuAiEmblem';
 import type { JoinBarcodeMode } from './JoinBarcodeModal';
-import { WhatsAppContactModal, type ContactModalView } from './WhatsAppContactModal';
+import type { ContactModalView } from './WhatsAppContactModal';
 import type { UnsavedPeerInfo } from '../../hooks/useFirebaseHandrawina';
 import type {
   AccountProfile,
@@ -69,6 +69,9 @@ import { computeSafetyNumber } from '../../crypto/e2eeEngine';
 
 const AkuAiWorkspace = lazy(() =>
   import('./AkuAiWorkspace').then((module) => ({ default: module.AkuAiWorkspace }))
+);
+const WhatsAppContactModal = lazy(() =>
+  import('./WhatsAppContactModal').then((module) => ({ default: module.WhatsAppContactModal }))
 );
 import {
   filterConversations,
@@ -3977,35 +3980,49 @@ export function ChatWorkspace({
       )}
 
       {/* WhatsApp-Style Contacts, Add Friend by Phone & New Group Modal */}
-      <WhatsAppContactModal
-        open={showNewModal}
-        initialView={newModalView}
-        currentUserPhone={account.phoneNumber}
-        currentUserUid={account.accountId}
-        contacts={contacts}
-        directoryVisible={directoryVisible}
-        onSearchUserDirectory={onSearchUserDirectory}
-        onAddDirectoryContact={onAddDirectoryContact}
-        onSetDirectoryVisibility={onSetDirectoryVisibility}
-        onClose={() => setShowNewModal(false)}
-        onOpenQrOptional={() => {
-          setShowNewModal(false);
-          onOpenJoinBarcode('invite');
-        }}
-        onLookupPhone={onLookupPhone}
-        onSaveContactAndChat={onSaveContactAndChat}
-        onOpenChatWithContact={onOpenChatWithContact}
-        onDeleteContact={onDeleteContact}
-        onGetContactKeyFingerprint={onGetContactKeyFingerprint}
-        onRefreshContactKey={onRefreshContactKey}
-        onCreateConversation={async (params) => {
-          await onCreateConversation(params);
-          setMobileShowThread(true);
-        }}
-        onSelectConversation={(conversationId) => {
-          handleSelectConv(conversationId);
-        }}
-      />
+      {showNewModal && (
+        <Suspense
+          fallback={
+            <div
+              role="status"
+              aria-live="polite"
+              className="fixed inset-0 z-[80] grid place-items-center bg-black/70 p-4 text-sm text-stone-100"
+            >
+              Memuat kontakâ€¦
+            </div>
+          }
+        >
+          <WhatsAppContactModal
+            open
+            initialView={newModalView}
+            currentUserPhone={account.phoneNumber}
+            currentUserUid={account.accountId}
+            contacts={contacts}
+            directoryVisible={directoryVisible}
+            onSearchUserDirectory={onSearchUserDirectory}
+            onAddDirectoryContact={onAddDirectoryContact}
+            onSetDirectoryVisibility={onSetDirectoryVisibility}
+            onClose={() => setShowNewModal(false)}
+            onOpenQrOptional={() => {
+              setShowNewModal(false);
+              onOpenJoinBarcode('invite');
+            }}
+            onLookupPhone={onLookupPhone}
+            onSaveContactAndChat={onSaveContactAndChat}
+            onOpenChatWithContact={onOpenChatWithContact}
+            onDeleteContact={onDeleteContact}
+            onGetContactKeyFingerprint={onGetContactKeyFingerprint}
+            onRefreshContactKey={onRefreshContactKey}
+            onCreateConversation={async (params) => {
+              await onCreateConversation(params);
+              setMobileShowThread(true);
+            }}
+            onSelectConversation={(conversationId) => {
+              handleSelectConv(conversationId);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

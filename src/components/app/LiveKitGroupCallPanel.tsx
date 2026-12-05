@@ -309,7 +309,7 @@ export function LiveKitGroupCallPanel({
   const [incomingCalls, setIncomingCalls] = useState<GroupCallRecord[]>([]);
   const [activeGroupCall, setActiveGroupCall] = useState<ActiveGroupCall | null>(null);
   const [showAddParticipants, setShowAddParticipants] = useState(false);
-  const [addParticipantUid, setAddParticipantUid] = useState('');
+  const [addParticipantUids, setAddParticipantUids] = useState<string[]>([]);
   const [addingParticipant, setAddingParticipant] = useState(false);
   const activeGroupCallRef = useRef<ActiveGroupCall | null>(null);
   activeGroupCallRef.current = activeGroupCall;
@@ -493,7 +493,7 @@ export function LiveKitGroupCallPanel({
         setCameraOn(currentCall?.mode === 'video');
         setMeetingState('Panggilan selesai');
         setShowAddParticipants(false);
-        setAddParticipantUid('');
+        setAddParticipantUids([]);
         onActiveChange(false);
         leavingRef.current = false;
       }
@@ -840,7 +840,7 @@ export function LiveKitGroupCallPanel({
     }
   };
 
-  const addParticipantToActiveCall = async () => {
+  const addParticipantsToActiveCall = async () => {
     const call = activeGroupCallRef.current;
     if (
       !firebaseUser ||
@@ -852,11 +852,18 @@ export function LiveKitGroupCallPanel({
     ) {
       return;
     }
-    if (!addParticipantUid || call.invitedUids.includes(addParticipantUid)) {
-      setError('Pilih satu kontak baru yang belum diundang.');
+    const uniqueSelectedUids = Array.from(new Set(addParticipantUids));
+    if (
+      uniqueSelectedUids.length === 0 ||
+      uniqueSelectedUids.some((uid) => call.invitedUids.includes(uid))
+    ) {
+      setError('Pilih kontak baru yang belum diundang.');
       return;
     }
-    if (call.invitedUids.length >= GROUP_CALL_MAX_PARTICIPANTS - 1) {
+    if (
+      uniqueSelectedUids.length > remainingActiveInviteSlots ||
+      call.invitedUids.length + uniqueSelectedUids.length > GROUP_CALL_MAX_PARTICIPANTS - 1
+    ) {
       setError('Panggilan sudah mencapai batas delapan peserta.');
       return;
     }
@@ -876,7 +883,7 @@ export function LiveKitGroupCallPanel({
         recipientUid: firebaseUser.uid,
         identityPrivateKey: identity.keyPair.privateKey,
       });
-      const invitedUids = [...call.invitedUids, addParticipantUid];
+      const invitedUids = [...call.invitedUids, ...uniqueSelectedUids];
       const recipientUids = [firebaseUser.uid, ...invitedUids];
       const recipients = await Promise.all(
         recipientUids.map(async (uid) => ({
@@ -903,8 +910,8 @@ export function LiveKitGroupCallPanel({
           latest.status !== 'active' ||
           latest.hostUid !== firebaseUser.uid ||
           latest.invitedUids.join('|') !== call.invitedUids.join('|') ||
-          latest.invitedUids.includes(addParticipantUid) ||
-          latest.invitedUids.length >= GROUP_CALL_MAX_PARTICIPANTS - 1
+          uniqueSelectedUids.some((uid) => latest.invitedUids.includes(uid)) ||
+          latest.invitedUids.length + uniqueSelectedUids.length > GROUP_CALL_MAX_PARTICIPANTS - 1
         ) {
           throw new Error('Daftar peserta panggilan berubah. Muat ulang lalu coba lagi.');
         }
@@ -914,7 +921,7 @@ export function LiveKitGroupCallPanel({
           updatedAt: serverTimestamp(),
         });
       });
-      setAddParticipantUid('');
+      setAddParticipantUids([]);
       setShowAddParticipants(false);
     } catch (addError) {
       console.error('Failed to add a participant to the active call:', {
@@ -1254,7 +1261,7 @@ export function LiveKitGroupCallPanel({
                     type="button"
                     onClick={() => {
                       setShowAddParticipants((shown) => !shown);
-                      setAddParticipantUid('');
+                      setAddParticipantUids([]);
                       setError(null);
                     }}
                     className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/40 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-amber-100 hover:bg-amber-400/20"
@@ -1269,7 +1276,7 @@ export function LiveKitGroupCallPanel({
                   <div>
                     <p className="text-sm font-semibold text-stone-100">Undang ke panggilan aktif</p>
                     <p className="mt-1 text-xs text-stone-400">
-                      Pilih satu kontak. Maksimal {GROUP_CALL_MAX_PARTICIPANTS} peserta termasuk kamu.
+                      Pilih hingga {remainingActiveInviteSlots} kontak. Maksimal {GROUP_CALL_MAX_PARTICIPANTS} peserta termasuk kamu.
                     </p>
                   </div>
                   <div className="max-h-44 divide-y divide-stone-800 overflow-y-auto rounded-md border border-stone-800">
@@ -1279,10 +1286,19 @@ export function LiveKitGroupCallPanel({
                         className="flex cursor-pointer items-center gap-3 px-3 py-2.5 hover:bg-stone-800/70"
                       >
                         <input
-                          type="radio"
-                          name="active-call-participant"
-                          checked={addParticipantUid === contact.contactUid}
-                          onChange={() => setAddParticipantUid(contact.contactUid)}
+                          type="checkbox"
+                          checked={addParticipantUids.includes(contact.contactUid)}
+                          disabled={
+                            !addParticipantUids.includes(contact.contactUid) &&
+                            addParticipantUids.length >= remainingActiveInviteSlots
+                          }
+                          onChange={(event) => {
+                            setAddParticipantUids((current) =>
+                              event.target.checked
+                                ? [...current, contact.contactUid]
+                                : current.filter((uid) => uid !== contact.contactUid)
+                            );
+                          }}
                           className="accent-amber-400"
                         />
                         <span className="min-w-0">
@@ -1302,7 +1318,7 @@ export function LiveKitGroupCallPanel({
                       disabled={addingParticipant}
                       onClick={() => {
                         setShowAddParticipants(false);
-                        setAddParticipantUid('');
+                        setAddParticipantUids([]);
                       }}
                       className="rounded-md border border-stone-700 px-3 py-2 text-xs text-stone-200 hover:bg-stone-800 disabled:opacity-50"
                     >
@@ -1310,11 +1326,13 @@ export function LiveKitGroupCallPanel({
                     </button>
                     <button
                       type="button"
-                      disabled={addingParticipant || !addParticipantUid}
-                      onClick={() => void addParticipantToActiveCall()}
+                      disabled={addingParticipant || addParticipantUids.length === 0}
+                      onClick={() => void addParticipantsToActiveCall()}
                       className="rounded-md bg-amber-400 px-3 py-2 text-xs font-semibold text-stone-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      {addingParticipant ? 'Mengirim undangan...' : 'Undang'}
+                      {addingParticipant
+                        ? 'Mengirim undangan...'
+                        : `Undang${addParticipantUids.length ? ` (${addParticipantUids.length})` : ''}`}
                     </button>
                   </div>
                 </div>

@@ -737,19 +737,61 @@ service cloud.firestore {
         && (inviteCount < 7 || isSavedContactOrCurrentCallPeer(ownerUid, invitedUids[6], sourcePeerUid));
     }
 
-    function isSingleNewSavedGroupInvite(ownerUid, existingInvitedUids, incomingInvitedUids) {
+    function areNewSavedGroupInvitesValid(ownerUid, existingInvitedUids, incomingInvitedUids) {
       let existingCount = existingInvitedUids.size();
+      let incomingCount = incomingInvitedUids.size();
       return existingCount < 7
-        && incomingInvitedUids.size() == existingCount + 1
+        && incomingCount > existingCount
+        && incomingCount <= 7
         && incomingInvitedUids.hasAll(existingInvitedUids)
-        && !(incomingInvitedUids[existingCount] in existingInvitedUids)
         && (existingCount < 1 || incomingInvitedUids[0] == existingInvitedUids[0])
         && (existingCount < 2 || incomingInvitedUids[1] == existingInvitedUids[1])
         && (existingCount < 3 || incomingInvitedUids[2] == existingInvitedUids[2])
         && (existingCount < 4 || incomingInvitedUids[3] == existingInvitedUids[3])
         && (existingCount < 5 || incomingInvitedUids[4] == existingInvitedUids[4])
         && (existingCount < 6 || incomingInvitedUids[5] == existingInvitedUids[5])
-        && isSavedContact(ownerUid, incomingInvitedUids[existingCount]);
+        && !(incomingInvitedUids[existingCount] in existingInvitedUids)
+        && isSavedContact(ownerUid, incomingInvitedUids[existingCount])
+        && (incomingCount < existingCount + 2
+          || (
+            !(incomingInvitedUids[existingCount + 1] in existingInvitedUids)
+            && incomingInvitedUids[existingCount + 1] != incomingInvitedUids[existingCount]
+            && isSavedContact(ownerUid, incomingInvitedUids[existingCount + 1])
+          ))
+        && (incomingCount < existingCount + 3
+          || (
+            !(incomingInvitedUids[existingCount + 2] in existingInvitedUids)
+            && incomingInvitedUids[existingCount + 2] != incomingInvitedUids[existingCount]
+            && incomingInvitedUids[existingCount + 2] != incomingInvitedUids[existingCount + 1]
+            && isSavedContact(ownerUid, incomingInvitedUids[existingCount + 2])
+          ))
+        && (incomingCount < existingCount + 4
+          || (
+            !(incomingInvitedUids[existingCount + 3] in existingInvitedUids)
+            && incomingInvitedUids[existingCount + 3] != incomingInvitedUids[existingCount]
+            && incomingInvitedUids[existingCount + 3] != incomingInvitedUids[existingCount + 1]
+            && incomingInvitedUids[existingCount + 3] != incomingInvitedUids[existingCount + 2]
+            && isSavedContact(ownerUid, incomingInvitedUids[existingCount + 3])
+          ))
+        && (incomingCount < existingCount + 5
+          || (
+            !(incomingInvitedUids[existingCount + 4] in existingInvitedUids)
+            && incomingInvitedUids[existingCount + 4] != incomingInvitedUids[existingCount]
+            && incomingInvitedUids[existingCount + 4] != incomingInvitedUids[existingCount + 1]
+            && incomingInvitedUids[existingCount + 4] != incomingInvitedUids[existingCount + 2]
+            && incomingInvitedUids[existingCount + 4] != incomingInvitedUids[existingCount + 3]
+            && isSavedContact(ownerUid, incomingInvitedUids[existingCount + 4])
+          ))
+        && (incomingCount < existingCount + 6
+          || (
+            !(incomingInvitedUids[existingCount + 5] in existingInvitedUids)
+            && incomingInvitedUids[existingCount + 5] != incomingInvitedUids[existingCount]
+            && incomingInvitedUids[existingCount + 5] != incomingInvitedUids[existingCount + 1]
+            && incomingInvitedUids[existingCount + 5] != incomingInvitedUids[existingCount + 2]
+            && incomingInvitedUids[existingCount + 5] != incomingInvitedUids[existingCount + 3]
+            && incomingInvitedUids[existingCount + 5] != incomingInvitedUids[existingCount + 4]
+            && isSavedContact(ownerUid, incomingInvitedUids[existingCount + 5])
+          ));
     }
 
     function isValidGroupCallCreate(callId, data) {
@@ -1213,7 +1255,7 @@ service cloud.firestore {
             existing().status == 'active'
             && existing().hostUid == request.auth.uid
             && incoming().status == existing().status
-            && isSingleNewSavedGroupInvite(request.auth.uid, existing().invitedUids, incoming().invitedUids)
+            && areNewSavedGroupInvitesValid(request.auth.uid, existing().invitedUids, incoming().invitedUids)
             && !(incoming().hostUid in incoming().invitedUids)
             && incoming().acceptedUids == existing().acceptedUids
             && incoming().declinedUids == existing().declinedUids

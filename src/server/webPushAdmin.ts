@@ -24,9 +24,22 @@ export interface WebPushSubscription {
 export class WebPushConfigurationError extends Error {}
 export class WebPushAuthorizationError extends Error {}
 
-export function isValidWebPushSubscription(value: unknown): value is WebPushSubscription {
+function normalizeWebPushKey(value: unknown, expectedBytes: number): string | null {
+  if (
+    typeof value !== 'string' ||
+    value.length > 256 ||
+    !/^[A-Za-z0-9+/_-]+={0,2}$/.test(value)
+  ) {
+    return null;
+  }
+  const base64url = value.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  const decoded = Buffer.from(base64url, 'base64url');
+  return decoded.byteLength === expectedBytes ? decoded.toString('base64url') : null;
+}
+
+export function normalizeWebPushSubscription(value: unknown): WebPushSubscription | null {
   if (!value || typeof value !== 'object' || !('endpoint' in value) || !('keys' in value)) {
-    return false;
+    return null;
   }
 
   const endpoint = value.endpoint;
@@ -37,19 +50,19 @@ export function isValidWebPushSubscription(value: unknown): value is WebPushSubs
     !keys ||
     typeof keys !== 'object' ||
     !('p256dh' in keys) ||
-    !('auth' in keys) ||
-    typeof keys.p256dh !== 'string' ||
-    typeof keys.auth !== 'string' ||
-    !/^[A-Za-z0-9_-]{16,256}$/.test(keys.p256dh) ||
-    !/^[A-Za-z0-9_-]{16,128}$/.test(keys.auth)
+    !('auth' in keys)
   ) {
-    return false;
+    return null;
   }
+
+  const p256dh = normalizeWebPushKey(keys.p256dh, 65);
+  const auth = normalizeWebPushKey(keys.auth, 16);
+  if (!p256dh || !auth) return null;
 
   try {
     const url = new URL(endpoint);
     const hostname = url.hostname.toLowerCase();
-    return (
+    const validEndpoint = (
       url.protocol === 'https:' &&
       !url.username &&
       !url.password &&
@@ -60,9 +73,14 @@ export function isValidWebPushSubscription(value: unknown): value is WebPushSubs
         hostname === 'notify.windows.com' ||
         hostname.endsWith('.notify.windows.com'))
     );
+    return validEndpoint ? { endpoint, keys: { p256dh, auth } } : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isValidWebPushSubscription(value: unknown): value is WebPushSubscription {
+  return normalizeWebPushSubscription(value) !== null;
 }
 
 export function isAuthorizedWebPushMessage(params: {

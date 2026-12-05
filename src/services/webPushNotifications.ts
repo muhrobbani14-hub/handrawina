@@ -45,14 +45,23 @@ function encodeApplicationServerKey(value: ArrayBuffer): string {
 
 function getSubscriptionData(subscription: PushSubscription): WebPushSubscriptionData {
   const data = subscription.toJSON();
-  const p256dh = data.keys?.p256dh;
-  const authKey = data.keys?.auth;
+  const p256dh = data.keys?.p256dh ?? (() => {
+    const key = subscription.getKey('p256dh');
+    return key ? encodeApplicationServerKey(key) : undefined;
+  })();
+  const authKey = data.keys?.auth ?? (() => {
+    const key = subscription.getKey('auth');
+    return key ? encodeApplicationServerKey(key) : undefined;
+  })();
   if (!subscription.endpoint || !p256dh || !authKey) {
     throw new Error('Browser tidak menghasilkan data langganan Web Push yang lengkap.');
   }
   return {
     endpoint: subscription.endpoint,
-    keys: { p256dh, auth: authKey },
+    keys: {
+      p256dh: normalizeBase64Url(p256dh),
+      auth: normalizeBase64Url(authKey),
+    },
   };
 }
 

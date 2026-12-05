@@ -2,7 +2,7 @@ import express, { type Request, type Response } from 'express';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import { verifyFirebaseIdToken } from './firebaseIdToken.ts';
 import {
-  isValidWebPushSubscription,
+  normalizeWebPushSubscription,
   registerWebPushSubscription,
   sendWebPushForCall,
   sendWebPushForMessage,
@@ -110,10 +110,11 @@ export function createWebPushApi(
     res.set('Cache-Control', 'private, no-store');
     try {
       const user = await authenticateRequest(req, verifyIdToken);
-      if (!isValidWebPushSubscription(req.body?.subscription)) {
+      const subscription = normalizeWebPushSubscription(req.body?.subscription);
+      if (!subscription) {
         throw new ApiError(400, 'Langganan Web Push tidak valid.');
       }
-      await registerSubscription(user.uid, req.body.subscription);
+      await registerSubscription(user.uid, subscription);
       res.status(201).json({ ok: true });
     } catch (error) {
       const response = getErrorResponse(error);
@@ -127,15 +128,18 @@ export function createWebPushApi(
       const user = await authenticateRequest(req, verifyIdToken);
       const hasSubscription = req.body?.subscription !== undefined;
       const hasLegacyToken = req.body?.token !== undefined;
+      const subscription = hasSubscription
+        ? normalizeWebPushSubscription(req.body.subscription)
+        : null;
       if (
         (!hasSubscription && !hasLegacyToken) ||
-        (hasSubscription && !isValidWebPushSubscription(req.body.subscription)) ||
+        (hasSubscription && !subscription) ||
         (hasLegacyToken && !isValidLegacyToken(req.body.token))
       ) {
         throw new ApiError(400, 'Data langganan notifikasi tidak valid.');
       }
       if (hasSubscription) {
-        await unregisterSubscription(user.uid, req.body.subscription);
+        await unregisterSubscription(user.uid, subscription!);
       }
       if (hasLegacyToken) {
         await unregisterLegacyToken(user.uid, req.body.token.trim());

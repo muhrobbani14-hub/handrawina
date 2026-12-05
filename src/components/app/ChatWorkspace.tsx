@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
@@ -371,6 +371,21 @@ export function ChatWorkspace({
   const [replyJumpedMessageId, setReplyJumpedMessageId] = useState<string | null>(null);
 
   const [draftText, setDraftText] = useState('');
+  const draftTextRef = useRef(draftText);
+  draftTextRef.current = draftText;
+  const draftConversationIdRef = useRef(activeConvId);
+  const draftsByConversationRef = useRef(new Map<string, string>());
+  const preEditDraftsRef = useRef(new Map<string, string>());
+  const editingConversationIdRef = useRef<string | null>(null);
+  const saveDraftForConversation = (conversationId: string, value: string) => {
+    if (value.length > 0) draftsByConversationRef.current.set(conversationId, value);
+    else draftsByConversationRef.current.delete(conversationId);
+  };
+  const setActiveDraftText = (value: string) => {
+    draftTextRef.current = value;
+    if (activeConvId) saveDraftForConversation(activeConvId, value);
+    setDraftText(value);
+  };
   const [sending, setSending] = useState(false);
   const [sendingAttachment, setSendingAttachment] = useState<{
     name: string;
@@ -698,15 +713,24 @@ export function ChatWorkspace({
   };
 
   const handleStartEditingMessage = (message: ChatMessage) => {
+    if (activeConvId) {
+      preEditDraftsRef.current.set(activeConvId, draftTextRef.current);
+      editingConversationIdRef.current = activeConvId;
+    }
     setEditingMessage(message);
-    setDraftText(message.plaintext);
+    setActiveDraftText(message.plaintext);
     setReplyingTo(null);
     setChatActionError(null);
   };
 
   const handleCancelEditingMessage = () => {
+    const previousDraft = activeConvId
+      ? preEditDraftsRef.current.get(activeConvId) ?? ''
+      : '';
+    if (activeConvId) preEditDraftsRef.current.delete(activeConvId);
+    editingConversationIdRef.current = null;
     setEditingMessage(null);
-    setDraftText('');
+    setActiveDraftText(previousDraft);
   };
 
   const handleToggleArchive = async (conversationId: string) => {
@@ -974,14 +998,32 @@ export function ChatWorkspace({
         .reverse(),
     [sharedAttachments, sharedMediaFilter]
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const previousConversationId = draftConversationIdRef.current;
+    if (previousConversationId && previousConversationId !== activeConvId) {
+      if (editingConversationIdRef.current === previousConversationId) {
+        saveDraftForConversation(
+          previousConversationId,
+          preEditDraftsRef.current.get(previousConversationId) ?? ''
+        );
+        preEditDraftsRef.current.delete(previousConversationId);
+        editingConversationIdRef.current = null;
+      } else {
+        saveDraftForConversation(previousConversationId, draftTextRef.current);
+      }
+    }
+    const nextDraft = activeConvId
+      ? draftsByConversationRef.current.get(activeConvId) ?? ''
+      : '';
+    draftConversationIdRef.current = activeConvId;
+    draftTextRef.current = nextDraft;
+    setDraftText(nextDraft);
     setShowSharedMedia(false);
     setShowStarredMessages(false);
     setSharedMediaFilter('media');
     setReplyJumpedMessageId(null);
     if (editingMessage) {
       setEditingMessage(null);
-      setDraftText('');
     }
   }, [activeConvId]);
   useEffect(() => {
@@ -1139,6 +1181,8 @@ export function ChatWorkspace({
       setChatActionError('Kontak ini diblokir. Buka blokir dulu untuk mengirim pesan.');
       return;
     }
+    const sendingConversationId = activeConv.id;
+    const isEditing = Boolean(editingMessage);
     const content = draftText.trim();
     setSending(true);
     try {
@@ -1147,6 +1191,8 @@ export function ChatWorkspace({
         if (!onEditMessage) throw new Error('Fitur edit pesan tidak tersedia pada sesi ini.');
         await onEditMessage(editingMessage, content);
         setEditingMessage(null);
+        preEditDraftsRef.current.delete(sendingConversationId);
+        editingConversationIdRef.current = null;
       } else {
         onTypingChange(activeConv.id, false);
         await onSendMessage({
@@ -1169,7 +1215,11 @@ export function ChatWorkspace({
         });
         setReplyingTo(null);
       }
-      setDraftText('');
+      if (activeConvId === sendingConversationId) {
+        setActiveDraftText('');
+      } else if (!isEditing) {
+        draftsByConversationRef.current.delete(sendingConversationId);
+      }
     } catch (error) {
       setChatActionError(error instanceof Error ? error.message : 'Pesan gagal disimpan.');
     } finally {
@@ -2030,7 +2080,7 @@ export function ChatWorkspace({
             onCopyToChat={
               activeConv
                 ? (text) => {
-                    setDraftText(text);
+                    setActiveDraftText(text);
                     onCloseAkuAi();
                     setMobileShowThread(true);
                   }
@@ -3067,7 +3117,7 @@ export function ChatWorkspace({
                     value={draftText}
                     disabled={activePeerBlocked && !editingMessage}
                     onChange={(e) => {
-                      setDraftText(e.target.value);
+                      setActiveDraftText(e.target.value);
                       onTypingChange(activeConv.id, e.target.value.length > 0);
                     }}
                     placeholder={

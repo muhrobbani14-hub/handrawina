@@ -1529,7 +1529,12 @@ service cloud.firestore {
           )
         )
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && (
+          incoming().updatedAt == request.time
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'typingUid', 'typingName', 'typingExpiresAtMs'
+          ])
+        )
         && (
           // Action 1: Update last message metadata
           (
@@ -1541,9 +1546,15 @@ service cloud.firestore {
           ||
           // Action 2: Update typing indicator
           (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'typingUid', 'typingName', 'typingExpiresAtMs', 'updatedAt'
-            ])
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'typingUid', 'typingName', 'typingExpiresAtMs'
+              ])
+              || incoming().diff(existing()).affectedKeys().hasOnly([
+                'typingUid', 'typingName', 'typingExpiresAtMs', 'updatedAt'
+              ])
+            )
+            && (incoming().typingUid == '' || incoming().typingUid == request.auth.uid)
           )
           ||
           // Action 3: Refresh peer key/profile/phone metadata in direct chat

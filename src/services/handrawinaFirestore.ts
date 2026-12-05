@@ -2199,7 +2199,6 @@ export async function updateFirestoreTyping(
       typingUid: isTyping ? sanitizeFirestoreId(currentUid, 'user') : '',
       typingName: isTyping ? clampStr(displayName, 80, '') : '',
       typingExpiresAtMs: isTyping ? Date.now() + 6_000 : 0,
-      updatedAt: serverTimestamp(),
     });
   } catch {
     // Non-critical typing updates fail silently

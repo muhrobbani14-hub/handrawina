@@ -43,6 +43,8 @@ import {
   LEGACY_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES,
   MAX_CHAT_ATTACHMENT_CHUNK_COUNT,
   MAX_CHAT_ATTACHMENT_SIZE_BYTES,
+  PREVIOUS_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES,
+  MAX_CHAT_ATTACHMENT_SIZE_MIB,
 } from '../types/handrawina';
 import {
   decryptE2eePayloadForRecipient,
@@ -118,7 +120,7 @@ const ATTACHMENT_CHUNK_SIZE_BYTES = CHAT_ATTACHMENT_CHUNK_SIZE_BYTES;
 const MAX_ATTACHMENT_CHUNK_COUNT = MAX_CHAT_ATTACHMENT_CHUNK_COUNT;
 const MAX_LEGACY_ATTACHMENT_CHUNK_COUNT = 256;
 const MAX_STORED_ATTACHMENT_CHUNK_COUNT = 512;
-const MAX_ATTACHMENT_CHUNK_BASE64_LENGTH = 700_000;
+const MAX_ATTACHMENT_CHUNK_BASE64_LENGTH = 1_010_000;
 const ATTACHMENT_CHUNK_BATCH_SIZE = 8;
 
 async function commitAttachmentChunkBatch(
@@ -208,9 +210,15 @@ function isEncryptedMediaAttachment(value: unknown): value is EncryptedMediaAtta
     attachment.fileKeyBase64.length === 44 &&
     typeof attachment.ivBase64 === 'string' &&
     attachment.ivBase64.length === 16 &&
-    (chunkSizeBytes === LEGACY_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES ||
+    typeof chunkSizeBytes === 'number' &&
+    [
+      LEGACY_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES,
+      PREVIOUS_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES,
+      CHAT_ATTACHMENT_CHUNK_SIZE_BYTES,
+    ].includes(chunkSizeBytes) &&
+    (!isChunkedEncryption ||
+      chunkSizeBytes === PREVIOUS_CHAT_ATTACHMENT_CHUNK_SIZE_BYTES ||
       chunkSizeBytes === CHAT_ATTACHMENT_CHUNK_SIZE_BYTES) &&
-    (!isChunkedEncryption || chunkSizeBytes === CHAT_ATTACHMENT_CHUNK_SIZE_BYTES) &&
     typeof attachment.chunkCount === 'number' &&
     Number.isInteger(attachment.chunkCount) &&
     attachment.chunkCount >= 1 &&
@@ -1544,7 +1552,7 @@ export async function sendFirestoreEncryptedMessage(params: {
     throw new Error('Lampiran hanya dapat dikirim sebagai pesan media atau suara.');
   }
   if (params.attachment && params.attachment.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-    throw new Error('Ukuran lampiran maksimal 100 MiB.');
+    throw new Error(`Ukuran lampiran maksimal ${MAX_CHAT_ATTACHMENT_SIZE_MIB} MiB.`);
   }
   if (params.attachment && !params.attachment.name.trim()) {
     throw new Error('Nama lampiran tidak valid.');

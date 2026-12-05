@@ -50,7 +50,10 @@ import type {
   ConversationKind,
   EncryptedMediaAttachment,
 } from '../../types/handrawina';
-import { MAX_CHAT_ATTACHMENT_SIZE_BYTES } from '../../types/handrawina';
+import {
+  MAX_CHAT_ATTACHMENT_SIZE_BYTES,
+  MAX_CHAT_ATTACHMENT_SIZE_MIB,
+} from '../../types/handrawina';
 import type {
   PhoneDirectoryRecord,
   SavedContactRecord,
@@ -79,7 +82,7 @@ const MAX_STARRED_MESSAGES_PER_CONVERSATION = 500;
 const MAX_HIDDEN_MESSAGES_PER_CONVERSATION = 2000;
 const MAX_PINNED_MESSAGES_PER_CONVERSATION = 3;
 const MAX_CHAT_ATTACHMENT_FILES_PER_BATCH = 10;
-const MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES = 100 * 1024 * 1024;
+const MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES = MAX_CHAT_ATTACHMENT_SIZE_BYTES + 16;
 const VOICE_RECORDING_BITRATE = 32_000;
 const PREVIEWABLE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 const PREVIEWABLE_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm'];
@@ -1327,7 +1330,7 @@ export function ChatWorkspace({
         if (voiceBytesRef.current + event.data.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
           cancelVoiceRecordingRef.current = true;
           if (componentMountedRef.current) {
-            setAttachmentError('Rekaman mencapai batas lampiran 100 MiB dan dihentikan.');
+            setAttachmentError(`Rekaman mencapai batas lampiran ${MAX_CHAT_ATTACHMENT_SIZE_MIB} MiB dan dihentikan.`);
           }
           if (recorder.state === 'recording') recorder.stop();
           return;
@@ -1371,7 +1374,7 @@ export function ChatWorkspace({
           return;
         }
         if (recorded.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES) {
-          setAttachmentError('Rekaman melebihi batas lampiran 100 MiB.');
+          setAttachmentError(`Rekaman melebihi batas lampiran ${MAX_CHAT_ATTACHMENT_SIZE_MIB} MiB.`);
           return;
         }
 
@@ -1494,12 +1497,12 @@ export function ChatWorkspace({
     }
     const oversizedFile = files.find((file) => file.size > MAX_CHAT_ATTACHMENT_SIZE_BYTES);
     if (oversizedFile) {
-      setAttachmentError(`"${oversizedFile.name}" melebihi batas 100 MiB per berkas.`);
+      setAttachmentError(`"${oversizedFile.name}" melebihi batas ${MAX_CHAT_ATTACHMENT_SIZE_MIB} MiB per berkas.`);
       return;
     }
     const batchSize = files.reduce((total, file) => total + file.size, 0);
     if (batchSize > MAX_CHAT_ATTACHMENT_BATCH_SIZE_BYTES) {
-      setAttachmentError('Total pilihan melebihi batas 100 MiB per pengiriman. Pilih lebih sedikit berkas.');
+      setAttachmentError(`Total pilihan melebihi batas ${MAX_CHAT_ATTACHMENT_SIZE_MIB} MiB per pengiriman. Pilih lebih sedikit berkas.`);
       return;
     }
 
@@ -3155,7 +3158,7 @@ export function ChatWorkspace({
                     onClick={() => fileInputRef.current?.click()}
                     disabled={Boolean(editingMessage) || sending || activePeerBlocked}
                     aria-label="Lampirkan beberapa foto atau berkas terenkripsi"
-                    title="Maksimal 100 MiB per berkas dan per pengiriman; isi berkas dienkripsi sebelum disimpan"
+                    title={`Maksimal ${MAX_CHAT_ATTACHMENT_SIZE_MIB} MiB per berkas dan per pengiriman; isi berkas dienkripsi sebelum disimpan`}
                     className="p-2 text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-40 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <Paperclip className="w-4 h-4" />

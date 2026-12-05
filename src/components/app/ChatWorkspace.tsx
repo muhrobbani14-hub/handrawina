@@ -85,6 +85,7 @@ const PREVIEWABLE_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', '
 const PREVIEWABLE_VIDEO_MIME_TYPES = ['video/mp4', 'video/webm'];
 const FAVORITES_STORAGE_KEY = 'handrawina:conversation-favorites:v1';
 const ARCHIVED_STORAGE_KEY = 'handrawina:archived-conversations:v1';
+let activeVoiceNoteAudio: HTMLAudioElement | null = null;
 
 type FailedAttachmentRetry = {
   file: File;
@@ -226,6 +227,31 @@ function EncryptedVoiceNote({
   useEffect(() => {
     return () => {
       if (audioUrl) URL.revokeObjectURL(audioUrl);
+    };
+  }, [audioUrl]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !audioUrl) return;
+
+    const stopOtherVoiceNote = () => {
+      if (activeVoiceNoteAudio && activeVoiceNoteAudio !== audio) {
+        activeVoiceNoteAudio.pause();
+      }
+      activeVoiceNoteAudio = audio;
+    };
+    const releaseActiveVoiceNote = () => {
+      if (activeVoiceNoteAudio === audio) activeVoiceNoteAudio = null;
+    };
+    audio.addEventListener('play', stopOtherVoiceNote);
+    audio.addEventListener('pause', releaseActiveVoiceNote);
+    audio.addEventListener('ended', releaseActiveVoiceNote);
+    return () => {
+      audio.pause();
+      audio.removeEventListener('play', stopOtherVoiceNote);
+      audio.removeEventListener('pause', releaseActiveVoiceNote);
+      audio.removeEventListener('ended', releaseActiveVoiceNote);
+      releaseActiveVoiceNote();
     };
   }, [audioUrl]);
 

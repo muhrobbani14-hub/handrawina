@@ -46,6 +46,7 @@ import { AkuAiEmblem } from './components/app/AkuAiEmblem';
 import { AuthGateScreen } from './components/app/AuthGateScreen';
 import { useFirebaseHandrawina } from './hooks/useFirebaseHandrawina';
 import { connectLiveKitDirectCall } from './services/liveKitDirectCall';
+import { isWebPushClientConfigured, notifyWebPushIncomingCall } from './services/webPushNotifications';
 import {
   deleteFirestoreMessageForEveryone,
   editFirestoreTextMessage,
@@ -227,8 +228,18 @@ export default function App() {
   // Synchronize activeConvId with real Firestore conversations when logged in
   useEffect(() => {
     if (!isCloudMultiUser) return;
-    if (cloud.conversations.length === 0) return;
     const notificationUrl = new URL(window.location.href);
+    const incomingCallRoom = notificationUrl.searchParams.get('incomingCallRoom');
+    if (incomingCallRoom && /^[a-zA-Z0-9_-]{1,128}$/.test(incomingCallRoom)) {
+      notificationUrl.searchParams.delete('incomingCallRoom');
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${notificationUrl.pathname}${notificationUrl.search}${notificationUrl.hash}`
+      );
+      setActiveTab('calls');
+    }
+    if (cloud.conversations.length === 0) return;
     const notificationConversationId = notificationUrl.searchParams.get('conversationId');
     if (notificationConversationId) {
       const targetConversation = cloud.conversations.find(
@@ -611,6 +622,14 @@ export default function App() {
           localStream,
           onCallRoomReady: () => {
             directCallRoomCreatedRef.current = call.roomCode;
+            if ((call.direction ?? 'outgoing') === 'outgoing' && isWebPushClientConfigured()) {
+              void notifyWebPushIncomingCall({
+                callRoomCode: call.roomCode,
+                callType: 'direct',
+              }).catch((error) => {
+                console.error('Incoming call push notification failed:', error);
+              });
+            }
           },
           onRemoteStream: setRemoteStream,
           onRemoteAudioTrack: setRemoteAudioTrack,

@@ -231,6 +231,13 @@ export async function notifyWebPushRecipients(params: {
   await postPushRequest('/api/push/notify-message', params);
 }
 
+export async function notifyWebPushIncomingCall(params: {
+  callRoomCode: string;
+  callType: 'direct' | 'group';
+}): Promise<void> {
+  await postPushRequest('/api/push/notify-call', params);
+}
+
 export function hasSavedWebPushSubscription(): boolean {
   return (
     typeof window !== 'undefined' &&

@@ -377,3 +377,129 @@ export async function sendWebPushForMessage(params: {
     throw error;
   }
 }
+
+export async function sendWebPushForCall(params: {
+  senderUid: string;
+  callRoomCode: string;
+  callType: 'direct' | 'group';
+}): Promise<void> {
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(params.callRoomCode)) {
+    throw new WebPushAuthorizationError('Identitas panggilan tidak valid.');
+  }
+
+  const firestore = getAdminFirestore();
+  const collectionName = params.callType === 'group' ? 'groupCallRooms' : 'callRooms';
+  const callRef = firestore.collection(collectionName).doc(params.callRoomCode);
+  const callSnapshot = await callRef.get();
+  if (!callSnapshot.exists) {
+    throw new WebPushAuthorizationError('Panggilan tidak ditemukan.');
+  }
+
+  const call = callSnapshot.data() ?? {};
+  let recipientUids: string[] = [];
+  if (params.callType === 'direct') {
+    const participantIds = Array.isArray(call.participantIds) ? call.participantIds : [];
+    if (
+      call.hostUid !== params.senderUid ||
+      !participantIds.includes(params.senderUid) ||
+      participantIds.length !== 2
+    ) {
+      throw new WebPushAuthorizationError('Akun tidak berwenang mengirim notifikasi panggilan ini.');
+    }
+    if (call.status !== 'ringing') return;
+    if (
+      typeof call.conversationId !== 'string' ||
+      !/^[a-zA-Z0-9_-]{1,128}$/.test(call.conversationId)
+    ) {
+      throw new WebPushAuthorizationError('Akun tidak berwenang mengirim notifikasi panggilan ini.');
+    }
+    const conversationSnapshot = await firestore.collection('conversations').doc(call.conversationId).get();
+    const conversation = conversationSnapshot.data();
+    if (
+      !conversationSnapshot.exists ||
+      conversation?.kind !== 'direct' ||
+      !Array.isArray(conversation.participantIds) ||
+      !participantIds.every((uid) => conversation.participantIds.includes(uid))
+    ) {
+      throw new WebPushAuthorizationError('Panggilan tidak cocok dengan obrolan langsung.');
+    }
+    const peerUid = participantIds.find((uid): uid is string => typeof uid === 'string' && uid !== params.senderUid);
+    if (!peerUid || !/^[a-zA-Z0-9_-]{1,128}$/.test(peerUid)) return;
+    const [senderBlock, recipientBlock] = await Promise.all([
+      firestore.collection('users').doc(params.senderUid).collection('blockedUsers').doc(peerUid).get(),
+      firestore.collection('users').doc(peerUid).collection('blockedUsers').doc(params.senderUid).get(),
+    ]);
+    if (senderBlock.exists || recipientBlock.exists) return;
+    recipientUids = [peerUid];
+  } else {
+    const invitedUids = Array.isArray(call.invitedUids) ? call.invitedUids : [];
+    if (
+      call.hostUid !== params.senderUid ||
+      !invitedUids.length ||
+      invitedUids.some((uid) => typeof uid !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid))
+    ) {
+      throw new WebPushAuthorizationError('Akun tidak berwenang mengirim notifikasi panggilan grup ini.');
+    }
+    if (call.status !== 'ringing') return;
+    recipientUids = Array.from(new Set(invitedUids as string[])).filter((uid) => uid !== params.senderUid);
+  }
+
+  const subscriptionSnapshots = await Promise.all(
+    recipientUids.map((uid) => getNotificationSubscriptionCollection(uid).get())
+  );
+  const subscriptionDocuments = subscriptionSnapshots.flatMap((snapshot) =>
+    snapshot.docs.flatMap((document) => {
+      const subscription = document.data().subscription;
+      return isValidWebPushSubscription(subscription)
+        ? [{ subscription, ref: document.ref }]
+        : [];
+    })
+  );
+  const uniqueSubscriptions = Array.from(
+    new Map(subscriptionDocuments.map((entry) => [entry.subscription.endpoint, entry])).values()
+  );
+  if (uniqueSubscriptions.length === 0) return;
+
+  getWebPushConfiguration();
+  const dispatchRef = callRef.collection('pushDispatch').doc('sent');
+  const claimed = await firestore.runTransaction(async (transaction) => {
+    const dispatch = await transaction.get(dispatchRef);
+    if (dispatch.exists) return false;
+    transaction.create(dispatchRef, {
+      senderUid: params.senderUid,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    return true;
+  });
+  if (!claimed) return;
+
+  const payload = JSON.stringify({
+    type: 'incoming-call',
+    title: 'Panggilan masuk · Handrawina',
+    body: params.callType === 'group' ? 'Kamu diundang ke panggilan grup.' : 'Kamu menerima panggilan langsung.',
+    callRoomCode: params.callRoomCode,
+    callType: params.callType,
+  });
+  try {
+    const outcomes = await Promise.all(
+      uniqueSubscriptions.map(async (entry) => {
+        try {
+          await sendNotification(entry.subscription, payload, { TTL: 60 });
+          return null;
+        } catch (error) {
+          const status = getPushErrorStatus(error);
+          if (status === 404 || status === 410) {
+            await entry.ref.delete();
+            return null;
+          }
+          return error;
+        }
+      })
+    );
+    const failedPush = outcomes.find((outcome) => outcome !== null);
+    if (failedPush) throw failedPush;
+  } catch (error) {
+    await dispatchRef.delete();
+    throw error;
+  }
+}

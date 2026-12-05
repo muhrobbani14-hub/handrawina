@@ -4,6 +4,7 @@ import { verifyFirebaseIdToken } from './firebaseIdToken.ts';
 import {
   isValidWebPushSubscription,
   registerWebPushSubscription,
+  sendWebPushForCall,
   sendWebPushForMessage,
   unregisterLegacyWebPushToken,
   unregisterWebPushSubscription,
@@ -25,6 +26,11 @@ interface WebPushApiDependencies {
     senderUid: string;
     conversationId: string;
     messageId: string;
+  }) => Promise<void>;
+  notifyCall?: (params: {
+    senderUid: string;
+    callRoomCode: string;
+    callType: 'direct' | 'group';
   }) => Promise<void>;
 }
 
@@ -98,6 +104,7 @@ export function createWebPushApi(
   const unregisterLegacyToken =
     dependencies.unregisterLegacyToken ?? unregisterLegacyWebPushToken;
   const notifyMessage = dependencies.notifyMessage ?? sendWebPushForMessage;
+  const notifyCall = dependencies.notifyCall ?? sendWebPushForCall;
 
   router.post('/api/push/register', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -151,6 +158,28 @@ export function createWebPushApi(
         senderUid: user.uid,
         conversationId: req.body.conversationId,
         messageId: req.body.messageId,
+      });
+      res.json({ ok: true });
+    } catch (error) {
+      const response = getErrorResponse(error);
+      res.status(response.status).json({ error: response.message });
+    }
+  });
+
+  router.post('/api/push/notify-call', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      const user = await authenticateRequest(req, verifyIdToken);
+      if (
+        !isValidFirestoreId(req.body?.callRoomCode) ||
+        !['direct', 'group'].includes(req.body?.callType)
+      ) {
+        throw new ApiError(400, 'Identitas panggilan tidak valid.');
+      }
+      await notifyCall({
+        senderUid: user.uid,
+        callRoomCode: req.body.callRoomCode,
+        callType: req.body.callType,
       });
       res.json({ ok: true });
     } catch (error) {

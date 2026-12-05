@@ -39,6 +39,7 @@ import {
 } from '../../crypto/liveKitCallKey';
 import { loadOrCreateUserIdentityKey } from '../../services/handrawinaFirestore';
 import { loadVerifiedCallPublicKey } from '../../services/liveKitCallIdentity';
+import { isWebPushClientConfigured, notifyWebPushIncomingCall } from '../../services/webPushNotifications';
 import {
   createE2EELiveKitRoom,
   enableLiveKitE2EE,
@@ -798,6 +799,14 @@ export function LiveKitGroupCallPanel({
         status: 'ringing',
         updatedAt: serverTimestamp(),
       });
+      if (isWebPushClientConfigured()) {
+        void notifyWebPushIncomingCall({
+          callRoomCode: call.callId,
+          callType: 'group',
+        }).catch((notificationError) => {
+          console.error('Incoming group call push notification failed:', notificationError);
+        });
+      }
       failureStage = 'join_livekit_room';
       await joinLiveKitRoom(
         { ...call, status: 'ringing', liveKitRoomName: access.roomName },

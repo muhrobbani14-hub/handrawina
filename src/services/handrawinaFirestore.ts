@@ -2591,6 +2591,54 @@ export function subscribeUserContacts(
   );
 }
 
+export function subscribeUserBlockedUsers(
+  uid: string,
+  onChange: (blockedUids: string[]) => void
+): Unsubscribe {
+  const safeUid = sanitizeFirestoreId(uid, 'user');
+  const path = `users/${safeUid}/blockedUsers`;
+  const blockedQuery = query(
+    collection(db, 'users', safeUid, 'blockedUsers'),
+    where('ownerUid', '==', safeUid)
+  );
+  return onSnapshot(
+    blockedQuery,
+    (snapshot) => onChange(snapshot.docs.map((item) => item.id)),
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
+export async function setFirestoreUserBlocked(
+  ownerUid: string,
+  blockedUid: string,
+  blocked: boolean
+): Promise<void> {
+  const safeOwnerUid = sanitizeFirestoreId(ownerUid, 'user');
+  const safeBlockedUid = sanitizeFirestoreId(blockedUid, 'user');
+  if (!safeOwnerUid || !safeBlockedUid || safeOwnerUid === safeBlockedUid) {
+    throw new Error('Kontak yang dipilih tidak valid untuk diblokir.');
+  }
+  const blockedRef = doc(db, 'users', safeOwnerUid, 'blockedUsers', safeBlockedUid);
+  try {
+    if (blocked) {
+      await setDoc(blockedRef, {
+        ownerUid: safeOwnerUid,
+        blockedUid: safeBlockedUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await deleteDoc(blockedRef);
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      blocked ? OperationType.WRITE : OperationType.DELETE,
+      `users/${safeOwnerUid}/blockedUsers/${safeBlockedUid}`
+    );
+  }
+}
+
 /**
  * Saves or updates a peer in /users/{ownerUid}/contacts/{contactUid} (e.g. from "Simpan ke Kontak" banner).
  */

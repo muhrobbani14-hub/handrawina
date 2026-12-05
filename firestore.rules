@@ -41,6 +41,21 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isDirectConversationPeerUnblocked(convId, participantIds) {
+      let conversation = get(/databases/$(database)/documents/conversations/$(convId)).data;
+      let participantCount = participantIds is list ? participantIds.size() : 0;
+      let peerUid = participantCount < 2
+        ? ''
+        : (participantIds[0] == request.auth.uid ? participantIds[1] : participantIds[0]);
+      return conversation.kind != 'direct'
+        || (
+          participantCount == 2
+          && request.auth.uid in participantIds
+          && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/blockedUsers/$(peerUid))
+          && !exists(/databases/$(database)/documents/users/$(peerUid)/blockedUsers/$(request.auth.uid))
+        );
+    }
+
     function isValidPhoneKey(key) {
       return key is string && key.size() >= 8 && key.size() <= 15 && key.matches('^[0-9]{8,15}$');
     }
@@ -539,6 +554,8 @@ service cloud.firestore {
           && request.auth.uid in get(/databases/$(database)/documents/callRooms/$(sourceCallRoomCode)).data.participantIds
           && sourcePeerUid in get(/databases/$(database)/documents/callRooms/$(sourceCallRoomCode)).data.participantIds
           && get(/databases/$(database)/documents/callRooms/$(sourceCallRoomCode)).data.hostUid in [request.auth.uid, sourcePeerUid]
+          && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/blockedUsers/$(sourcePeerUid))
+          && !exists(/databases/$(database)/documents/users/$(sourcePeerUid)/blockedUsers/$(request.auth.uid))
         );
     }
 
@@ -870,6 +887,34 @@ service cloud.firestore {
           && isValidId(conversationId)
           && request.auth.uid == userId
           && resource.data.ownerUid == request.auth.uid;
+      }
+
+      match /blockedUsers/{blockedUid} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && request.auth.uid == userId
+          && resource.data.ownerUid == request.auth.uid;
+        allow list: if isSignedIn()
+          && isValidId(userId)
+          && request.auth.uid == userId
+          && resource.data.ownerUid == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(blockedUid)
+          && request.auth.uid == userId
+          && blockedUid != request.auth.uid
+          && incoming().keys().hasOnly(['ownerUid', 'blockedUid', 'createdAt', 'updatedAt'])
+          && incoming().ownerUid == request.auth.uid
+          && incoming().blockedUid == blockedUid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(blockedUid)
+          && request.auth.uid == userId
+          && existing().ownerUid == request.auth.uid;
       }
 
       match /conversationPreferences/{conversationId} {
@@ -1413,7 +1458,8 @@ service cloud.firestore {
           )
           && exists(/databases/$(database)/documents/conversations/$(convId))
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
-          && incoming().participantIds == get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+          && incoming().participantIds == get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
+          && isDirectConversationPeerUnblocked(convId, incoming().participantIds);
         allow update: if isVerifiedUser()
           && isValidId(convId)
           && isValidId(messageId)
@@ -1540,7 +1586,11 @@ service cloud.firestore {
         && incoming().keys().hasAny(['e2eeKeyEnvelope'])
         && request.auth.uid in incoming().participantIds
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          incoming().conversationId == ''
+          || isDirectConversationPeerUnblocked(incoming().conversationId, incoming().participantIds)
+        );
       allow update: if isVerifiedUser()
         && resource != null
         && isValidId(roomCode)
@@ -1563,6 +1613,10 @@ service cloud.firestore {
             && incoming().status == 'connected'
             && incoming().calleeUid == request.auth.uid
             && request.auth.uid in incoming().participantIds
+            && (
+              existing().conversationId == ''
+              || isDirectConversationPeerUnblocked(existing().conversationId, existing().participantIds)
+            )
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status', 'calleeUid', 'calleeName', 'participantIds',
               'answerSdp', 'answerType', 'updatedAt'

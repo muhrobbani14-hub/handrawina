@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArrowLeft,
+  Ban,
   Bell,
   BellOff,
   ChevronDown,
@@ -130,6 +131,8 @@ interface ChatWorkspaceProps {
   onOpenBackdropSettings: () => void;
   businessProducts: BusinessProduct[];
   contacts?: SavedContactRecord[];
+  blockedUserIds: string[];
+  onSetUserBlocked: (blockedUid: string, blocked: boolean) => Promise<void>;
   directoryVisible: boolean;
   onSearchUserDirectory: (
     searchText: string,
@@ -282,6 +285,8 @@ export function ChatWorkspace({
   onOpenBackdropSettings,
   businessProducts,
   contacts = [],
+  blockedUserIds,
+  onSetUserBlocked,
   directoryVisible,
   onSearchUserDirectory,
   onAddDirectoryContact,
@@ -343,6 +348,7 @@ export function ChatWorkspace({
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [chatActionError, setChatActionError] = useState<string | null>(null);
   const [changingMute, setChangingMute] = useState(false);
+  const [changingBlock, setChangingBlock] = useState(false);
   const [inspectedMsgId, setInspectedMsgId] = useState<string | null>(null);
   const [showSharedMedia, setShowSharedMedia] = useState(false);
   const [sharedMediaFilter, setSharedMediaFilter] = useState<'media' | 'documents' | 'voice'>('media');
@@ -673,6 +679,22 @@ export function ChatWorkspace({
     }
   };
 
+  const handleToggleActivePeerBlock = async () => {
+    if (!activePeerUid || changingBlock) return;
+    setChangingBlock(true);
+    setChatActionError(null);
+    try {
+      await onSetUserBlocked(activePeerUid, !activePeerBlocked);
+      setChatActionError(activePeerBlocked
+        ? 'Kontak sudah dibuka blokirnya.'
+        : 'Kontak diblokir. Pesan dan panggilan baru dari kedua arah ditolak.');
+    } catch (error) {
+      setChatActionError(error instanceof Error ? error.message : 'Pengaturan blokir gagal disimpan.');
+    } finally {
+      setChangingBlock(false);
+    }
+  };
+
   const handleMarkConversationUnread = async () => {
     if (!activeConv) return;
     setChatActionError(null);
@@ -792,6 +814,10 @@ export function ChatWorkspace({
     conversationsWithFavorites.find((c) => c.id === activeConvId) ??
     conversationsWithFavorites[0] ??
     null;
+  const activePeerUid = activeConv?.kind === 'direct'
+    ? activeConv.participantIds?.find((participantUid) => participantUid !== account.accountId) ?? ''
+    : '';
+  const activePeerBlocked = Boolean(activePeerUid && blockedUserIds.includes(activePeerUid));
   const hiddenMessageIdSet = useMemo(
     () => new Set(activeConv ? conversationPreferences[activeConv.id]?.hiddenMessageIds ?? [] : []),
     [activeConv?.id, conversationPreferences]
@@ -1013,6 +1039,10 @@ export function ChatWorkspace({
   const handleSubmitText = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeConv || !draftText.trim() || sending) return;
+    if (activePeerBlocked && !editingMessage) {
+      setChatActionError('Kontak ini diblokir. Buka blokir dulu untuk mengirim pesan.');
+      return;
+    }
     const content = draftText.trim();
     setSending(true);
     try {
@@ -1053,6 +1083,10 @@ export function ChatWorkspace({
 
   const handleStartVoiceRecording = async () => {
     if (!activeConv || recordingVoice || sending) return;
+    if (activePeerBlocked) {
+      setChatActionError('Kontak ini diblokir. Buka blokir dulu untuk mengirim pesan suara.');
+      return;
+    }
     setAttachmentError(null);
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setAttachmentError('Browser ini tidak mendukung perekaman suara.');
@@ -1218,6 +1252,10 @@ export function ChatWorkspace({
     const files = Array.from(e.currentTarget.files ?? []);
     e.currentTarget.value = '';
     if (!files.length || !activeConv) return;
+    if (activePeerBlocked) {
+      setChatActionError('Kontak ini diblokir. Buka blokir dulu untuk mengirim lampiran.');
+      return;
+    }
 
     if (files.length > MAX_CHAT_ATTACHMENT_FILES_PER_BATCH) {
       setAttachmentError(`Pilih maksimal ${MAX_CHAT_ATTACHMENT_FILES_PER_BATCH} berkas sekaligus.`);
@@ -1845,6 +1883,19 @@ export function ChatWorkspace({
                   />
                 </button>
 
+                {activeConv.kind === 'direct' && activePeerUid && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleActivePeerBlock()}
+                    disabled={changingBlock}
+                    aria-label={activePeerBlocked ? `Buka blokir ${activeConv.name}` : `Blokir ${activeConv.name}`}
+                    title={activePeerBlocked ? 'Buka blokir kontak' : 'Blokir kontak'}
+                    className={`p-2 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer disabled:opacity-50 ${activePeerBlocked ? 'text-red-300 bg-red-500/15' : 'text-slate-300 hover:text-red-200 hover:bg-red-500/10'}`}
+                  >
+                    <Ban className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => handleToggleArchive(activeConv.id)}
@@ -1877,8 +1928,10 @@ export function ChatWorkspace({
                     <button
                       type="button"
                       onClick={() => onStartCall(activeConv, 'audio')}
+                      disabled={activePeerBlocked}
                       aria-label={`Mulai panggilan keluar dengan ${activeConv.name}`}
-                      className="p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
+                      title={activePeerBlocked ? 'Buka blokir kontak untuk menelepon' : 'Panggilan suara'}
+                      className="p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <PhoneOutgoing className="w-4 h-4" aria-hidden="true" />
                     </button>
@@ -1886,8 +1939,10 @@ export function ChatWorkspace({
                     <button
                       type="button"
                       onClick={() => onStartCall(activeConv, 'video')}
+                      disabled={activePeerBlocked}
                       aria-label={`Mulai panggilan video dengan ${activeConv.name}`}
-                      className="p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer"
+                      title={activePeerBlocked ? 'Buka blokir kontak untuk menelepon' : 'Panggilan video'}
+                      className="p-2 text-slate-300 hover:text-[#FDBA74] hover:bg-white/8 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       <Video className="w-4 h-4" />
                     </button>
@@ -1922,6 +1977,12 @@ export function ChatWorkspace({
             {chatActionError && (
               <div role="alert" className="border-b border-red-400/20 bg-red-950/60 px-4 py-2 text-xs text-red-200">
                 {chatActionError}
+              </div>
+            )}
+
+            {activePeerBlocked && (
+              <div role="status" className="border-b border-red-400/20 bg-red-950/55 px-4 py-2 text-xs text-red-100">
+                Kontak diblokir. Pesan dan panggilan baru tidak tersedia sampai blokir dibuka.
               </div>
             )}
 
@@ -2624,7 +2685,7 @@ export function ChatWorkspace({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={Boolean(editingMessage) || sending}
+                    disabled={Boolean(editingMessage) || sending || activePeerBlocked}
                     aria-label="Lampirkan beberapa foto atau berkas terenkripsi"
                     title="Maksimal hampir 64 MiB per berkas dan 64 MiB per pengiriman; isi berkas dienkripsi sebelum disimpan"
                     className="p-2 text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-40 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
@@ -2636,7 +2697,7 @@ export function ChatWorkspace({
                     <button
                       type="button"
                       onClick={() => setShowProductPicker((v) => !v)}
-                      disabled={Boolean(editingMessage) || sending}
+                      disabled={Boolean(editingMessage) || sending || activePeerBlocked}
                       aria-label="Lampirkan kartu produk bisnis"
                       className="p-2 text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-40 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
                     >
@@ -2651,6 +2712,7 @@ export function ChatWorkspace({
                     id="message-composer-input"
                     type="text"
                     value={draftText}
+                    disabled={activePeerBlocked && !editingMessage}
                     onChange={(e) => {
                       setDraftText(e.target.value);
                       onTypingChange(activeConv.id, e.target.value.length > 0);
@@ -2668,7 +2730,7 @@ export function ChatWorkspace({
                   <button
                     type="button"
                     onClick={() => void handleStartVoiceRecording()}
-                    disabled={sending || Boolean(editingMessage)}
+                    disabled={sending || Boolean(editingMessage) || activePeerBlocked}
                     aria-label="Rekam pesan suara"
                     className="p-2 text-slate-300 hover:text-white hover:bg-white/10 disabled:opacity-40 rounded-full transition-colors min-h-[40px] min-w-[40px] flex items-center justify-center shrink-0 cursor-pointer"
                   >
@@ -2677,7 +2739,7 @@ export function ChatWorkspace({
 
                   <button
                     type="submit"
-                    disabled={!draftText.trim() || sending}
+                    disabled={!draftText.trim() || sending || activePeerBlocked}
                     aria-label={editingMessage ? 'Simpan perubahan pesan' : 'Kirim pesan'}
                     className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-semibold text-[#071329] bg-gradient-to-r from-[#FFEDD5] via-[#FDBA74] to-[#FB923C] hover:brightness-105 disabled:opacity-40 rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
                   >

@@ -59,9 +59,11 @@ import {
   setFirestoreConversationPreference,
   setFirestoreConversationPinnedMessages,
   setFirestoreConversationMuted,
+  setFirestoreUserBlocked,
   subscribeConversationMessages,
   subscribeUserCallLogs,
   subscribeUserContacts,
+  subscribeUserBlockedUsers,
   subscribeUserConversationPreferences,
   subscribeUserMutedConversations,
   subscribeUserConversations,
@@ -112,6 +114,7 @@ export interface FirebaseHandrawinaState {
   rawConversations: FirestoreConversationRecord[];
   conversations: Conversation[];
   contacts: SavedContactRecord[];
+  blockedUserIds: string[];
   mutedConversationIds: string[];
   conversationPreferences: Record<string, FirestoreConversationPreference>;
   conversationPreferencesLoaded: boolean;
@@ -199,6 +202,7 @@ export interface FirebaseHandrawinaState {
     attachment: EncryptedMediaAttachment;
   }) => Promise<Blob>;
   setConversationMuted: (conversationId: string, muted: boolean) => Promise<void>;
+  setUserBlocked: (blockedUid: string, blocked: boolean) => Promise<void>;
   setConversationPreference: (
     conversationId: string,
     preference: FirestoreConversationPreference
@@ -246,6 +250,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
   const rawConversationsRef = useRef(rawConversations);
   rawConversationsRef.current = rawConversations;
   const [contacts, setContacts] = useState<SavedContactRecord[]>([]);
+  const [blockedUserIds, setBlockedUserIds] = useState<string[]>([]);
   const [mutedConversationIds, setMutedConversationIds] = useState<string[]>([]);
   const [conversationPreferences, setConversationPreferences] = useState<
     Record<string, FirestoreConversationPreference>
@@ -293,6 +298,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         setDirectoryVisibleState(true);
         setRawConversations([]);
         setContacts([]);
+        setBlockedUserIds([]);
         setMutedConversationIds([]);
         setConversationPreferences({});
         setMessagesByConv({});
@@ -384,6 +390,11 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
         unsubscribers.push(
           subscribeUserContacts(user.uid, (list) => {
             if (!cancelled) setContacts(list);
+          })
+        );
+        unsubscribers.push(
+          subscribeUserBlockedUsers(user.uid, (blockedUids) => {
+            if (!cancelled) setBlockedUserIds(blockedUids);
           })
         );
         unsubscribers.push(
@@ -1036,6 +1047,14 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     [firebaseUser]
   );
 
+  const setUserBlocked = useCallback(
+    async (blockedUid: string, blocked: boolean) => {
+      if (!firebaseUser) throw new Error('Masuk akun sebelum mengubah daftar blokir.');
+      await setFirestoreUserBlocked(firebaseUser.uid, blockedUid, blocked);
+    },
+    [firebaseUser]
+  );
+
   const setConversationPreference = useCallback(
     async (conversationId: string, preference: FirestoreConversationPreference) => {
       if (!firebaseUser) throw new Error('Masuk akun sebelum mengubah preferensi obrolan.');
@@ -1245,6 +1264,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     rawConversations,
     conversations,
     contacts,
+    blockedUserIds,
     mutedConversationIds,
     conversationPreferences,
     conversationPreferencesLoaded,
@@ -1283,6 +1303,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     sendMessage,
     downloadAttachment,
     setConversationMuted,
+    setUserBlocked,
     setConversationPreference,
     setConversationPinnedMessages,
     createConversation,

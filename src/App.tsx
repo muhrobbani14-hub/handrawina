@@ -1319,6 +1319,8 @@ export default function App() {
             }}
             businessProducts={effectiveSnapshot.businessProducts}
             contacts={cloud.contacts}
+            blockedUserIds={cloud.blockedUserIds}
+            onSetUserBlocked={cloud.setUserBlocked}
             directoryVisible={cloud.directoryVisible}
             onSearchUserDirectory={cloud.searchUserDirectory}
             onAddDirectoryContact={cloud.addDirectoryContact}

@@ -28,15 +28,7 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
     },
   });
 
-  await t.test('Firestore Rules authorize encrypted attachment chunks only for conversation members and sender', async (t) => {
-    const environment = await initializeTestEnvironment({
-      projectId,
-      firestore: {
-        rules: readFileSync('firestore.rules', 'utf8'),
-      },
-    });
-    t.after(() => environment.cleanup());
-
+  await t.test('Firestore Rules authorize encrypted attachment chunks only for conversation members and sender', async () => {
     const conversationId = 'conversation_media_test';
     const messageId = 'message_media_test';
     const senderUid = 'media_sender';
@@ -142,21 +134,37 @@ test('Firestore Rules allow verified direct and group call creation, and deny un
       'attachmentChunks',
       'chunk_0'
     );
-    const voiceBatch = writeBatch(senderDb);
-    voiceBatch.set(voiceMessageRef, {
+    await assertSucceeds(setDoc(voiceMessageRef, {
       ...message,
       id: voiceMessageId,
       kind: 'voice',
       attachmentUploadState: 'uploading',
-    });
-    voiceBatch.set(voiceChunkRef, { ciphertextBase64: 'Y2lwaGVy' });
-    await assertSucceeds(voiceBatch.commit());
+    }));
+    await assertSucceeds(setDoc(voiceChunkRef, { ciphertextBase64: 'Y2lwaGVy' }));
     await assertSucceeds(
       updateDoc(voiceMessageRef, {
         attachmentUploadState: 'ready',
         updatedAt: serverTimestamp(),
       })
     );
+
+    const atomicMessageId = 'message_atomic_attachment_test';
+    const atomicMessageRef = doc(
+      senderDb,
+      'conversations',
+      conversationId,
+      'messages',
+      atomicMessageId
+    );
+    const atomicChunkRef = doc(atomicMessageRef, 'attachmentChunks', 'chunk_0');
+    const atomicAttachmentBatch = writeBatch(senderDb);
+    atomicAttachmentBatch.set(atomicMessageRef, {
+      ...message,
+      id: atomicMessageId,
+      kind: 'media',
+    });
+    atomicAttachmentBatch.set(atomicChunkRef, { ciphertextBase64: 'Y2lwaGVy' });
+    await assertSucceeds(atomicAttachmentBatch.commit());
 
     const recipientDb = environment
       .authenticatedContext(recipientUid, { email_verified: true })
@@ -650,18 +658,56 @@ test('Firestore Rules allow the sender to upload and finalize an encrypted media
       updatedAt: serverTimestamp(),
     })
   );
-  await assertSucceeds(updateDoc(messageRef, {
+
+  const failedMessageId = 'failed_media_message_123';
+  const failedMessageRef = doc(senderDb, 'conversations', conversationId, 'messages', failedMessageId);
+  await assertSucceeds(setDoc(failedMessageRef, {
+    id: failedMessageId,
+    conversationId,
+    senderId: senderUid,
+    senderName: 'Voice sender',
+    senderDeviceId: 'dev_primary_web',
+    participantIds: [senderUid, 'voice_peer_123'],
+    kind: 'media',
+    plaintext: '',
+    encryptionVersion: 2,
+    keyEnvelopes: [
+      { recipientUid: senderUid, ciphertextBase64: 'YQ==' },
+      { recipientUid: 'voice_peer_123', ciphertextBase64: 'YQ==' },
+    ],
+    cipherAlgorithm: 'AES-256-GCM',
+    cipherProtocol: 'ECDH-ES+A256GCM',
+    cipherIvBase64: 'AAAAAAAAAAAAAAAA',
+    ciphertextBase64: 'YQ==',
+    cipherAad: `${conversationId}:message:${failedMessageId}:sender:${senderUid}:v2`,
+    ratchetStep: 1,
+    encryptionMode: 'ecdh-p256',
+    voiceDurationSec: 0,
+    mediaLabel: 'photo.jpg',
+    mediaSizeKb: 1,
+    timestampLabel: '12:00',
+    clientTimestampMs: Date.now(),
+    attachmentUploadState: 'uploading',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    status: 'sent',
+  }));
+  await assertSucceeds(setDoc(
+    doc(senderDb, 'conversations', conversationId, 'messages', failedMessageId, 'attachmentChunks', 'chunk_000'),
+    { ciphertextBase64: 'Y2lwaGVydGV4dA==' }
+  ));
+  await assertSucceeds(updateDoc(failedMessageRef, {
     attachmentUploadState: 'failed',
     updatedAt: serverTimestamp(),
   }));
-  await assertSucceeds(updateDoc(messageRef, {
+  await assertSucceeds(updateDoc(failedMessageRef, {
     attachmentUploadState: 'uploading',
     ciphertextBase64: 'cmV0cnktY2lwaGVydGV4dA==',
     cipherIvBase64: 'BBBBBBBBBBBBBBBB',
-    cipherAad: `${conversationId}:message:${messageId}:sender:${senderUid}:v2`,
+    cipherAad: `${conversationId}:message:${failedMessageId}:sender:${senderUid}:v2`,
     updatedAt: serverTimestamp(),
   }));
-  const chunksRef = collection(messageRef, 'attachmentChunks');
+  const chunksRef = collection(failedMessageRef, 'attachmentChunks');
   const retryChunks = await assertSucceeds(getDocs(chunksRef));
   assert.equal(retryChunks.size, 1);
   await assertSucceeds(deleteDoc(doc(chunksRef, 'chunk_000')));

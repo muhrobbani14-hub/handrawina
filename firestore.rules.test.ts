@@ -87,6 +87,14 @@ test('Phase 0 Dirty Dozen #9: Value poisoning prevented by validation blueprint 
   assert.ok(updateBlocks.length >= 9, 'Expected at least 9 update blocks');
   for (const block of updateBlocks) {
     if (block.includes('allow update: if false;')) continue;
+    if (block.includes('isAttachmentUploadStateUpdate(convId, messageId)')) {
+      assert.match(rules, /function isAttachmentUploadStateUpdate\(convId, messageId\)[\s\S]*?current\.senderId == request\.auth\.uid[\s\S]*?next\.attachmentUploadState in \['ready', 'failed'\][\s\S]*?affectedKeys\(\)\.hasOnly\(\[[\s\S]*?'attachmentUploadState', 'updatedAt'/);
+      continue;
+    }
+    if (block.includes('isAttachmentRetryUpdate(convId, messageId)')) {
+      assert.match(rules, /function isAttachmentRetryUpdate\(convId, messageId\)[\s\S]*?current\.attachmentUploadState in \['uploading', 'failed'\][\s\S]*?next\.attachmentUploadState == 'uploading'[\s\S]*?affectedKeys\(\)\.hasOnly\(/);
+      continue;
+    }
     if (block.includes('incoming().mutedAt == request.time')) {
       assert.match(block, /diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(\['mutedAt'\]\)/);
       continue;
@@ -94,12 +102,6 @@ test('Phase 0 Dirty Dozen #9: Value poisoning prevented by validation blueprint 
     if (block.includes('incoming().pinned is bool')) {
       assert.match(block, /diff\(existing\(\)\)\.affectedKeys\(\)\.hasOnly\(/);
       assert.match(block, /incoming\(\)\.ownerUid == existing\(\)\.ownerUid/);
-      continue;
-    }
-    if (block.includes("existing().attachmentUploadState == 'uploading'")) {
-      assert.match(block, /existing\(\)\.senderId == request\.auth\.uid/);
-      assert.match(block, /incoming\(\)\.attachmentUploadState in \['ready', 'failed'\]/);
-      assert.match(block, /affectedKeys\(\)\.hasOnly\(\[[\s\S]*?'attachmentUploadState', 'updatedAt'/);
       continue;
     }
     assert.match(block, /isValid[A-Za-z]+\(incoming\(\)\)/, `Update block missing validation blueprint: ${block}`);
@@ -234,8 +236,9 @@ test('Encrypted attachment chunks are bounded and tied to authorized media or vo
   assert.ok(chunkRules);
   assert.match(chunkRules, /chunkId\.matches\('\^chunk_\(0\|\[1-9\]\[0-9\]\?\|0\[0-9\]\{2\}\|1\[0-9\]\{2\}\|2\[0-4\]\[0-9\]\|25\[0-5\]\)\$'\)/);
   assert.match(chunkRules, /isNonEmptyStr\(request\.resource\.data\.ciphertextBase64, 1010000\)/);
-  assert.match(chunkRules, /getAfter\([\s\S]*?\.data\.senderId == request\.auth\.uid/);
-  assert.match(chunkRules, /getAfter\([\s\S]*?\.data\.kind in \['media', 'voice'\]/);
+  assert.match(chunkRules, /canWriteChunkForNewAttachment\(convId, messageId\)/);
+  assert.match(rules, /function canWriteChunkForNewAttachment\(convId, messageId\)[\s\S]*?getAfter\([\s\S]*?\.data;[\s\S]*?message\.senderId == request\.auth\.uid[\s\S]*?message\.kind in \['media', 'voice'\]/);
+  assert.match(rules, /function canWriteChunkForExistingAttachment\(convId, messageId\)[\s\S]*?message\.senderId == request\.auth\.uid[\s\S]*?message\.attachmentUploadState == 'uploading'[\s\S]*?message\.kind in \['media', 'voice'\]/);
   assert.match(chunkRules, /request\.auth\.uid in get\([\s\S]*?\/messages\/\$\(messageId\)\)\.data\.participantIds/);
   assert.match(chunkRules, /allow create, update: if isVerifiedUser\(\)/);
   assert.match(chunkRules, /\.data\.senderId == request\.auth\.uid[\s\S]*?\.data\.attachmentUploadState == 'uploading'/);

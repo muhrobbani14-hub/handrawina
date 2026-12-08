@@ -618,6 +618,122 @@ service cloud.firestore {
         );
     }
 
+    function isAttachmentUploadStateUpdate(convId, messageId) {
+      let current = existing();
+      let next = incoming();
+      return isVerifiedUser()
+        && isValidId(convId)
+        && isValidId(messageId)
+        && current.id == messageId
+        && next.id == messageId
+        && current.conversationId == convId
+        && next.conversationId == convId
+        && current.senderId == request.auth.uid
+        && next.senderId == current.senderId
+        && current.createdAt == next.createdAt
+        && next.updatedAt == request.time
+        && (
+          ('expiresAt' in current && next.expiresAt == current.expiresAt)
+          || (!('expiresAt' in current) && !('expiresAt' in next))
+        )
+        && request.auth.uid in current.participantIds
+        && current.kind in ['media', 'voice']
+        && current.keys().hasAny(['attachmentUploadState'])
+        && next.keys().hasAny(['attachmentUploadState'])
+        && current.attachmentUploadState == 'uploading'
+        && next.attachmentUploadState in ['ready', 'failed']
+        && next.diff(current).affectedKeys().hasOnly([
+          'attachmentUploadState', 'updatedAt'
+        ])
+        && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+    }
+
+    function isAttachmentFinalizationCandidate() {
+      return existing().senderId == request.auth.uid
+        && existing().kind in ['media', 'voice']
+        && existing().keys().hasAny(['attachmentUploadState'])
+        && incoming().keys().hasAny(['attachmentUploadState'])
+        && existing().attachmentUploadState == 'uploading'
+        && incoming().attachmentUploadState in ['ready', 'failed'];
+    }
+
+    function isAttachmentRetryUpdate(convId, messageId) {
+      let current = existing();
+      let next = incoming();
+      return isVerifiedUser()
+        && isValidId(convId)
+        && isValidId(messageId)
+        && current.id == messageId
+        && next.id == messageId
+        && current.conversationId == convId
+        && next.conversationId == convId
+        && current.senderId == request.auth.uid
+        && next.senderId == current.senderId
+        && current.createdAt == next.createdAt
+        && next.updatedAt == request.time
+        && (
+          ('expiresAt' in current && next.expiresAt == current.expiresAt)
+          || (!('expiresAt' in current) && !('expiresAt' in next))
+        )
+        && request.auth.uid in current.participantIds
+        && current.keys().hasAny(['attachmentUploadState'])
+        && next.keys().hasAny(['attachmentUploadState'])
+        && current.attachmentUploadState in ['uploading', 'failed']
+        && (!('deletedForEveryone' in current) || current.deletedForEveryone == false)
+        && next.attachmentUploadState == 'uploading'
+        && current.kind in ['media', 'voice']
+        && next.kind == current.kind
+        && next.participantIds == current.participantIds
+        && next.status == current.status
+        && next.encryptionVersion == 2
+        && next.cipherAlgorithm == 'AES-256-GCM'
+        && next.cipherProtocol == 'ECDH-ES+A256GCM'
+        && isOptStr(next.cipherIvBase64, 128)
+        && isOptStr(next.ciphertextBase64, 24000)
+        && isOptStr(next.cipherAad, 256)
+        && next.ratchetStep is int
+        && next.ratchetStep >= 1
+        && next.ratchetStep <= 1000000
+        && next.keyEnvelopes is list
+        && next.keyEnvelopes.size() == current.participantIds.size()
+        && next.diff(current).affectedKeys().hasOnly([
+          'keyEnvelopes', 'cipherAlgorithm', 'cipherProtocol', 'cipherIvBase64',
+          'ciphertextBase64', 'cipherAad', 'ratchetStep', 'updatedAt',
+          'attachmentUploadState'
+        ])
+        && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;
+    }
+
+    function isAttachmentRetryCandidate() {
+      return existing().senderId == request.auth.uid
+        && existing().keys().hasAny(['attachmentUploadState'])
+        && incoming().keys().hasAny(['attachmentUploadState'])
+        && existing().attachmentUploadState in ['uploading', 'failed']
+        && incoming().attachmentUploadState == 'uploading';
+    }
+
+    function canWriteChunkForExistingAttachment(convId, messageId) {
+      let message = get(
+        /databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)
+      ).data;
+      return message.senderId == request.auth.uid
+        && message.attachmentUploadState == 'uploading'
+        && message.kind in ['media', 'voice']
+        && (!('deletedForEveryone' in message) || message.deletedForEveryone == false)
+        && (!('expiresAt' in message) || message.expiresAt > request.time)
+        && request.auth.uid in message.participantIds;
+    }
+
+    function canWriteChunkForNewAttachment(convId, messageId) {
+      let message = getAfter(
+        /databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)
+      ).data;
+      return message.senderId == request.auth.uid
+        && message.kind in ['media', 'voice']
+        && !('attachmentUploadState' in message)
+        && request.auth.uid in message.participantIds;
+    }
+
     function isValidCallRoomFields(data) {
       return data.keys().hasOnly([
           'roomCode', 'mode', 'status', 'conversationId', 'hostUid', 'hostName',
@@ -1696,7 +1812,14 @@ service cloud.firestore {
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
           && incoming().participantIds == get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
           && isDirectConversationPeerUnblocked(convId, incoming().participantIds);
+        // Keep attachment finalization isolated from the full message update
+        // validator so the regular edit, delete, and receipt paths stay out of
+        // this narrow transition's evaluation budget.
+        allow update: if isAttachmentUploadStateUpdate(convId, messageId);
+        allow update: if isAttachmentRetryUpdate(convId, messageId);
         allow update: if isVerifiedUser()
+          && !isAttachmentFinalizationCandidate()
+          && !isAttachmentRetryCandidate()
           && isValidId(convId)
           && isValidId(messageId)
           && request.auth.uid in existing().participantIds
@@ -1714,20 +1837,6 @@ service cloud.firestore {
           && request.auth.uid in existing().participantIds
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
           && (
-            // Keep attachment finalization first: message-update rules have a
-            // strict expression budget and this transition is independently narrow.
-            (
-              existing().senderId == request.auth.uid
-              && request.auth.uid in existing().participantIds
-              && existing().kind in ['media', 'voice']
-              && existing().attachmentUploadState == 'uploading'
-              && incoming().attachmentUploadState in ['ready', 'failed']
-              && incoming().updatedAt is timestamp
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'attachmentUploadState', 'updatedAt'
-              ])
-            )
-            ||
             (
               get(/databases/$(database)/documents/conversations/$(convId)).data.kind != 'group'
               && existing().senderId != request.auth.uid
@@ -1795,22 +1904,6 @@ service cloud.firestore {
               ])
             )
             || (
-              existing().senderId == request.auth.uid
-              && existing().attachmentUploadState == 'uploading'
-              && incoming().attachmentUploadState == 'ready'
-              && existing().kind in ['media', 'voice']
-              && incoming().kind == existing().kind
-              && incoming().diff(existing()).affectedKeys().hasOnly(['attachmentUploadState', 'updatedAt'])
-            )
-            || (
-              existing().senderId == request.auth.uid
-              && existing().attachmentUploadState == 'uploading'
-              && incoming().attachmentUploadState == 'failed'
-              && existing().kind in ['media', 'voice']
-              && incoming().kind == existing().kind
-              && incoming().diff(existing()).affectedKeys().hasOnly(['attachmentUploadState', 'updatedAt'])
-            )
-            || (
               isValidMessage(incoming())
               &&
               existing().senderId == request.auth.uid
@@ -1861,21 +1954,11 @@ service cloud.firestore {
             && (
               (
                 exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
-                && get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.senderId == request.auth.uid
-                && get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.attachmentUploadState == 'uploading'
-                && get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.kind in ['media', 'voice']
-                && (!('deletedForEveryone' in get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data)
-                  || get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.deletedForEveryone == false)
-                && (!('expiresAt' in get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data)
-                  || get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.expiresAt > request.time)
-                && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
+                && canWriteChunkForExistingAttachment(convId, messageId)
               )
               || (
                 !exists(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId))
-                && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.senderId == request.auth.uid
-                && getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.kind in ['media', 'voice']
-                && !('attachmentUploadState' in getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data)
-                && request.auth.uid in getAfter(/databases/$(database)/documents/conversations/$(convId)/messages/$(messageId)).data.participantIds
+                && canWriteChunkForNewAttachment(convId, messageId)
               )
             )
             && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds;

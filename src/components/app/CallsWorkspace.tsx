@@ -392,18 +392,24 @@ export function CallsWorkspace({
   const handleToggleScreenShare = async () => {
     if (screenSharing) {
       const camTrack = cameraStreamRef.current?.getVideoTracks()[0] ?? null;
+      let restoreError: unknown = null;
       try {
         await onReplaceVideoTrack?.(camTrack);
-        screenStreamRef.current?.getTracks().forEach((t) => {
-          t.onended = null;
-          t.stop();
+      } catch (error) {
+        restoreError = error;
+      } finally {
+        screenStreamRef.current?.getTracks().forEach((track) => {
+          track.onended = null;
+          track.stop();
         });
         screenStreamRef.current = null;
         setScreenSharing(false);
-        setMediaNotice(null);
-      } catch (error) {
-        setMediaNotice(error instanceof Error ? `Gagal menghentikan berbagi layar: ${error.message}` : 'Gagal menghentikan berbagi layar.');
       }
+      setMediaNotice(
+        restoreError
+          ? `Berbagi layar dihentikan, tetapi kamera belum pulih: ${restoreError instanceof Error ? restoreError.message : 'gagal mengganti track video.'}`
+          : null
+      );
       return;
     }
 

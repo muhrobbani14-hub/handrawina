@@ -1131,8 +1131,23 @@ export function LiveKitGroupCallPanel({
       setLocalScreenShareStream(new MediaStream([track]));
       setScreenSharing(true);
     } catch (shareError) {
+      if (screenSharing) {
+        const publication = room.localParticipant.getTrackPublication(Track.Source.ScreenShare);
+        try {
+          if (publication?.track) {
+            await room.localParticipant.unpublishTrack(publication.track, true);
+          }
+        } catch (cleanupError) {
+          publication?.track?.stop();
+          console.error('Failed to unpublish screen share after stop error:', cleanupError);
+        } finally {
+          publication?.track?.mediaStreamTrack.stop();
+        }
+      }
       const message =
-        shareError instanceof DOMException && shareError.name === 'NotAllowedError'
+        screenSharing
+          ? `Berbagi layar dihentikan untuk privasi, tetapi track gagal dilepas dengan normal: ${getErrorMessage(shareError, 'coba pulihkan koneksi panggilan.')}`
+          : shareError instanceof DOMException && shareError.name === 'NotAllowedError'
           ? 'Berbagi layar dibatalkan atau izin layar ditolak.'
           : getErrorMessage(shareError, 'Gagal memulai berbagi layar.');
       setError(message);

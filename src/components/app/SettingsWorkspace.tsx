@@ -192,6 +192,11 @@ export function SettingsWorkspace({
         settings: draft,
       });
       setFeedback({ ok: res.ok, text: res.message });
+    } catch (error) {
+      setFeedback({
+        ok: false,
+        text: error instanceof Error ? error.message : 'Pengaturan gagal disimpan. Coba lagi.',
+      });
     } finally {
       setSaving(false);
     }
@@ -206,6 +211,11 @@ export function SettingsWorkspace({
       setFeedback({
         ok: true,
         text: 'Seluruh pengaturan telah dikembalikan ke konfigurasi bawaan.',
+      });
+    } catch (error) {
+      setFeedback({
+        ok: false,
+        text: error instanceof Error ? error.message : 'Pengaturan gagal direset. Coba lagi.',
       });
     } finally {
       setSaving(false);

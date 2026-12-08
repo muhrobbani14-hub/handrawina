@@ -1,4 +1,5 @@
 import type {
+  Conversation,
   StatusAudience,
   StatusTheme,
   StatusUpdate,
@@ -141,4 +142,21 @@ export function groupStatusesByViewed(
   }
 
   return { mine, unviewedContacts, viewedContacts };
+}
+
+export function findStatusReplyConversation<T extends Pick<Conversation, 'id' | 'kind' | 'participantIds'>>(
+  conversations: T[],
+  currentUserUid: string,
+  authorUid: string
+): T | null {
+  if (!currentUserUid || !authorUid || currentUserUid === authorUid) return null;
+
+  return (
+    conversations.find(
+      (conversation) =>
+        conversation.kind === 'direct' &&
+        conversation.participantIds?.includes(currentUserUid) &&
+        conversation.participantIds.includes(authorUid)
+    ) ?? null
+  );
 }

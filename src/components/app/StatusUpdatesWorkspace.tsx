@@ -73,6 +73,7 @@ export function StatusUpdatesWorkspace({
   // Reply state
   const [replyText, setReplyText] = useState('');
   const [replyFeedback, setReplyFeedback] = useState<string | null>(null);
+  const [replyError, setReplyError] = useState<string | null>(null);
   const [sendingReply, setSendingReply] = useState(false);
 
   const isOwnStatus = (authorId: string) =>
@@ -115,6 +116,7 @@ export function StatusUpdatesWorkspace({
     setComposing(false);
     setMobileShowDetail(true);
     setReplyFeedback(null);
+    setReplyError(null);
   };
 
   const handlePublish = async (e: React.FormEvent) => {
@@ -160,10 +162,17 @@ export function StatusUpdatesWorkspace({
     if (!activeStatus || !replyText.trim() || sendingReply) return;
     setSendingReply(true);
     setReplyFeedback(null);
+    setReplyError(null);
     try {
       await onReplyToStatus({ status: activeStatus, replyText: replyText.trim() });
       setReplyText('');
       setReplyFeedback(`Balasan terenkripsi E2EE terkirim ke ${activeStatus.authorName}.`);
+    } catch (error) {
+      setReplyError(
+        error instanceof Error && error.message
+          ? error.message
+          : 'Balasan gagal dikirim. Coba lagi.'
+      );
     } finally {
       setSendingReply(false);
     }
@@ -768,6 +777,7 @@ export function StatusUpdatesWorkspace({
                         onChange={(e) => {
                           setReplyText(e.target.value);
                           setReplyFeedback(null);
+                          setReplyError(null);
                         }}
                         placeholder={`Balas status ${activeStatus.authorName} secara pribadi (E2EE)...`}
                         className="flex-1 min-w-0 px-3.5 py-2 text-xs bg-stone-900/85 border border-stone-700/80 rounded-md text-stone-100 placeholder:text-stone-400 focus:outline-none focus:border-amber-400/70"
@@ -784,6 +794,11 @@ export function StatusUpdatesWorkspace({
                     {replyFeedback && (
                       <p className="text-xs text-[#FDBA74]" data-testid="status-reply-feedback">
                         {replyFeedback}
+                      </p>
+                    )}
+                    {replyError && (
+                      <p role="alert" className="text-xs text-red-300" data-testid="status-reply-error">
+                        {replyError}
                       </p>
                     )}
                   </form>

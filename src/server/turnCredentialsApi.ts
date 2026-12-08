@@ -100,8 +100,9 @@ const INVALID_TOKEN_CODES = new Set([
   'auth/tenant-id-mismatch',
 ]);
 
-export function createTurnCredentialsApi(): express.Router {
+export function createTurnCredentialsApi(dependencies: { fetch?: typeof fetch } = {}): express.Router {
   const router = express.Router();
+  const fetchImpl = dependencies.fetch ?? fetch;
 
   router.get('/api/turn-credentials', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -128,7 +129,11 @@ export function createTurnCredentialsApi(): express.Router {
     }
 
     try {
-      const decodedToken = await verifyFirebaseIdToken(match[1], firebaseConfig.apiKey);
+      const decodedToken = await verifyFirebaseIdToken(
+        match[1],
+        firebaseConfig.apiKey,
+        fetchImpl
+      );
       const iceServer = createTurnIceServer(decodedToken.uid, config);
       res.json({
         iceServers: [iceServer],

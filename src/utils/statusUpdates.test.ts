@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   STATUS_THEMES,
+  findStatusReplyConversation,
   groupStatusesByViewed,
   validateStatusDraft,
 } from './statusUpdates';
-import type { StatusUpdate } from '../types/handrawina';
+import type { Conversation, StatusUpdate } from '../types/handrawina';
 
 test('validateStatusDraft rejects empty or overly long status text and validates enums', () => {
   assert.deepEqual(
@@ -99,4 +100,54 @@ test('groupStatusesByViewed cleanly separates own, unviewed, and viewed statuses
   assert.equal(grouped.unviewedContacts.length, 1);
   assert.equal(grouped.viewedContacts.length, 1);
   assert.equal(grouped.unviewedContacts[0].id, 'st-2');
+});
+
+test('findStatusReplyConversation only returns a direct conversation containing both UIDs', () => {
+  const conversations: Conversation[] = [
+    {
+      id: 'unrelated',
+      name: 'Other contact',
+      handle: 'Other',
+      kind: 'direct',
+      participantIds: ['self', 'other'],
+      initials: 'OC',
+      unreadCount: 0,
+      lastActiveText: '',
+      online: false,
+      participantCount: 2,
+      peerPublicKeyFingerprint: '',
+      labels: [],
+    },
+    {
+      id: 'group-with-author',
+      name: 'Group',
+      handle: 'Group',
+      kind: 'group',
+      participantIds: ['self', 'author'],
+      initials: 'G',
+      unreadCount: 0,
+      lastActiveText: '',
+      online: false,
+      participantCount: 2,
+      peerPublicKeyFingerprint: '',
+      labels: [],
+    },
+    {
+      id: 'author-dm',
+      name: 'Status author',
+      handle: 'Author',
+      kind: 'direct',
+      participantIds: ['self', 'author'],
+      initials: 'SA',
+      unreadCount: 0,
+      lastActiveText: '',
+      online: false,
+      participantCount: 2,
+      peerPublicKeyFingerprint: '',
+      labels: [],
+    },
+  ];
+
+  assert.equal(findStatusReplyConversation(conversations, 'self', 'author')?.id, 'author-dm');
+  assert.equal(findStatusReplyConversation(conversations.slice(0, 2), 'self', 'author'), null);
 });

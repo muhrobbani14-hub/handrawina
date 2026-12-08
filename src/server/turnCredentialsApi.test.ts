@@ -128,7 +128,13 @@ test('Firebase ID-token verification initializes without a service-account key',
   delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
 
   const app = express();
-  app.use(createTurnCredentialsApi());
+  app.use(createTurnCredentialsApi({
+    fetch: async () =>
+      new Response(JSON.stringify({ error: { message: 'INVALID_ID_TOKEN' } }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+  }));
   const server = app.listen(0);
   await once(server, 'listening');
 

@@ -48,6 +48,7 @@ import { endCallRoom } from './services/webrtcSignaling';
 import { parseHandrawinaJoinInput } from './utils/barcodeGenerator';
 import { DEFAULT_APP_SETTINGS } from './utils/settingsAndDialer';
 import { getNavbarThemeConfig } from './utils/navbarTheme';
+import { findStatusReplyConversation } from './utils/statusUpdates';
 
 const CallsWorkspace = lazy(() =>
   import('./components/app/CallsWorkspace').then((module) => ({ default: module.CallsWorkspace }))
@@ -901,20 +902,37 @@ export default function App() {
 
   const handleReplyToStatus = useCallback(
     async (params: { status: StatusUpdate; replyText: string }) => {
-      const targetConvId =
-        params.status.conversationId ??
-        effectiveSnapshot?.conversations.find((c) => c.name === params.status.authorName)?.id ??
-        effectiveSnapshot?.conversations[0]?.id;
-      if (!targetConvId) return;
+      const currentUid = cloud.firebaseUser?.uid;
+      if (!currentUid || !cloud.identityKey) {
+        throw new Error('Sesi akun atau kunci E2EE belum siap. Balasan tidak terkirim.');
+      }
+      const targetConversation =
+        (params.status.conversationId
+          ? cloud.rawConversations.find(
+              (conversation) =>
+                conversation.id === params.status.conversationId &&
+                conversation.kind === 'direct' &&
+                conversation.participantIds.includes(currentUid) &&
+                conversation.participantIds.includes(params.status.authorId)
+            )
+          : undefined) ??
+        findStatusReplyConversation(
+          cloud.rawConversations,
+          currentUid,
+          params.status.authorId
+        );
+      if (!targetConversation) {
+        throw new Error('Obrolan langsung dengan pemilik status tidak ditemukan. Pesan tidak terkirim.');
+      }
       await handleSendMessage({
-        conversationId: targetConvId,
+        conversationId: targetConversation.id,
         plaintext: `[Balasan Status "${params.status.text.slice(0, 48)}${
           params.status.text.length > 48 ? '...' : ''
         }"] ${params.replyText}`,
         kind: 'text',
       });
     },
-    [effectiveSnapshot?.conversations, handleSendMessage]
+    [cloud.firebaseUser, cloud.identityKey, cloud.rawConversations, handleSendMessage]
   );
 
   const handleMarkStatusViewed = useCallback(

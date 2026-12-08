@@ -1,6 +1,4 @@
 import type {
-  Community,
-  Conversation,
   StatusAudience,
   StatusTheme,
   StatusUpdate,
@@ -64,13 +62,6 @@ export const VALID_STATUS_AUDIENCES = new Set<StatusAudience>([
   'close-circle',
   'selected-groups',
 ]);
-export const VALID_COMMUNITY_CATEGORIES = new Set<string>([
-  'Teknologi & Keamanan',
-  'Produk & Desain',
-  'Eksekutif & Bisnis',
-  'Komunitas Umum',
-]);
-
 export function validateStatusDraft(params: {
   text: string;
   theme?: string;
@@ -150,89 +141,4 @@ export function groupStatusesByViewed(
   }
 
   return { mine, unviewedContacts, viewedContacts };
-}
-
-export function validateCommunityInput(params: {
-  name: string;
-  description: string;
-  category?: string;
-}): {
-  valid: boolean;
-  error?: string;
-  cleanName: string;
-  cleanDescription: string;
-  category: string;
-} {
-  const cleanName = params.name.trim();
-  const cleanDescription = params.description.trim();
-  const category =
-    params.category && VALID_COMMUNITY_CATEGORIES.has(params.category)
-      ? params.category
-      : 'Komunitas Umum';
-
-  if (cleanName.length < 3) {
-    return {
-      valid: false,
-      error: 'Nama komunitas minimal 3 karakter.',
-      cleanName,
-      cleanDescription,
-      category,
-    };
-  }
-  if (cleanDescription.length < 6) {
-    return {
-      valid: false,
-      error: 'Deskripsi singkat komunitas minimal 6 karakter.',
-      cleanName,
-      cleanDescription,
-      category,
-    };
-  }
-
-  return {
-    valid: true,
-    cleanName: cleanName.slice(0, 72),
-    cleanDescription: cleanDescription.slice(0, 220),
-    category,
-  };
-}
-
-export function filterCommunities(
-  communities: Community[],
-  query: string
-): Community[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return communities;
-  return communities.filter(
-    (c) =>
-      c.name.toLowerCase().includes(q) ||
-      c.description.toLowerCase().includes(q) ||
-      c.category.toLowerCase().includes(q) ||
-      c.subGroups.some((g) => g.name.toLowerCase().includes(q))
-  );
-}
-
-export function computeCommunityStats(
-  community: Community,
-  conversations: Conversation[]
-): {
-  totalSubGroups: number;
-  joinedSubGroups: number;
-  totalMembers: number;
-} {
-  const convById = new Map(conversations.map((c) => [c.id, c]));
-  let joinedSubGroups = 0;
-  let memberSum = 0;
-
-  for (const sg of community.subGroups) {
-    if (sg.joined) joinedSubGroups += 1;
-    const liveConv = sg.conversationId ? convById.get(sg.conversationId) : undefined;
-    memberSum += liveConv ? liveConv.participantCount : sg.participantCount;
-  }
-
-  return {
-    totalSubGroups: community.subGroups.length,
-    joinedSubGroups,
-    totalMembers: Math.max(community.memberCount, memberSum),
-  };
 }

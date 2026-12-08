@@ -2,13 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   STATUS_THEMES,
-  computeCommunityStats,
-  filterCommunities,
   groupStatusesByViewed,
-  validateCommunityInput,
   validateStatusDraft,
-} from './statusAndCommunities';
-import type { Community, Conversation, StatusUpdate } from '../types/handrawina';
+} from './statusUpdates';
+import type { StatusUpdate } from '../types/handrawina';
 
 test('validateStatusDraft rejects empty or overly long status text and validates enums', () => {
   assert.deepEqual(
@@ -102,76 +99,4 @@ test('groupStatusesByViewed cleanly separates own, unviewed, and viewed statuses
   assert.equal(grouped.unviewedContacts.length, 1);
   assert.equal(grouped.viewedContacts.length, 1);
   assert.equal(grouped.unviewedContacts[0].id, 'st-2');
-});
-
-test('validateCommunityInput enforces name and description rules', () => {
-  assert.equal(validateCommunityInput({ name: 'AB', description: 'Deskripsi lengkap' }).valid, false);
-  assert.equal(validateCommunityInput({ name: 'Komunitas Baru', description: 'Pendek' }).valid, true);
-  assert.equal(validateCommunityInput({ name: 'Komunitas Baru', description: '123' }).valid, false);
-
-  const ok = validateCommunityInput({
-    name: 'Lingkar Kriptografi',
-    description: 'Diskusi protokol keamanan E2EE dan audit terbuka.',
-    category: 'Teknologi & Keamanan',
-  });
-  assert.equal(ok.valid, true);
-  assert.equal(ok.category, 'Teknologi & Keamanan');
-});
-
-test('filterCommunities and computeCommunityStats work accurately with live conversations', () => {
-  const communities: Community[] = [
-    {
-      id: 'comm-1',
-      name: 'Komunitas Keamanan Siber',
-      initials: 'KS',
-      category: 'Teknologi & Keamanan',
-      description: 'Forum arsitektur keamanan E2EE.',
-      memberCount: 1520,
-      adminName: 'Raka Pratama',
-      subGroups: [
-        {
-          id: 'sg-1',
-          conversationId: 'conv-eng-1500',
-          name: 'Arsitektur & Keamanan Nasional',
-          description: 'Diskusi utama',
-          participantCount: 1482,
-          senderKeyEpoch: 42,
-          joined: true,
-        },
-        {
-          id: 'sg-2',
-          name: 'Respon Insiden SOC',
-          description: 'Koordinasi cepat',
-          participantCount: 110,
-          senderKeyEpoch: 9,
-          joined: false,
-        },
-      ],
-      announcements: [],
-    },
-  ];
-
-  const convs: Conversation[] = [
-    {
-      id: 'conv-eng-1500',
-      name: 'Arsitektur & Keamanan Nasional',
-      handle: 'Grup E2EE',
-      kind: 'group',
-      initials: 'AK',
-      unreadCount: 0,
-      lastActiveText: 'Online',
-      online: true,
-      participantCount: 1490,
-      peerPublicKeyFingerprint: 'abc',
-      labels: [],
-    },
-  ];
-
-  assert.equal(filterCommunities(communities, 'soc').length, 1);
-  assert.equal(filterCommunities(communities, 'kuliner').length, 0);
-
-  const stats = computeCommunityStats(communities[0], convs);
-  assert.equal(stats.totalSubGroups, 2);
-  assert.equal(stats.joinedSubGroups, 1);
-  assert.equal(stats.totalMembers, 1600);
 });

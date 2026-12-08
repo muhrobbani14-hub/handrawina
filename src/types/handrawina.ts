@@ -229,32 +229,3 @@ export interface StatusUpdate {
   encryptionState?: 'encrypted' | 'legacy' | 'unavailable';
 }
 
-export interface CommunitySubGroup {
-  id: string;
-  conversationId?: string;
-  name: string;
-  description: string;
-  participantCount: number;
-  senderKeyEpoch: number;
-  joined: boolean;
-}
-
-export interface CommunityAnnouncement {
-  id: string;
-  authorName: string;
-  text: string;
-  timestamp: string;
-}
-
-export interface Community {
-  id: string;
-  name: string;
-  initials: string;
-  category: string;
-  description: string;
-  memberCount: number;
-  adminName: string;
-  subGroups: CommunitySubGroup[];
-  announcements: CommunityAnnouncement[];
-}
-

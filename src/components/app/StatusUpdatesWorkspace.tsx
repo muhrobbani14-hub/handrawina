@@ -23,7 +23,7 @@ import {
   STATUS_THEMES,
   groupStatusesByViewed,
   validateStatusDraft,
-} from '../../utils/statusAndCommunities';
+} from '../../utils/statusUpdates';
 
 interface StatusUpdatesWorkspaceProps {
   account: AccountProfile;

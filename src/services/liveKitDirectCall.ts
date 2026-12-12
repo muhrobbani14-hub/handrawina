@@ -153,8 +153,6 @@ export async function connectLiveKitDirectCall(
         protectIpViaTurn: false,
         liveKitRoomName: '',
         e2eeKeyEnvelope: envelope,
-        videoUpgradeStatus: 'none',
-        videoUpgradeRequestedByUid: '',
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });

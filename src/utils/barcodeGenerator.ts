@@ -113,7 +113,7 @@ export function parseHandrawinaJoinInput(input: string): ParsedJoinToken {
   if (/^HND-INV-[A-Z0-9]{4,16}$/.test(upper)) {
     return { kind: 'invite', code: upper };
   }
-  if (/^HND-VID-[A-Z0-9]{4,16}$/.test(upper)) {
+  if (/^HND-VID-[A-Z0-9]{4,24}$/.test(upper)) {
     return { kind: 'call', code: upper };
   }
   return { kind: 'invalid', raw: trimmed };

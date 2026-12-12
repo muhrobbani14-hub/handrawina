@@ -186,6 +186,11 @@ export async function connectLiveKitDirectCall(
           })),
         },
       };
+      failureStage = 'check_call_room_id';
+      const existingRoomSnapshot = await getDoc(callRef);
+      if (existingRoomSnapshot.exists()) {
+        throw new Error('Kode ruang panggilan sudah digunakan. Mulai ulang panggilan untuk membuat kode baru.');
+      }
       failureStage = 'create_call_room';
       await setDoc(callRef, {
         roomCode: params.roomCode,

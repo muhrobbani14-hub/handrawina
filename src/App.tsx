@@ -426,7 +426,11 @@ export default function App() {
         setJoinModalOpen(true);
         return;
       }
-      const roomSuffix = Math.random().toString(16).slice(2, 8).toUpperCase();
+      const roomSuffix = Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
+        byte.toString(16).padStart(2, '0')
+      )
+        .join('')
+        .toUpperCase();
       const roomCode = `HND-VID-${roomSuffix}`;
       const targetConv = params.conversation;
       if (targetConv.kind !== 'direct') return;

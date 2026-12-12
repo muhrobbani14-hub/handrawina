@@ -739,7 +739,8 @@ service cloud.firestore {
           'roomCode', 'mode', 'status', 'conversationId', 'hostUid', 'hostName',
           'calleeUid', 'calleeName', 'participantIds', 'offerSdp', 'offerType',
           'answerSdp', 'answerType', 'protectIpViaTurn', 'createdAt', 'updatedAt',
-          'liveKitRoomName', 'e2eeKeyEnvelope'
+          'liveKitRoomName', 'e2eeKeyEnvelope', 'videoUpgradeStatus',
+          'videoUpgradeRequestedByUid'
         ])
         && isValidId(data.roomCode) && data.roomCode.size() >= 8 && data.roomCode.size() <= 32
         && data.mode in ['audio', 'video']
@@ -756,6 +757,8 @@ service cloud.firestore {
         && isOptStr(data.answerType, 16)
         && data.protectIpViaTurn is bool
         && (!data.keys().hasAny(['liveKitRoomName']) || isOptStr(data.liveKitRoomName, 128))
+        && (!data.keys().hasAny(['videoUpgradeStatus']) || data.videoUpgradeStatus in ['none', 'requested', 'accepted', 'declined'])
+        && (!data.keys().hasAny(['videoUpgradeRequestedByUid']) || isOptStr(data.videoUpgradeRequestedByUid, 128))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -2050,6 +2053,39 @@ service cloud.firestore {
             (existing().hostUid == request.auth.uid || existing().calleeUid == request.auth.uid || request.auth.uid in existing().participantIds)
             && incoming().status == 'ended'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          ||
+          // Action 4: Either participant requests an audio-to-video upgrade.
+          (
+            existing().status == 'connected'
+            && incoming().status == 'connected'
+            && existing().mode == 'audio'
+            && incoming().mode == 'audio'
+            && request.auth.uid in existing().participantIds
+            && (!existing().keys().hasAny(['videoUpgradeStatus']) || existing().videoUpgradeStatus in ['none', 'declined'])
+            && incoming().videoUpgradeStatus == 'requested'
+            && incoming().videoUpgradeRequestedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'videoUpgradeStatus', 'videoUpgradeRequestedByUid', 'updatedAt'
+            ])
+          )
+          ||
+          // Action 5: The other participant accepts or declines the request.
+          (
+            existing().status == 'connected'
+            && incoming().status == 'connected'
+            && existing().mode == 'audio'
+            && incoming().mode == 'audio'
+            && existing().keys().hasAll(['videoUpgradeStatus', 'videoUpgradeRequestedByUid'])
+            && existing().videoUpgradeStatus == 'requested'
+            && existing().videoUpgradeRequestedByUid in existing().participantIds
+            && request.auth.uid in existing().participantIds
+            && request.auth.uid != existing().videoUpgradeRequestedByUid
+            && incoming().videoUpgradeRequestedByUid == existing().videoUpgradeRequestedByUid
+            && incoming().videoUpgradeStatus in ['accepted', 'declined']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'videoUpgradeStatus', 'updatedAt'
+            ])
           )
         );
       allow delete: if false;

@@ -24,12 +24,20 @@ import type { AppSettings, CallRecord, Conversation } from '../../types/handrawi
 import type { SavedContactRecord } from '../../utils/phoneAuthAndContacts';
 import type { RemoteTrack } from 'livekit-client';
 import { formatDuration } from '../../utils/handrawinaState';
+import {
+  setNativeCallAudioRoute,
+  supportsNativeCallAudioRouting,
+  type CallAudioRoute,
+} from '../../services/callAudioRouting';
 import { LiveKitGroupCallPanel } from './LiveKitGroupCallPanel';
 
 export interface ActiveCallSession {
   roomCode: string;
   conversation: Conversation;
   mode: 'audio' | 'video';
+  videoEnabled?: boolean;
+  videoUpgradeStatus?: 'none' | 'requested' | 'accepted' | 'declined';
+  videoUpgradeRequestedByUid?: string;
   topology: CallRecord['topology'];
   participants: string[];
   peerUid?: string;
@@ -54,6 +62,8 @@ interface CallsWorkspaceProps {
   onCallSetupError: (message: string) => void;
   onEnableAudioPlayback: () => Promise<void>;
   onReplaceVideoTrack?: (track: MediaStreamTrack | null) => Promise<void> | void;
+  onRequestVideoUpgrade: (roomCode: string) => Promise<void>;
+  onRespondToVideoUpgrade: (roomCode: string, accepted: boolean) => Promise<void>;
   onOneToOneCallUpgradeComplete: () => Promise<void>;
   onGroupCallEnded: (call: Omit<CallRecord, 'id' | 'startedAt'>) => Promise<void>;
   contacts: SavedContactRecord[];
@@ -91,6 +101,8 @@ export function CallsWorkspace({
   onCallSetupError,
   onEnableAudioPlayback,
   onReplaceVideoTrack,
+  onRequestVideoUpgrade,
+  onRespondToVideoUpgrade,
   onOneToOneCallUpgradeComplete,
   onGroupCallEnded,
   contacts,
@@ -119,6 +131,9 @@ export function CallsWorkspace({
   );
   const [cameraOn, setCameraOn] = useState(true);
   const [cameraSwitching, setCameraSwitching] = useState(false);
+  const [videoUpgradeBusy, setVideoUpgradeBusy] = useState(false);
+  const [callAudioRoute, setCallAudioRoute] = useState<CallAudioRoute>('earpiece');
+  const [audioRouteBusy, setAudioRouteBusy] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [remoteAudioBlocked, setRemoteAudioBlocked] = useState(false);
@@ -130,6 +145,7 @@ export function CallsWorkspace({
     muted: boolean;
     readyState: MediaStreamTrackState;
   } | null>(null);
+  const nativeAudioRouteRoomRef = useRef<string | null>(null);
   const oneToOneCallContext = useMemo(
     () =>
       activeCall && callConnected && activeCall.peerUid
@@ -152,6 +168,8 @@ export function CallsWorkspace({
   const screenStreamRef = useRef<MediaStream | null>(null);
   const onLocalStreamReadyRef = useRef(onLocalStreamReady);
   onLocalStreamReadyRef.current = onLocalStreamReady;
+  const onReplaceVideoTrackRef = useRef(onReplaceVideoTrack);
+  onReplaceVideoTrackRef.current = onReplaceVideoTrack;
   const onCallSetupErrorRef = useRef(onCallSetupError);
   onCallSetupErrorRef.current = onCallSetupError;
   const remoteAudioStream = useMemo(() => {
@@ -161,6 +179,36 @@ export function CallsWorkspace({
     const tracks = remoteStream?.getVideoTracks() ?? [];
     return tracks.length > 0 ? new MediaStream(tracks) : null;
   }, [remoteStream]);
+  const activeCallUsesVideo = Boolean(activeCall && (activeCall.mode === 'video' || activeCall.videoEnabled));
+  const nativeAudioRoutingAvailable = supportsNativeCallAudioRouting();
+
+  useEffect(() => {
+    if (!activeCall) {
+      setCallAudioRoute('earpiece');
+      if (nativeAudioRouteRoomRef.current && nativeAudioRoutingAvailable) {
+        nativeAudioRouteRoomRef.current = null;
+        void setNativeCallAudioRoute('speaker').catch((error: unknown) => {
+          console.warn('Could not restore default audio route after call:', error);
+        });
+      }
+      return;
+    }
+    if (!callConnected || !nativeAudioRoutingAvailable) return;
+
+    const preferredRoute: CallAudioRoute = activeCallUsesVideo ? 'speaker' : 'earpiece';
+    void setNativeCallAudioRoute(preferredRoute)
+      .then(() => {
+        nativeAudioRouteRoomRef.current = activeCall.roomCode;
+        setCallAudioRoute(preferredRoute);
+      })
+      .catch((error: unknown) => {
+        setMediaNotice(
+          error instanceof Error
+            ? `Tidak dapat mengatur keluaran audio: ${error.message}`
+            : 'Tidak dapat mengatur keluaran audio.'
+        );
+      });
+  }, [activeCall?.roomCode, activeCallUsesVideo, callConnected, nativeAudioRoutingAvailable]);
 
   const playRemoteAudio = useCallback(async (unlockRoomAudio = false) => {
     const audioElement = remoteAudioRef.current;
@@ -208,6 +256,49 @@ export function CallsWorkspace({
     setHasLiveVideoTrack(false);
     setScreenSharing(false);
   };
+
+  const enableVideoForCurrentCall = useCallback(async () => {
+    if (!activeCall || activeCall.mode !== 'audio') return;
+    if (cameraStreamRef.current?.getVideoTracks().some((track) => track.readyState === 'live')) {
+      setCameraOn(true);
+      return;
+    }
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Kamera memerlukan browser yang mendukung WebRTC melalui koneksi HTTPS.');
+    }
+    const videoHeight = lowDataCalls ? 360 : Number.parseInt(defaultVideoQuality, 10);
+    const videoStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        width: { ideal: Math.round((videoHeight * 16) / 9) },
+        height: { ideal: videoHeight },
+        frameRate: { ideal: lowDataCalls ? 20 : 30, max: lowDataCalls ? 20 : 30 },
+        facingMode: 'user',
+      },
+    });
+    const videoTrack = videoStream.getVideoTracks()[0];
+    if (!videoTrack) {
+      videoStream.getTracks().forEach((track) => track.stop());
+      throw new Error('Kamera tidak mengirim track video.');
+    }
+    try {
+      if (!onReplaceVideoTrackRef.current) {
+        throw new Error('Koneksi video panggilan belum siap.');
+      }
+      await onReplaceVideoTrackRef.current(videoTrack);
+    } catch (error) {
+      videoStream.getTracks().forEach((track) => track.stop());
+      throw error;
+    }
+
+    const audioTracks = cameraStreamRef.current?.getAudioTracks() ?? [];
+    const combinedStream = new MediaStream([...audioTracks, videoTrack]);
+    cameraStreamRef.current = combinedStream;
+    if (localVideoRef.current) localVideoRef.current.srcObject = combinedStream;
+    setHasLiveVideoTrack(true);
+    setCameraOn(true);
+    setMediaNotice(null);
+  }, [activeCall?.mode, activeCall?.roomCode, defaultVideoQuality, lowDataCalls]);
 
   // Manage call timer and real WebRTC getUserMedia capture
   useEffect(() => {
@@ -295,6 +386,29 @@ export function CallsWorkspace({
       stopAllMediaStreams();
     };
   }, [activeCall?.roomCode, activeCall?.mode]);
+
+  const videoUpgradeAttemptedRoomRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!activeCall) {
+      videoUpgradeAttemptedRoomRef.current = null;
+      return;
+    }
+    if (
+      activeCall.mode !== 'audio' ||
+      activeCall.videoUpgradeStatus !== 'accepted' ||
+      videoUpgradeAttemptedRoomRef.current === activeCall.roomCode
+    ) {
+      return;
+    }
+    videoUpgradeAttemptedRoomRef.current = activeCall.roomCode;
+    void enableVideoForCurrentCall().catch((error: unknown) => {
+      setMediaNotice(
+        error instanceof Error
+          ? `Permintaan video diterima, tetapi kamera gagal dinyalakan: ${error.message}`
+          : 'Permintaan video diterima, tetapi kamera gagal dinyalakan.'
+      );
+    });
+  }, [activeCall?.mode, activeCall?.roomCode, activeCall?.videoUpgradeStatus, enableVideoForCurrentCall]);
 
   useEffect(() => {
     if (!activeCall || !callConnected) {
@@ -529,6 +643,75 @@ export function CallsWorkspace({
     }
   };
 
+  const handleRequestVideoUpgrade = async () => {
+    if (!activeCall || videoUpgradeBusy) return;
+    setVideoUpgradeBusy(true);
+    setMediaNotice(null);
+    try {
+      await onRequestVideoUpgrade(activeCall.roomCode);
+    } catch (error) {
+      setMediaNotice(
+        error instanceof Error
+          ? `Gagal meminta beralih ke video: ${error.message}`
+          : 'Gagal meminta beralih ke video.'
+      );
+    } finally {
+      setVideoUpgradeBusy(false);
+    }
+  };
+
+  const handleRespondToVideoUpgrade = async (accepted: boolean) => {
+    if (!activeCall || videoUpgradeBusy) return;
+    setVideoUpgradeBusy(true);
+    setMediaNotice(null);
+    try {
+      await onRespondToVideoUpgrade(activeCall.roomCode, accepted);
+    } catch (error) {
+      setMediaNotice(
+        error instanceof Error
+          ? `Gagal ${accepted ? 'menerima' : 'menolak'} permintaan video: ${error.message}`
+          : `Gagal ${accepted ? 'menerima' : 'menolak'} permintaan video.`
+      );
+    } finally {
+      setVideoUpgradeBusy(false);
+    }
+  };
+
+  const handleToggleCamera = async () => {
+    if (cameraStreamRef.current?.getVideoTracks().some((track) => track.readyState === 'live')) {
+      setCameraOn((current) => !current);
+      return;
+    }
+    try {
+      await enableVideoForCurrentCall();
+    } catch (error) {
+      setMediaNotice(
+        error instanceof Error
+          ? `Tidak dapat menyalakan kamera: ${error.message}`
+          : 'Tidak dapat menyalakan kamera.'
+      );
+    }
+  };
+
+  const handleToggleCallAudioRoute = async () => {
+    if (audioRouteBusy) return;
+    const nextRoute: CallAudioRoute = callAudioRoute === 'speaker' ? 'earpiece' : 'speaker';
+    setAudioRouteBusy(true);
+    setMediaNotice(null);
+    try {
+      await setNativeCallAudioRoute(nextRoute);
+      setCallAudioRoute(nextRoute);
+    } catch (error) {
+      setMediaNotice(
+        error instanceof Error
+          ? `Gagal mengganti keluaran audio: ${error.message}`
+          : 'Gagal mengganti keluaran audio.'
+      );
+    } finally {
+      setAudioRouteBusy(false);
+    }
+  };
+
   return (
     <div className="flex-1 min-h-0 overflow-y-auto bg-stone-950/95 backdrop-blur-xl px-4 sm:px-8 py-5 sm:py-8 text-stone-100 rounded-2xl">
       <div className="max-w-5xl mx-auto space-y-8">
@@ -615,7 +798,7 @@ export function CallsWorkspace({
                 <div className="text-xs font-mono text-stone-400 mt-0.5 tabular-nums">
                   {activeCall.direction === 'incoming' ? 'Panggilan Masuk' : 'Panggilan Keluar'} ·{' '}
                   {activeCall.topology} · {formatDuration(elapsedSec)} ·{' '}
-                  {activeCall.mode === 'video'
+                  {activeCallUsesVideo
                     ? 'Video'
                     : 'Audio'}
                   {webrtcStatus ? ` · WebRTC: ${webrtcStatus}` : ''}
@@ -720,7 +903,7 @@ export function CallsWorkspace({
                           ? 'Layar HD'
                           : isLocal && !cameraOn
                           ? 'Kamera Mati'
-                          : activeCall.mode === 'video'
+                          : activeCallUsesVideo
                           ? 'Video'
                           : 'Audio'}
                       </span>
@@ -757,11 +940,75 @@ export function CallsWorkspace({
                   {muted ? 'Suara Dibisukan' : 'Bisukan'}
                 </button>
 
-                {activeCall.mode === 'video' && (
+                {callConnected && (
+                  <button
+                    type="button"
+                    disabled={!nativeAudioRoutingAvailable || audioRouteBusy}
+                    onClick={() => void handleToggleCallAudioRoute()}
+                    title={
+                      nativeAudioRoutingAvailable
+                        ? undefined
+                        : 'Speakerphone tersedia saat Handrawina dibuka sebagai aplikasi Android/iPhone.'
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-55 ${
+                      callAudioRoute === 'speaker'
+                        ? 'bg-amber-400 border-amber-300 text-stone-950 font-semibold'
+                        : 'bg-stone-800 border-stone-700 text-stone-100 hover:bg-stone-700'
+                    }`}
+                  >
+                    <Volume2 className="w-4 h-4" aria-hidden="true" />
+                    {audioRouteBusy
+                      ? 'Mengatur audio...'
+                      : callAudioRoute === 'speaker'
+                        ? 'Loudspeaker aktif'
+                        : 'Aktifkan loudspeaker'}
+                  </button>
+                )}
+
+                {activeCall.mode === 'audio' && !activeCall.videoEnabled && callConnected && (
+                  activeCall.videoUpgradeStatus === 'requested' &&
+                  activeCall.videoUpgradeRequestedByUid !== firebaseUser?.uid ? (
+                    <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-300/35 bg-amber-950/50 px-3 py-2">
+                      <span className="text-xs text-amber-100">Kontak meminta beralih ke video.</span>
+                      <button
+                        type="button"
+                        disabled={videoUpgradeBusy}
+                        onClick={() => void handleRespondToVideoUpgrade(true)}
+                        className="rounded-md bg-amber-300 px-3 py-1.5 text-xs font-semibold text-stone-950 disabled:opacity-50"
+                      >
+                        {videoUpgradeBusy ? 'Memproses...' : 'Terima video'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={videoUpgradeBusy}
+                        onClick={() => void handleRespondToVideoUpgrade(false)}
+                        className="rounded-md border border-stone-600 px-3 py-1.5 text-xs text-stone-100 disabled:opacity-50"
+                      >
+                        Tolak
+                      </button>
+                    </div>
+                  ) : activeCall.videoUpgradeStatus === 'requested' ? (
+                    <span className="rounded-md border border-amber-300/20 px-3 py-2 text-xs text-amber-100">
+                      Menunggu jawaban untuk beralih ke video...
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={videoUpgradeBusy}
+                      onClick={() => void handleRequestVideoUpgrade()}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/40 bg-amber-300 px-3.5 py-2 text-xs font-semibold text-stone-950 disabled:cursor-wait disabled:opacity-50"
+                    >
+                      <Video className="h-4 w-4" aria-hidden="true" />
+                      {videoUpgradeBusy ? 'Meminta...' : 'Beralih ke video'}
+                    </button>
+                  )
+                )}
+
+                {activeCallUsesVideo && (
                   <>
                     <button
                       type="button"
-                      onClick={() => setCameraOn((c) => !c)}
+                      onClick={() => void handleToggleCamera()}
                       className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
                         !cameraOn
                           ? 'bg-stone-700 border-stone-600 text-stone-200'

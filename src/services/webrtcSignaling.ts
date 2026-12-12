@@ -33,6 +33,27 @@ export interface IncomingCallNotification {
   conversationId: string;
 }
 
+export async function requestDirectCallVideoUpgrade(
+  roomCode: string,
+  requesterUid: string
+): Promise<void> {
+  await updateDoc(doc(db, 'callRooms', roomCode), {
+    videoUpgradeStatus: 'requested',
+    videoUpgradeRequestedByUid: requesterUid,
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function respondToDirectCallVideoUpgrade(
+  roomCode: string,
+  accepted: boolean
+): Promise<void> {
+  await updateDoc(doc(db, 'callRooms', roomCode), {
+    videoUpgradeStatus: accepted ? 'accepted' : 'declined',
+    updatedAt: serverTimestamp(),
+  });
+}
+
 export interface WebRtcSignalingCallbacks {
   onRemoteStream: (stream: MediaStream) => void;
   onPeerConnected: (peerName: string) => void;

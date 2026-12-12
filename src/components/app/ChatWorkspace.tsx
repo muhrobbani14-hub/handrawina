@@ -599,6 +599,8 @@ export function ChatWorkspace({
   const retryAttachmentInputRef = useRef<HTMLInputElement | null>(null);
   const retryAttachmentMessageIdRef = useRef<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const messageFeedRef = useRef<HTMLDivElement | null>(null);
+  const pendingOpenAtLatestConversationRef = useRef<string | null>(null);
   const isNearMessageFeedBottomRef = useRef(true);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -1191,6 +1193,7 @@ export function ChatWorkspace({
   const activeMessages = (activeConv ? messagesByConv[activeConv.id] ?? [] : []).filter(
     (message) => !hiddenMessageIdSet.has(message.id)
   );
+  const messageThreadIsVisible = !isMobileViewport || mobileShowThread;
   const hasPendingAttachmentUploads = activeMessages.some(
     (message) => message.attachmentUploadState === 'uploading'
   );
@@ -1447,6 +1450,7 @@ export function ChatWorkspace({
     conversationId: activeConvId,
     lastMessageId: activeMessages.at(-1)?.id ?? null,
   });
+  const latestOpenedConversationRef = useRef<string | null>(null);
   const activeSearchMatches = useMemo(() => {
     const query = searchQuery.trim().toLocaleLowerCase();
     if (!query) return [];
@@ -1489,6 +1493,18 @@ export function ChatWorkspace({
   useEffect(() => {
     const previous = previousFeedSnapshotRef.current;
     const conversationChanged = previous.conversationId !== activeConvId;
+    if (!messageThreadIsVisible) {
+      latestOpenedConversationRef.current = null;
+      pendingOpenAtLatestConversationRef.current = null;
+      previousFeedSnapshotRef.current = {
+        conversationId: activeConvId,
+        lastMessageId: activeMessages.at(-1)?.id ?? null,
+      };
+      return;
+    }
+    const openingConversationAtLatest = Boolean(
+      activeConvId && latestOpenedConversationRef.current !== activeConvId
+    );
     const previousTailIndex = previous.lastMessageId
       ? activeMessages.findIndex((message) => message.id === previous.lastMessageId)
       : -1;
@@ -1499,6 +1515,26 @@ export function ChatWorkspace({
       conversationId: activeConvId,
       lastMessageId: activeMessages.at(-1)?.id ?? null,
     };
+
+    if (openingConversationAtLatest) {
+      if (activeMessages.length === 0 || !activeConv) return;
+      latestOpenedConversationRef.current = activeConv.id;
+      const latestWindowStart = Math.max(
+        0,
+        activeMessages.length - CHAT_MESSAGE_RENDER_WINDOW_SIZE
+      );
+      const latestWindowFirstMessage = activeMessages[latestWindowStart];
+      if (latestWindowFirstMessage) {
+        setMessageWindow({
+          conversationId: activeConv.id,
+          firstMessageId: latestWindowFirstMessage.id,
+        });
+      }
+      pendingOpenAtLatestConversationRef.current = activeConv.id;
+      isNearMessageFeedBottomRef.current = true;
+      setNewMessagesWhileReading(0);
+      return;
+    }
 
     const hasOwnMessage = addedMessages.some(
       (message) => message.senderId === 'self' || message.senderId === account.accountId
@@ -1545,7 +1581,25 @@ export function ChatWorkspace({
     activeMessages.at(-1)?.id,
     activeConv?.id,
     activeConvId,
+    isMobileViewport,
+    messageThreadIsVisible,
+    mobileShowThread,
     account.accountId,
+  ]);
+
+  useLayoutEffect(() => {
+    const conversationId = pendingOpenAtLatestConversationRef.current;
+    if (!conversationId || conversationId !== activeConvId || activeMessages.length === 0) return;
+    const feed = messageFeedRef.current;
+    if (!feed) return;
+    feed.scrollTop = feed.scrollHeight;
+    pendingOpenAtLatestConversationRef.current = null;
+  }, [
+    activeConvId,
+    activeMessages.length,
+    messageWindow,
+    visibleMessageStartIndex,
+    visibleMessageEndIndex,
   ]);
 
   useEffect(() => {
@@ -3449,6 +3503,7 @@ export function ChatWorkspace({
             {/* Message Feed */}
             <div className="relative flex-1 min-h-0">
               <div
+                ref={messageFeedRef}
                 onScroll={(event) => {
                   const feed = event.currentTarget;
                   const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 120;

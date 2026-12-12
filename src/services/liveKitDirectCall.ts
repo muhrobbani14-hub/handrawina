@@ -1,4 +1,4 @@
-import type { User } from 'firebase/auth';
+import { getIdTokenResult, type User } from 'firebase/auth';
 import {
   doc,
   getDoc,
@@ -81,7 +81,12 @@ function getErrorMessage(error: unknown): string | null {
   return error instanceof Error ? error.message : null;
 }
 
-async function validateOutgoingConversation(params: LiveKitDirectCallParams): Promise<void> {
+async function validateOutgoingConversation(params: LiveKitDirectCallParams): Promise<{
+  kind: string;
+  participantCount: number;
+  includesCaller: boolean;
+  includesPeer: boolean;
+}> {
   if (!params.conversationId || params.conversationId.includes('/')) {
     throw new Error('ID percakapan tidak valid untuk memulai panggilan.');
   }
@@ -102,6 +107,12 @@ async function validateOutgoingConversation(params: LiveKitDirectCallParams): Pr
   ) {
     throw new Error('Daftar peserta percakapan tidak cocok dengan kontak yang akan dipanggil.');
   }
+  return {
+    kind: conversation.kind,
+    participantCount: participantIds.length,
+    includesCaller: participantIds.includes(params.user.uid),
+    includesPeer: participantIds.includes(params.peerUid),
+  };
 }
 
 export async function connectLiveKitDirectCall(
@@ -117,13 +128,24 @@ export async function connectLiveKitDirectCall(
   let room: Room | null = null;
   let unsubscribe: Unsubscribe = () => {};
   let failureStage = 'validate_call';
+  let authDiagnostics: Record<string, unknown> | null = null;
+  let callRoomDiagnostics: Record<string, unknown> | null = null;
 
   try {
     failureStage = 'refresh_auth_claims';
     await refreshVerifiedCallIdentity(params.user);
+    const tokenClaims = (await getIdTokenResult(params.user)).claims;
+    const tokenEmail = typeof tokenClaims.email === 'string' ? tokenClaims.email : '';
+    authDiagnostics = {
+      uid: params.user.uid,
+      emailVerified: tokenClaims.email_verified === true,
+      phoneNumberClaimPresent:
+        typeof tokenClaims.phone_number === 'string' && tokenClaims.phone_number.length >= 8,
+      virtualPhoneEmailClaimMatches: /^[0-9]{8,15}@phone\.handrawina\.app$/.test(tokenEmail),
+    };
     if (params.direction === 'outgoing') {
       failureStage = 'validate_conversation_membership';
-      await validateOutgoingConversation(params);
+      const conversationMembership = await validateOutgoingConversation(params);
       failureStage = 'load_identity';
       const identity =
         params.identityKey ?? (await loadOrCreateUserIdentityKey(params.user.uid));
@@ -135,6 +157,35 @@ export async function connectLiveKitDirectCall(
         { uid: params.peerUid, publicKeyJwk: peerPublicKey },
       ]);
       mediaKey = key;
+      callRoomDiagnostics = {
+        roomCode: params.roomCode,
+        roomCodeMatchesRulesFormat: /^[a-zA-Z0-9_-]{8,32}$/.test(params.roomCode),
+        mode: params.mode,
+        conversationId: params.conversationId,
+        hostUidMatchesAuthenticatedUid: true,
+        hostNameLength: displayName.length,
+        participantCount: 2,
+        includesPeerUid: params.peerUid !== params.user.uid,
+        conversationMembership,
+        envelope: {
+          fieldNames: Object.keys(envelope),
+          encryptionVersion: envelope.encryptionVersion,
+          cipherAlgorithm: envelope.cipherAlgorithm,
+          cipherProtocol: envelope.cipherProtocol,
+          cipherIvBase64Length: envelope.cipherIvBase64.length,
+          ciphertextBase64Length: envelope.ciphertextBase64.length,
+          cipherAadLength: envelope.cipherAad.length,
+          keyEnvelopeCount: envelope.keyEnvelopes.length,
+          wrappedKeys: envelope.keyEnvelopes.map((item) => ({
+            recipientUidValid: /^[a-zA-Z0-9_-]{1,128}$/.test(item.recipientUid),
+            jwkFieldNames: Object.keys(item.ephemeralPublicKeyJwk),
+            xLength: item.ephemeralPublicKeyJwk.x?.length ?? 0,
+            yLength: item.ephemeralPublicKeyJwk.y?.length ?? 0,
+            ivBase64Length: item.ivBase64.length,
+            ciphertextBase64Length: item.ciphertextBase64.length,
+          })),
+        },
+      };
       failureStage = 'create_call_room';
       await setDoc(callRef, {
         roomCode: params.roomCode,
@@ -286,9 +337,15 @@ export async function connectLiveKitDirectCall(
     }
     return { room, unsubscribe };
   } catch (error) {
-    console.error(
-      `LiveKit direct call failed: stage=${failureStage}; code=${getErrorCode(error) ?? 'unknown'}; name=${getErrorName(error) ?? 'unknown'}; message=${getErrorMessage(error) ?? 'unknown'}`
-    );
+    console.error('LiveKit direct call failed', {
+      stage: failureStage,
+      code: getErrorCode(error) ?? 'unknown',
+      name: getErrorName(error) ?? 'unknown',
+      message: getErrorMessage(error) ?? 'unknown',
+      ...(failureStage === 'create_call_room'
+        ? { authDiagnostics, callRoomDiagnostics }
+        : {}),
+    });
     unsubscribe();
     let cleanupMessage = '';
     if (room) {
@@ -308,7 +365,7 @@ export async function connectLiveKitDirectCall(
     }
     if (failureStage === 'create_call_room' && getErrorCode(error) === 'permission-denied') {
       throw new Error(
-        'Panggilan ditolak oleh aturan keamanan. Pastikan kamu dan kontak tidak saling memblokir, lalu muat ulang aplikasi dan coba lagi.'
+        'Firestore menolak pembuatan ruang panggilan. Periksa detail diagnostik LiveKit di Console untuk melihat validasi akun dan data panggilan.'
       );
     }
     throw error;

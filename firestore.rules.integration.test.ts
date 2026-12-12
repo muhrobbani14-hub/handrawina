@@ -603,8 +603,33 @@ test('Firestore Rules allow the sender to upload and finalize an encrypted media
   await environment.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore();
     await setDoc(doc(db, 'conversations', conversationId), {
+      id: conversationId,
       kind: 'direct',
+      name: 'Voice peer',
+      handle: 'voice-peer',
+      initials: 'VP',
+      creatorUid: senderUid,
       participantIds: [senderUid, 'voice_peer_123'],
+      userAUid: senderUid,
+      userAName: 'Voice sender',
+      userAInitials: 'VS',
+      userAFingerprint: '0123456789abcdef',
+      userAPublicKeyX: '',
+      userAPublicKeyY: '',
+      userBUid: 'voice_peer_123',
+      userBName: 'Voice peer',
+      userBInitials: 'VP',
+      userBFingerprint: 'fedcba9876543210',
+      userBPublicKeyX: '',
+      userBPublicKeyY: '',
+      senderKeyEpoch: 1,
+      lastMessageText: '',
+      lastMessageSenderUid: '',
+      lastActiveText: '',
+      typingUid: '',
+      typingName: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
     });
   });
 
@@ -617,7 +642,8 @@ test('Firestore Rules allow the sender to upload and finalize an encrypted media
   await assertFails(getDoc(
     doc(outsiderDb, 'conversations', conversationId, 'messages', messageId)
   ));
-  await assertSucceeds(setDoc(messageRef, {
+  const initialAttachmentBatch = writeBatch(senderDb);
+  initialAttachmentBatch.set(messageRef, {
     id: messageId,
     conversationId,
     senderId: senderUid,
@@ -647,7 +673,14 @@ test('Firestore Rules allow the sender to upload and finalize an encrypted media
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
     status: 'sent',
-  }));
+  });
+  initialAttachmentBatch.update(doc(senderDb, 'conversations', conversationId), {
+    lastMessageText: 'Pesan terenkripsi',
+    lastMessageSenderUid: senderUid,
+    lastActiveText: '12:00',
+    updatedAt: serverTimestamp(),
+  });
+  await assertSucceeds(initialAttachmentBatch.commit());
   await assertSucceeds(setDoc(
     doc(senderDb, 'conversations', conversationId, 'messages', messageId, 'attachmentChunks', 'chunk_000'),
     { ciphertextBase64: 'Y2lwaGVydGV4dA==' }

@@ -965,7 +965,7 @@ export function CallsWorkspace({
                   </button>
                 )}
 
-                {activeCall.mode === 'audio' && !activeCall.videoEnabled && callConnected && (
+                {activeCall.mode === 'audio' && !activeCall.videoEnabled && (
                   activeCall.videoUpgradeStatus === 'requested' &&
                   activeCall.videoUpgradeRequestedByUid !== firebaseUser?.uid ? (
                     <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-300/35 bg-amber-950/50 px-3 py-2">
@@ -991,7 +991,7 @@ export function CallsWorkspace({
                     <span className="rounded-md border border-amber-300/20 px-3 py-2 text-xs text-amber-100">
                       Menunggu jawaban untuk beralih ke video...
                     </span>
-                  ) : (
+                  ) : callConnected ? (
                     <button
                       type="button"
                       disabled={videoUpgradeBusy}
@@ -1001,7 +1001,7 @@ export function CallsWorkspace({
                       <Video className="h-4 w-4" aria-hidden="true" />
                       {videoUpgradeBusy ? 'Meminta...' : 'Beralih ke video'}
                     </button>
-                  )
+                  ) : null
                 )}
 
                 {activeCallUsesVideo && (

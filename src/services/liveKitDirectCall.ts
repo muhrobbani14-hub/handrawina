@@ -8,7 +8,7 @@ import {
   updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { RoomEvent, Track, type RemoteTrack, type Room } from 'livekit-client';
+import { RoomEvent, Track, type RemoteParticipant, type RemoteTrack, type Room } from 'livekit-client';
 import { db, refreshVerifiedCallIdentity } from '../firebase';
 import {
   createLiveKitCallKeyEnvelope,
@@ -264,6 +264,17 @@ export async function connectLiveKitDirectCall(
     failureStage = 'create_e2ee_room';
     room = await createE2EELiveKitRoom(mediaKey);
     let remoteStream: MediaStream | null = null;
+    const reportedPeerIdentities = new Set<string>();
+    const reportPeerConnected = (participant: RemoteParticipant) => {
+      if (
+        participant.identity === room?.localParticipant.identity ||
+        reportedPeerIdentities.has(participant.identity)
+      ) {
+        return;
+      }
+      reportedPeerIdentities.add(participant.identity);
+      params.onPeerConnected(participant.name || 'Peserta', participant.identity);
+    };
     room.on(RoomEvent.TrackSubscribed, (track) => {
       if (track.kind === Track.Kind.Audio) {
         params.onRemoteAudioTrack(track);
@@ -290,7 +301,7 @@ export async function connectLiveKitDirectCall(
       params.onAudioPlaybackStatus(room?.canPlaybackAudio ?? false);
     });
     room.on(RoomEvent.ParticipantConnected, (participant) => {
-      params.onPeerConnected(participant.name || 'Peserta', participant.identity);
+      reportPeerConnected(participant);
     });
     room.on(RoomEvent.ParticipantEncryptionStatusChanged, (encrypted, participant) => {
       if (!encrypted && participant && participant.identity !== room?.localParticipant.identity) {
@@ -342,6 +353,9 @@ export async function connectLiveKitDirectCall(
 
     failureStage = 'connect_livekit_room';
     await room.connect(access.url, access.token);
+    for (const participant of room.remoteParticipants.values()) {
+      reportPeerConnected(participant);
+    }
     failureStage = 'enable_e2ee';
     await enableLiveKitE2EE(room);
     failureStage = 'publish_microphone';

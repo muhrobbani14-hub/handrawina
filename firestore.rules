@@ -2051,7 +2051,6 @@ service cloud.firestore {
             && incoming().status == 'ended'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
           )
-          ||
         );
       allow delete: if false;
 

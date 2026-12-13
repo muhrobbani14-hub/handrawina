@@ -280,8 +280,7 @@ service cloud.firestore {
           'code', 'mode', 'creatorUid', 'creatorName', 'creatorInitials',
           'creatorFingerprint', 'creatorPublicKeyX', 'creatorPublicKeyY',
           'roomCode', 'status', 'redeemedByUid', 'redeemedByName',
-          'conversationId', 'expiresAtMs', 'createdAt', 'updatedAt',
-          'keyTransferSaltBase64', 'keyTransferIvBase64', 'keyTransferCiphertextBase64'
+          'conversationId', 'expiresAtMs', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'code', 'mode', 'creatorUid', 'creatorName', 'creatorInitials',
@@ -306,6 +305,17 @@ service cloud.firestore {
         && (!('keyTransferSaltBase64' in data) || isOptStr(data.keyTransferSaltBase64, 64))
         && (!('keyTransferIvBase64' in data) || isOptStr(data.keyTransferIvBase64, 64))
         && (!('keyTransferCiphertextBase64' in data) || isOptStr(data.keyTransferCiphertextBase64, 8000))
+        && (
+          data.mode != 'pair'
+          || (
+            data.keys().hasAll([
+              'keyTransferSaltBase64', 'keyTransferIvBase64', 'keyTransferCiphertextBase64'
+            ])
+            && isNonEmptyStr(data.keyTransferSaltBase64, 64)
+            && isNonEmptyStr(data.keyTransferIvBase64, 64)
+            && isNonEmptyStr(data.keyTransferCiphertextBase64, 8000)
+          )
+        )
         && data.expiresAtMs is int && data.expiresAtMs > 0
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;

@@ -2054,6 +2054,61 @@ service cloud.firestore {
         );
       allow delete: if false;
 
+      // Keep audio-to-video negotiation outside the stable call-room document.
+      match /videoUpgrade/{stateId} {
+        function parentCallRoom() {
+          return get(/databases/$(database)/documents/callRooms/$(roomCode)).data;
+        }
+
+        function isCallParticipant() {
+          return exists(/databases/$(database)/documents/callRooms/$(roomCode))
+            && request.auth.uid in parentCallRoom().participantIds;
+        }
+
+        allow get: if isVerifiedUser()
+          && stateId == 'state'
+          && isCallParticipant();
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && stateId == 'state'
+          && isValidId(roomCode)
+          && isCallParticipant()
+          && parentCallRoom().status == 'connected'
+          && parentCallRoom().mode == 'audio'
+          && incoming().keys().hasOnly(['status', 'requesterUid', 'createdAt', 'updatedAt'])
+          && incoming().status == 'requested'
+          && incoming().requesterUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && stateId == 'state'
+          && isValidId(roomCode)
+          && isCallParticipant()
+          && parentCallRoom().status == 'connected'
+          && parentCallRoom().mode == 'audio'
+          && incoming().updatedAt == request.time
+          && (
+            (
+              existing().status == 'requested'
+              && request.auth.uid != existing().requesterUid
+              && incoming().status in ['accepted', 'declined']
+              && incoming().requesterUid == existing().requesterUid
+              && incoming().createdAt == existing().createdAt
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+            || (
+              existing().status == 'declined'
+              && incoming().status == 'requested'
+              && incoming().requesterUid == request.auth.uid
+              && incoming().createdAt == existing().createdAt
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'requesterUid', 'updatedAt'
+              ])
+            )
+          );
+        allow delete: if false;
+      }
+
       match /signals/{signalRole} {
         allow get: if isSignedIn()
           && isValidId(roomCode)

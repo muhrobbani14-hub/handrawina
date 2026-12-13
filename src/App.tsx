@@ -46,6 +46,8 @@ import {
 } from './services/handrawinaFirestore';
 import {
   endCallRoom,
+  requestDirectCallVideoUpgrade,
+  respondToDirectCallVideoUpgrade,
 } from './services/webrtcSignaling';
 import { parseHandrawinaJoinInput } from './utils/barcodeGenerator';
 import { DEFAULT_APP_SETTINGS } from './utils/settingsAndDialer';
@@ -456,6 +458,7 @@ export default function App() {
         roomCode,
         conversation: targetConv,
         mode: params.mode,
+        videoEnabled: params.mode === 'video',
         topology: 'SFU-SFrame-E2EE',
         participants: [effectiveSnapshot?.account.displayName ?? 'Anda', targetConv.name],
         peerUid,
@@ -549,6 +552,7 @@ export default function App() {
           roomCode: normalized,
           conversation: syntheticRoomConv,
           mode: modeOverride,
+          videoEnabled: modeOverride === 'video',
           topology: 'SFU-SFrame-E2EE',
           participants: [effectiveSnapshot?.account.displayName ?? 'Anda', hostName],
           ...(peerUid ? { peerUid } : {}),
@@ -626,7 +630,7 @@ export default function App() {
             .logCall({
               conversationId: endedCall.conversation.id,
               peerName: endedCall.conversation.name,
-              mode: endedCall.mode,
+              mode: endedCall.videoEnabled ? 'video' : endedCall.mode,
               topology: 'SFU-SFrame-E2EE',
               participants: endedCall.participants,
               durationSec,
@@ -666,6 +670,18 @@ export default function App() {
           },
           onRemoteStream: setRemoteStream,
           onRemoteAudioTrack: setRemoteAudioTrack,
+          onVideoUpgradeState: (status, requestedByUid) => {
+            setActiveCall((previous) =>
+              previous?.roomCode === call.roomCode
+                ? {
+                    ...previous,
+                    videoUpgradeStatus: status,
+                    videoUpgradeRequestedByUid: requestedByUid,
+                    videoEnabled: status === 'accepted' || previous.videoEnabled,
+                  }
+                : previous
+            );
+          },
           onAudioPlaybackStatus: (canPlay) =>
             setRemoteAudioPlaybackBlocked(!canPlay),
           onPeerConnected: (peerName, connectedPeerUid) => {
@@ -744,7 +760,7 @@ export default function App() {
                 void cloud.logCall({
                   conversationId: unansweredCall.conversation.id,
                   peerName: unansweredCall.conversation.name,
-                  mode: unansweredCall.mode,
+                  mode: unansweredCall.videoEnabled ? 'video' : unansweredCall.mode,
                   topology: unansweredCall.topology,
                   participants: unansweredCall.participants,
                   durationSec: 0,
@@ -865,7 +881,7 @@ export default function App() {
         await cloud.logCall({
           conversationId: endedCall.conversation.id,
           peerName: endedCall.conversation.name,
-          mode: endedCall.mode,
+          mode: endedCall.videoEnabled ? 'video' : endedCall.mode,
           topology: endedCall.topology,
           participants: endedCall.participants,
           durationSec: shouldLogCall ? Math.max(1, durationSec) : 0,
@@ -1475,6 +1491,14 @@ export default function App() {
             onLocalStreamReady={handleLocalStreamReady}
             onCallSetupError={handleCallFailure}
             onEnableAudioPlayback={handleEnableAudioPlayback}
+            onRequestVideoUpgrade={async (roomCode) => {
+              const requesterUid = cloud.firebaseUser?.uid;
+              if (!requesterUid) throw new Error('Masuk akun untuk meminta panggilan video.');
+              await requestDirectCallVideoUpgrade(roomCode, requesterUid);
+            }}
+            onRespondToVideoUpgrade={async (roomCode, accepted) => {
+              await respondToDirectCallVideoUpgrade(roomCode, accepted);
+            }}
             onReplaceVideoTrack={async (track) => {
               const { Track } = await import('livekit-client');
               const room = liveKitDirectRoomRef.current;

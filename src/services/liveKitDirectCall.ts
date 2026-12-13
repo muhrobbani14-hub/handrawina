@@ -36,6 +36,10 @@ export interface LiveKitDirectCallParams {
   identityKey: PersistentIdentityKey | null;
   localStream: MediaStream;
   onCallRoomReady: () => void;
+  onVideoUpgradeState?: (
+    status: 'none' | 'requested' | 'accepted' | 'declined',
+    requestedByUid: string
+  ) => void;
   onRemoteStream: (stream: MediaStream | null) => void;
   onRemoteAudioTrack: (track: RemoteTrack | null) => void;
   onAudioPlaybackStatus: (canPlay: boolean) => void;
@@ -296,7 +300,7 @@ export async function connectLiveKitDirectCall(
     room.on(RoomEvent.EncryptionError, (error) => {
       params.onE2eeFailure(`Enkripsi media gagal: ${error.message}`);
     });
-    unsubscribe = onSnapshot(
+    const unsubscribeCallRoom = onSnapshot(
       callRef,
       (snapshot) => {
         if (!snapshot.exists()) return;
@@ -311,6 +315,30 @@ export async function connectLiveKitDirectCall(
         params.onE2eeFailure(`Gagal memantau status panggilan: ${error.message}`);
       }
     );
+    const unsubscribeVideoUpgrade = onSnapshot(
+      doc(db, 'callRooms', params.roomCode, 'videoUpgrade', 'state'),
+      (snapshot) => {
+        if (!snapshot.exists()) {
+          params.onVideoUpgradeState?.('none', '');
+          return;
+        }
+        const state = snapshot.data();
+        const status = state.status;
+        params.onVideoUpgradeState?.(
+          status === 'requested' || status === 'accepted' || status === 'declined'
+            ? status
+            : 'none',
+          typeof state.requesterUid === 'string' ? state.requesterUid : ''
+        );
+      },
+      (error) => {
+        console.error('Could not listen to direct call video upgrade state:', error);
+      }
+    );
+    unsubscribe = () => {
+      unsubscribeCallRoom();
+      unsubscribeVideoUpgrade();
+    };
 
     failureStage = 'connect_livekit_room';
     await room.connect(access.url, access.token);

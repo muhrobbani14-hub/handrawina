@@ -36,10 +36,6 @@ export interface LiveKitDirectCallParams {
   identityKey: PersistentIdentityKey | null;
   localStream: MediaStream;
   onCallRoomReady: () => void;
-  onVideoUpgradeState?: (
-    status: 'none' | 'requested' | 'accepted' | 'declined',
-    requestedByUid: string
-  ) => void;
   onRemoteStream: (stream: MediaStream | null) => void;
   onRemoteAudioTrack: (track: RemoteTrack | null) => void;
   onAudioPlaybackStatus: (canPlay: boolean) => void;
@@ -304,19 +300,7 @@ export async function connectLiveKitDirectCall(
       callRef,
       (snapshot) => {
         if (!snapshot.exists()) return;
-        const callData = snapshot.data();
-        const upgradeStatus = callData.videoUpgradeStatus;
-        params.onVideoUpgradeState?.(
-          upgradeStatus === 'requested' ||
-            upgradeStatus === 'accepted' ||
-            upgradeStatus === 'declined'
-            ? upgradeStatus
-            : 'none',
-          typeof callData.videoUpgradeRequestedByUid === 'string'
-            ? callData.videoUpgradeRequestedByUid
-            : ''
-        );
-        if (callData.status === 'ended') {
+        if (snapshot.data().status === 'ended') {
           params.onCallEndedRemotely();
         }
       },

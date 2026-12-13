@@ -35,9 +35,6 @@ export interface ActiveCallSession {
   roomCode: string;
   conversation: Conversation;
   mode: 'audio' | 'video';
-  videoEnabled?: boolean;
-  videoUpgradeStatus?: 'none' | 'requested' | 'accepted' | 'declined';
-  videoUpgradeRequestedByUid?: string;
   topology: CallRecord['topology'];
   participants: string[];
   peerUid?: string;
@@ -62,8 +59,6 @@ interface CallsWorkspaceProps {
   onCallSetupError: (message: string) => void;
   onEnableAudioPlayback: () => Promise<void>;
   onReplaceVideoTrack?: (track: MediaStreamTrack | null) => Promise<void> | void;
-  onRequestVideoUpgrade: (roomCode: string) => Promise<void>;
-  onRespondToVideoUpgrade: (roomCode: string, accepted: boolean) => Promise<void>;
   onOneToOneCallUpgradeComplete: () => Promise<void>;
   onGroupCallEnded: (call: Omit<CallRecord, 'id' | 'startedAt'>) => Promise<void>;
   contacts: SavedContactRecord[];
@@ -101,8 +96,6 @@ export function CallsWorkspace({
   onCallSetupError,
   onEnableAudioPlayback,
   onReplaceVideoTrack,
-  onRequestVideoUpgrade,
-  onRespondToVideoUpgrade,
   onOneToOneCallUpgradeComplete,
   onGroupCallEnded,
   contacts,
@@ -131,7 +124,6 @@ export function CallsWorkspace({
   );
   const [cameraOn, setCameraOn] = useState(true);
   const [cameraSwitching, setCameraSwitching] = useState(false);
-  const [videoUpgradeBusy, setVideoUpgradeBusy] = useState(false);
   const [callAudioRoute, setCallAudioRoute] = useState<CallAudioRoute>('earpiece');
   const [audioRouteBusy, setAudioRouteBusy] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
@@ -179,7 +171,7 @@ export function CallsWorkspace({
     const tracks = remoteStream?.getVideoTracks() ?? [];
     return tracks.length > 0 ? new MediaStream(tracks) : null;
   }, [remoteStream]);
-  const activeCallUsesVideo = Boolean(activeCall && (activeCall.mode === 'video' || activeCall.videoEnabled));
+  const activeCallUsesVideo = activeCall?.mode === 'video';
   const nativeAudioRoutingAvailable = supportsNativeCallAudioRouting();
 
   useEffect(() => {
@@ -386,29 +378,6 @@ export function CallsWorkspace({
       stopAllMediaStreams();
     };
   }, [activeCall?.roomCode, activeCall?.mode]);
-
-  const videoUpgradeAttemptedRoomRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!activeCall) {
-      videoUpgradeAttemptedRoomRef.current = null;
-      return;
-    }
-    if (
-      activeCall.mode !== 'audio' ||
-      activeCall.videoUpgradeStatus !== 'accepted' ||
-      videoUpgradeAttemptedRoomRef.current === activeCall.roomCode
-    ) {
-      return;
-    }
-    videoUpgradeAttemptedRoomRef.current = activeCall.roomCode;
-    void enableVideoForCurrentCall().catch((error: unknown) => {
-      setMediaNotice(
-        error instanceof Error
-          ? `Permintaan video diterima, tetapi kamera gagal dinyalakan: ${error.message}`
-          : 'Permintaan video diterima, tetapi kamera gagal dinyalakan.'
-      );
-    });
-  }, [activeCall?.mode, activeCall?.roomCode, activeCall?.videoUpgradeStatus, enableVideoForCurrentCall]);
 
   useEffect(() => {
     if (!activeCall || !callConnected) {
@@ -640,40 +609,6 @@ export function CallsWorkspace({
       );
     } finally {
       setCameraSwitching(false);
-    }
-  };
-
-  const handleRequestVideoUpgrade = async () => {
-    if (!activeCall || videoUpgradeBusy) return;
-    setVideoUpgradeBusy(true);
-    setMediaNotice(null);
-    try {
-      await onRequestVideoUpgrade(activeCall.roomCode);
-    } catch (error) {
-      setMediaNotice(
-        error instanceof Error
-          ? `Gagal meminta beralih ke video: ${error.message}`
-          : 'Gagal meminta beralih ke video.'
-      );
-    } finally {
-      setVideoUpgradeBusy(false);
-    }
-  };
-
-  const handleRespondToVideoUpgrade = async (accepted: boolean) => {
-    if (!activeCall || videoUpgradeBusy) return;
-    setVideoUpgradeBusy(true);
-    setMediaNotice(null);
-    try {
-      await onRespondToVideoUpgrade(activeCall.roomCode, accepted);
-    } catch (error) {
-      setMediaNotice(
-        error instanceof Error
-          ? `Gagal ${accepted ? 'menerima' : 'menolak'} permintaan video: ${error.message}`
-          : `Gagal ${accepted ? 'menerima' : 'menolak'} permintaan video.`
-      );
-    } finally {
-      setVideoUpgradeBusy(false);
     }
   };
 
@@ -963,45 +898,6 @@ export function CallsWorkspace({
                         ? 'Loudspeaker aktif'
                         : 'Aktifkan loudspeaker'}
                   </button>
-                )}
-
-                {activeCall.mode === 'audio' && !activeCall.videoEnabled && callConnected && (
-                  activeCall.videoUpgradeStatus === 'requested' &&
-                  activeCall.videoUpgradeRequestedByUid !== firebaseUser?.uid ? (
-                    <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-300/35 bg-amber-950/50 px-3 py-2">
-                      <span className="text-xs text-amber-100">Kontak meminta beralih ke video.</span>
-                      <button
-                        type="button"
-                        disabled={videoUpgradeBusy}
-                        onClick={() => void handleRespondToVideoUpgrade(true)}
-                        className="rounded-md bg-amber-300 px-3 py-1.5 text-xs font-semibold text-stone-950 disabled:opacity-50"
-                      >
-                        {videoUpgradeBusy ? 'Memproses...' : 'Terima video'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={videoUpgradeBusy}
-                        onClick={() => void handleRespondToVideoUpgrade(false)}
-                        className="rounded-md border border-stone-600 px-3 py-1.5 text-xs text-stone-100 disabled:opacity-50"
-                      >
-                        Tolak
-                      </button>
-                    </div>
-                  ) : activeCall.videoUpgradeStatus === 'requested' ? (
-                    <span className="rounded-md border border-amber-300/20 px-3 py-2 text-xs text-amber-100">
-                      Menunggu jawaban untuk beralih ke video...
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={videoUpgradeBusy}
-                      onClick={() => void handleRequestVideoUpgrade()}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-amber-300/40 bg-amber-300 px-3.5 py-2 text-xs font-semibold text-stone-950 disabled:cursor-wait disabled:opacity-50"
-                    >
-                      <Video className="h-4 w-4" aria-hidden="true" />
-                      {videoUpgradeBusy ? 'Meminta...' : 'Beralih ke video'}
-                    </button>
-                  )
                 )}
 
                 {activeCallUsesVideo && (

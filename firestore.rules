@@ -497,6 +497,53 @@ service cloud.firestore {
         );
     }
 
+    function isDeleteForEveryoneUpdate(convId, messageId) {
+      let current = existing();
+      let next = incoming();
+      return isVerifiedUser()
+        && isValidId(convId)
+        && isValidId(messageId)
+        && current.id == messageId
+        && next.id == messageId
+        && current.conversationId == convId
+        && next.conversationId == convId
+        && current.senderId == request.auth.uid
+        && next.senderId == current.senderId
+        && current.encryptionVersion == 2
+        && current.cipherProtocol == 'ECDH-ES+A256GCM'
+        && (!('deletedForEveryone' in current) || current.deletedForEveryone == false)
+        && current.createdAt is timestamp
+        && current.createdAt > request.time - duration.value(2, 'd')
+        && current.keyEnvelopes is list
+        && current.keyEnvelopes.size() == current.participantIds.size()
+        && next.deletedForEveryone == true
+        && next.plaintext == ''
+        && next.cipherIvBase64 == ''
+        && next.ciphertextBase64 == ''
+        && next.cipherAad == ''
+        && next.keyEnvelopes is list
+        && next.keyEnvelopes.size() == 0
+        && next.mediaLabel == ''
+        && next.mediaSizeKb == 0
+        && next.voiceDurationSec == 0
+        && next.participantIds == current.participantIds
+        && next.kind == current.kind
+        && next.status == current.status
+        && next.senderName == current.senderName
+        && next.createdAt == current.createdAt
+        && next.updatedAt == request.time
+        && (
+          ('expiresAt' in current && next.expiresAt == current.expiresAt)
+          || (!('expiresAt' in current) && !('expiresAt' in next))
+        )
+        && request.auth.uid in current.participantIds
+        && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
+        && next.diff(current).affectedKeys().hasOnly([
+          'deletedForEveryone', 'plaintext', 'ciphertextBase64', 'cipherIvBase64',
+          'cipherAad', 'keyEnvelopes', 'mediaLabel', 'mediaSizeKb', 'voiceDurationSec', 'updatedAt'
+        ]);
+    }
+
     function messageReadByUids(data) {
       return 'readByUids' in data ? data.readByUids : [];
     }
@@ -1669,6 +1716,20 @@ service cloud.firestore {
         && request.auth.uid in incoming().participantIds
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
+      // Legacy conversations may lack newer optional schema fields. Keep pin
+      // updates narrow so they can safely change only their bounded pin list.
+      allow update: if isVerifiedUser()
+        && isValidId(convId)
+        && request.auth.uid in existing().participantIds
+        && existing().id == convId
+        && incoming().id == existing().id
+        && incoming().kind == existing().kind
+        && incoming().creatorUid == existing().creatorUid
+        && incoming().participantIds == existing().participantIds
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['pinnedMessageIds', 'updatedAt'])
+        && isValidConversationPinChange(convId, existing(), incoming());
       allow update: if isVerifiedUser()
         && isValidId(convId)
         && isValidConversation(incoming())
@@ -1822,6 +1883,10 @@ service cloud.firestore {
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
           && incoming().participantIds == get(/databases/$(database)/documents/conversations/$(convId)).data.participantIds
           && isDirectConversationPeerUnblocked(convId, incoming().participantIds);
+        // The delete-for-everyone transition clears ciphertext and key
+        // envelopes, so validate that exact transition independently of newer
+        // optional message schema fields used by the general update validator.
+        allow update: if isDeleteForEveryoneUpdate(convId, messageId);
         // Keep attachment finalization isolated from the full message update
         // validator so the regular edit, delete, and receipt paths stay out of
         // this narrow transition's evaluation budget.

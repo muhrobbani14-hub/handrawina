@@ -4,6 +4,7 @@ import {
   Room,
   RoomEvent,
 } from 'livekit-client';
+import { apiUrl } from './apiUrl';
 
 export type LiveKitCallType = 'direct' | 'group';
 
@@ -20,7 +21,7 @@ export async function requestLiveKitAccessToken(params: {
   callId: string;
   displayName: string;
 }): Promise<LiveKitAccessToken> {
-  const response = await fetch('/api/livekit/token', {
+  const response = await fetch(apiUrl('/api/livekit/token'), {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${await params.user.getIdToken()}`,

@@ -1,4 +1,5 @@
 import { auth } from '../firebase';
+import { apiUrl } from './apiUrl';
 
 interface WebPushSubscriptionData {
   endpoint: string;
@@ -71,7 +72,7 @@ async function postPushRequest(
 ): Promise<void> {
   const user = auth.currentUser;
   if (!user) throw new Error('Masuk terlebih dahulu untuk mengatur notifikasi.');
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${await user.getIdToken()}`,

@@ -1,3 +1,5 @@
+import { apiUrl } from './apiUrl';
+
 interface TurnCredentialsResponse {
   iceServers?: unknown;
   error?: unknown;
@@ -17,7 +19,7 @@ function isTurnIceServer(value: unknown): value is RTCIceServer {
 }
 
 export async function fetchTurnIceServers(idToken: string): Promise<RTCIceServer[]> {
-  const response = await fetch('/api/turn-credentials', {
+  const response = await fetch(apiUrl('/api/turn-credentials'), {
     headers: {
       Authorization: `Bearer ${idToken}`,
     },

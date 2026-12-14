@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { nativeAppCors } from './src/server/cors.ts';
 import { createAkuAiApi } from './src/server/akuAiApi.ts';
 import { createMeteredGroupCallApi } from './src/server/meteredGroupCallApi.ts';
 import { createLiveKitCallApi } from './src/server/liveKitCallApi.ts';
@@ -15,6 +16,7 @@ const PORT = Number(process.env.PORT ?? 3000);
 
 async function startServer() {
   const app = express();
+  app.use(nativeAppCors);
   app.use(express.json({ limit: '4mb' }));
   app.use(createAkuAiApi());
   app.use(createLiveKitCallApi());

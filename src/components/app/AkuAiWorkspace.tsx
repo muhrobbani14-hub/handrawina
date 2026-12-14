@@ -15,6 +15,7 @@ import {
   AKU_AI_QUICK_PROMPTS,
   type AkuAiMessage,
 } from '../../utils/akuAiHelpers';
+import { apiUrl } from '../../services/apiUrl';
 
 interface AkuAiWorkspaceProps {
   userName: string;
@@ -83,7 +84,7 @@ export function AkuAiWorkspace({
       setLastError(null);
 
       try {
-        const res = await fetch('/api/aku-ai/chat', {
+        const res = await fetch(apiUrl('/api/aku-ai/chat'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

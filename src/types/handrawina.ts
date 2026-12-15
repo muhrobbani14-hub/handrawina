@@ -104,6 +104,7 @@ export interface Conversation {
   initials: string;
   unreadCount: number;
   lastMessagePreview?: string;
+  lastMessageAtMs?: number;
   lastActiveText: string;
   online: boolean;
   participantCount: number;

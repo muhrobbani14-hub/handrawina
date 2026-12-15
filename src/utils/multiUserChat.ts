@@ -104,6 +104,7 @@ export interface FirestoreConversationRecord {
   senderKeyEpoch: number;
   lastMessageText: string;
   lastMessageSenderUid: string;
+  lastMessageAtMs?: number;
   lastActiveText: string;
   typingUid: string;
   typingName: string;
@@ -199,6 +200,7 @@ export function mapConversationDocToUi(
     initials: isDirect ? peer.peerInitials : doc.initials,
     unreadCount,
     lastMessagePreview: doc.lastMessageText ? 'Pesan terenkripsi' : '',
+    lastMessageAtMs: doc.lastMessageAtMs,
     lastActiveText: doc.lastActiveText || 'Aktif',
     // Conversation records do not carry a live presence signal. Do not display
     // every direct-chat peer as online until a reliable presence source exists.

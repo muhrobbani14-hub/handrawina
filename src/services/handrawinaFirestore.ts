@@ -1294,6 +1294,7 @@ export async function redeemFirestoreQrToken(params: {
       senderKeyEpoch: 1,
       lastMessageText: `Terhubung melalui pemindaian QR dengan ${redeemerName}`,
       lastMessageSenderUid: redeemerUid,
+      lastMessageAt: serverTimestamp(),
       lastActiveText: 'Baru saja',
       typingUid: '',
       typingName: '',
@@ -1379,6 +1380,7 @@ export async function createFirestoreGroupConversation(params: {
       senderKeyEpoch: 1,
       lastMessageText: `Grup dibuat oleh ${cleanCreator}`,
       lastMessageSenderUid: safeUid,
+      lastMessageAt: serverTimestamp(),
       lastActiveText: 'Baru saja',
       typingUid: '',
       typingName: '',
@@ -1832,6 +1834,7 @@ export async function sendFirestoreEncryptedMessage(params: {
       batch.update(conversationRef, {
         lastMessageText: 'Pesan terenkripsi',
         lastMessageSenderUid: senderUid,
+        lastMessageAt: serverTimestamp(),
         lastActiveText: timestampLabel,
         updatedAt: serverTimestamp(),
       });
@@ -2430,6 +2433,11 @@ export function subscribeUserConversations(
           senderKeyEpoch: Number(data.senderKeyEpoch ?? 1),
           lastMessageText: String(data.lastMessageText ?? ''),
           lastMessageSenderUid: String(data.lastMessageSenderUid ?? ''),
+          lastMessageAtMs: typeof data.lastMessageAt?.toMillis === 'function'
+            ? data.lastMessageAt.toMillis()
+            : updatedAt?.toMillis
+              ? updatedAt.toMillis()
+              : 0,
           lastActiveText: String(data.lastActiveText ?? 'Aktif'),
           typingUid: String(data.typingUid ?? ''),
           typingName: String(data.typingName ?? ''),
@@ -3025,6 +3033,8 @@ export type FirestoreConversationPreference = {
   markedUnread: boolean;
   starredMessageIds: string[];
   hiddenMessageIds: string[];
+  clearedAtMs?: number;
+  deletedAtMs?: number;
 };
 
 export function subscribeUserConversationPreferences(
@@ -3055,6 +3065,12 @@ export function subscribeUserConversationPreferences(
               hiddenMessageIds: Array.isArray(data.hiddenMessageIds)
                 ? Array.from(new Set(data.hiddenMessageIds.filter((id): id is string => typeof id === 'string'))).slice(0, 2000)
                 : [],
+              ...(Number.isSafeInteger(data.clearedAtMs) && data.clearedAtMs >= 0
+                ? { clearedAtMs: data.clearedAtMs as number }
+                : {}),
+              ...(Number.isSafeInteger(data.deletedAtMs) && data.deletedAtMs >= 0
+                ? { deletedAtMs: data.deletedAtMs as number }
+                : {}),
             },
           ];
         })
@@ -3082,8 +3098,14 @@ export async function setFirestoreConversationPreference(
       markedUnread: Boolean(preference.markedUnread),
       starredMessageIds: Array.from(new Set(preference.starredMessageIds.filter(Boolean))).slice(0, 500),
       hiddenMessageIds: Array.from(new Set(preference.hiddenMessageIds.filter(Boolean))).slice(0, 2000),
+      ...(Number.isSafeInteger(preference.clearedAtMs) && (preference.clearedAtMs ?? -1) >= 0
+        ? { clearedAtMs: preference.clearedAtMs }
+        : {}),
+      ...(Number.isSafeInteger(preference.deletedAtMs) && (preference.deletedAtMs ?? -1) >= 0
+        ? { deletedAtMs: preference.deletedAtMs }
+        : {}),
       updatedAt: serverTimestamp(),
-    });
+    }, { merge: true });
   } catch (error) {
     handleFirestoreError(
       error,
@@ -3910,6 +3932,7 @@ export async function saveContactAndStartDirectChat(params: {
       senderKeyEpoch: 1,
       lastMessageText: `Obrolan terenkripsi dimulai dengan ${cleanPeerName}`,
       lastMessageSenderUid: ownerUid,
+      lastMessageAt: serverTimestamp(),
       lastActiveText: 'Baru saja',
       typingUid: '',
       typingName: '',

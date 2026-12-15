@@ -768,9 +768,16 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     const unsavedMap: Record<string, UnsavedPeerInfo | null> = {};
 
     for (const rec of rawConversations) {
+      const preference = conversationPreferences[rec.id];
+      const deletedAtMs = preference?.deletedAtMs ?? 0;
+      const latestMessageAtMs = rec.lastMessageAtMs ?? 0;
+      if (deletedAtMs > 0 && latestMessageAtMs <= deletedAtMs) continue;
+
       const msgs = messagesByConv[rec.id] ?? [];
+      const clearedAtMs = preference?.clearedAtMs ?? 0;
       const unread = msgs.filter(
         (message) =>
+          (message.createdAtMs ?? 0) > clearedAtMs &&
           message.senderId !== firebaseUser.uid &&
           message.senderId !== 'system' &&
           (rec.kind === 'group'
@@ -796,7 +803,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     }
 
     return { conversations: convList, unsavedPeerByConv: unsavedMap };
-  }, [rawConversations, messagesByConv, firebaseUser, contactsByUid]);
+  }, [rawConversations, messagesByConv, firebaseUser, contactsByUid, conversationPreferences]);
 
   const typingByConv = useMemo(() => {
     const map: Record<string, string | null> = {};

@@ -14,6 +14,7 @@ import {
   Code2,
   Copy,
   Download,
+  Eraser,
   EyeOff,
   FileText,
   Forward,
@@ -549,6 +550,7 @@ export function ChatWorkspace({
   const autoPreviewConversationIdRef = useRef<string | null>(null);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [chatActionError, setChatActionError] = useState<string | null>(null);
+  const [conversationActionBusyId, setConversationActionBusyId] = useState<string | null>(null);
   const [changingMute, setChangingMute] = useState(false);
   const [changingBlock, setChangingBlock] = useState(false);
   const [inspectedMsgId, setInspectedMsgId] = useState<string | null>(null);
@@ -1039,6 +1041,62 @@ export function ChatWorkspace({
     }
   };
 
+  const handleClearConversation = async (conversationId: string) => {
+    if (!window.confirm(
+      'Bersihkan riwayat obrolan ini dari akunmu? Pesan lama akan disembunyikan di perangkat tertaut akunmu, tetapi tidak dihapus untuk peserta lain.'
+    )) return;
+    const conversation = conversationsWithFavorites.find((item) => item.id === conversationId);
+    if (!conversation || conversationActionBusyId) return;
+    const current = conversationPreferences[conversationId];
+    setConversationActionBusyId(conversationId);
+    setChatActionError(null);
+    try {
+      await onSetConversationPreference(conversationId, {
+        pinned: conversation.pinned,
+        archived: conversation.archived,
+        markedUnread: false,
+        starredMessageIds: [],
+        hiddenMessageIds: [],
+        clearedAtMs: Date.now(),
+        deletedAtMs: current?.deletedAtMs ?? 0,
+      });
+    } catch (error) {
+      setChatActionError(error instanceof Error ? error.message : 'Riwayat obrolan gagal dibersihkan.');
+    } finally {
+      setConversationActionBusyId(null);
+    }
+  };
+
+  const handleDeleteConversation = async (conversationId: string) => {
+    if (!window.confirm(
+      'Hapus obrolan ini dari daftar akunmu? Pesan tidak dihapus dari akun peserta lain. Obrolan akan muncul lagi jika ada pesan baru.'
+    )) return;
+    const conversation = conversationsWithFavorites.find((item) => item.id === conversationId);
+    if (!conversation || conversationActionBusyId) return;
+    const current = conversationPreferences[conversationId];
+    setConversationActionBusyId(conversationId);
+    setChatActionError(null);
+    try {
+      await onSetConversationPreference(conversationId, {
+        pinned: false,
+        archived: false,
+        markedUnread: false,
+        starredMessageIds: current?.starredMessageIds ?? [],
+        hiddenMessageIds: current?.hiddenMessageIds ?? [],
+        clearedAtMs: current?.clearedAtMs ?? 0,
+        deletedAtMs: Date.now(),
+      });
+      if (activeConvId === conversationId) {
+        setMobileShowThread(false);
+        onSelectConversation('');
+      }
+    } catch (error) {
+      setChatActionError(error instanceof Error ? error.message : 'Obrolan gagal dihapus dari daftar.');
+    } finally {
+      setConversationActionBusyId(null);
+    }
+  };
+
   const handleCopyMessage = async (message: ChatMessage) => {
     const textToCopy =
       message.plaintext.trim() || message.mediaLabel || message.mediaAttachment?.fileName || '';
@@ -1154,7 +1212,12 @@ export function ChatWorkspace({
             }).length > 0;
             if (matchesNameOrLabel) return true;
 
+            const preference = conversationPreferences[conversation.id];
+            const clearedAtMs = preference?.clearedAtMs ?? 0;
+            const hiddenIds = new Set(preference?.hiddenMessageIds ?? []);
             return (messagesByConv[conversation.id] ?? []).some((message) =>
+              (message.createdAtMs ?? 0) > clearedAtMs &&
+              !hiddenIds.has(message.id) &&
               `${message.plaintext} ${message.mediaLabel ?? ''}`
                 .toLocaleLowerCase()
                 .includes(query)
@@ -1165,7 +1228,7 @@ export function ChatWorkspace({
         (left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned))
       );
     },
-    [conversationsWithFavorites, searchQuery, filterKind, messagesByConv]
+    [conversationsWithFavorites, searchQuery, filterKind, messagesByConv, conversationPreferences]
   );
 
   const totalUnread = useMemo(() => getTotalUnreadCount(conversations), [conversations]);
@@ -1191,7 +1254,9 @@ export function ChatWorkspace({
     [activeConv?.id, conversationPreferences]
   );
   const activeMessages = (activeConv ? messagesByConv[activeConv.id] ?? [] : []).filter(
-    (message) => !hiddenMessageIdSet.has(message.id)
+    (message) =>
+      !hiddenMessageIdSet.has(message.id) &&
+      (message.createdAtMs ?? 0) > (activeConv ? conversationPreferences[activeConv.id]?.clearedAtMs ?? 0 : 0)
   );
   const messageThreadIsVisible = !isMobileViewport || mobileShowThread;
   const hasPendingAttachmentUploads = activeMessages.some(
@@ -2973,7 +3038,6 @@ export function ChatWorkspace({
             </button>
             {contextMenuConversation.kind === 'direct' && contextMenuPeerUid && (
               <>
-                <div className="my-1 border-t border-white/10" />
                 <button
                   type="button"
                   role="menuitem"
@@ -2986,6 +3050,25 @@ export function ChatWorkspace({
                 </button>
               </>
             )}
+            <div className="my-1 border-t border-white/10" />
+            <button
+              type="button"
+              role="menuitem"
+              disabled={conversationActionBusyId === contextMenuConversation.id}
+              onClick={() => { setConversationActionMenu(null); void handleClearConversation(contextMenuConversation.id); }}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10 focus:bg-white/10 focus:outline-none disabled:opacity-50"
+            >
+              <Eraser className="h-4 w-4 shrink-0" aria-hidden="true" /> Bersihkan chat
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={conversationActionBusyId === contextMenuConversation.id}
+              onClick={() => { setConversationActionMenu(null); void handleDeleteConversation(contextMenuConversation.id); }}
+              className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-red-200 hover:bg-red-950/50 focus:bg-red-950/50 focus:outline-none disabled:opacity-50"
+            >
+              <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" /> Hapus chat
+            </button>
           </div>,
           document.body
         )}
@@ -3316,6 +3399,13 @@ export function ChatWorkspace({
                     )}
                     <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); handleToggleArchive(activeConv.id); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">
                       <Archive className="h-4 w-4" aria-hidden="true" /> {activeConv.archived ? 'Keluarkan dari arsip' : 'Arsipkan obrolan'}
+                    </button>
+                    <div className="my-1 border-t border-white/10" />
+                    <button type="button" disabled={conversationActionBusyId === activeConv.id} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void handleClearConversation(activeConv.id); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10 disabled:opacity-50">
+                      <Eraser className="h-4 w-4" aria-hidden="true" /> Bersihkan chat
+                    </button>
+                    <button type="button" disabled={conversationActionBusyId === activeConv.id} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void handleDeleteConversation(activeConv.id); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-red-200 hover:bg-red-950/50 disabled:opacity-50">
+                      <Trash2 className="h-4 w-4" aria-hidden="true" /> Hapus chat
                     </button>
                     <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setShowSafetyModal(true); }} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/10">
                       <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Verifikasi keamanan

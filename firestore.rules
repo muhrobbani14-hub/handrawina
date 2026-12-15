@@ -345,9 +345,10 @@ service cloud.firestore {
           'userAPhone', 'userAFingerprint', 'userAPublicKeyX', 'userAPublicKeyY',
           'userBUid', 'userBName', 'userBInitials', 'userBPhone',
           'userBFingerprint', 'userBPublicKeyX', 'userBPublicKeyY', 'senderKeyEpoch',
-          'lastMessageText', 'lastMessageSenderUid', 'lastActiveText',
+          'lastMessageText', 'lastMessageSenderUid', 'lastMessageAt', 'lastActiveText',
           'typingUid', 'typingName', 'typingExpiresAtMs', 'pinnedMessageIds', 'createdAt', 'updatedAt'
         ])
+        && (!('lastMessageAt' in data) || data.lastMessageAt is timestamp)
         && isValidId(data.id)
         && data.kind in ['direct', 'group', 'business']
         && isNonEmptyStr(data.name, 80)
@@ -1274,7 +1275,8 @@ service cloud.firestore {
           && isValidId(conversationId)
           && request.auth.uid == userId
           && incoming().keys().hasOnly([
-            'ownerUid', 'conversationId', 'pinned', 'archived', 'markedUnread', 'starredMessageIds', 'hiddenMessageIds', 'updatedAt'
+            'ownerUid', 'conversationId', 'pinned', 'archived', 'markedUnread',
+            'starredMessageIds', 'hiddenMessageIds', 'clearedAtMs', 'deletedAtMs', 'updatedAt'
           ])
           && incoming().ownerUid == request.auth.uid
           && incoming().conversationId == conversationId
@@ -1283,6 +1285,8 @@ service cloud.firestore {
           && incoming().markedUnread is bool
           && (!('starredMessageIds' in incoming()) || isBoundedStringList(incoming().starredMessageIds, 0, 500))
           && (!('hiddenMessageIds' in incoming()) || isBoundedStringList(incoming().hiddenMessageIds, 0, 2000))
+          && (!('clearedAtMs' in incoming()) || (incoming().clearedAtMs is int && incoming().clearedAtMs >= 0))
+          && (!('deletedAtMs' in incoming()) || (incoming().deletedAtMs is int && incoming().deletedAtMs >= 0))
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId))
           && exists(/databases/$(database)/documents/conversations/$(conversationId))
@@ -1298,9 +1302,12 @@ service cloud.firestore {
           && incoming().markedUnread is bool
           && (!('starredMessageIds' in incoming()) || isBoundedStringList(incoming().starredMessageIds, 0, 500))
           && (!('hiddenMessageIds' in incoming()) || isBoundedStringList(incoming().hiddenMessageIds, 0, 2000))
+          && (!('clearedAtMs' in incoming()) || (incoming().clearedAtMs is int && incoming().clearedAtMs >= 0))
+          && (!('deletedAtMs' in incoming()) || (incoming().deletedAtMs is int && incoming().deletedAtMs >= 0))
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'pinned', 'archived', 'markedUnread', 'starredMessageIds', 'hiddenMessageIds', 'updatedAt'
+            'pinned', 'archived', 'markedUnread', 'starredMessageIds', 'hiddenMessageIds',
+            'clearedAtMs', 'deletedAtMs', 'updatedAt'
           ])
           && request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.participantIds;
         allow delete: if false;
@@ -1768,9 +1775,10 @@ service cloud.firestore {
           // Action 1: Update last message metadata
           (
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'lastMessageText', 'lastMessageSenderUid', 'lastActiveText', 'updatedAt'
+              'lastMessageText', 'lastMessageSenderUid', 'lastMessageAt', 'lastActiveText', 'updatedAt'
             ])
             && incoming().lastMessageText == 'Pesan terenkripsi'
+            && (!('lastMessageAt' in incoming()) || incoming().lastMessageAt == request.time)
           )
           ||
           // Action 2: Update typing indicator

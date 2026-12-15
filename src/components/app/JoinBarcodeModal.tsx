@@ -288,12 +288,14 @@ export function JoinBarcodeModal({
     return () => window.clearInterval(timer);
   }, [open, token]);
 
-  // Live camera QR scanner using native BarcodeDetector when available
+  // Live camera scanner: use the native detector where supported and jsQR as
+  // a browser-independent fallback (notably Safari on iOS).
   useEffect(() => {
     if (!open || !scannerOpen) return;
     let cancelled = false;
     let stream: MediaStream | null = null;
     let scanInterval: number | null = null;
+    let scanInProgress = false;
 
     async function startCameraScanner() {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -321,21 +323,33 @@ export function JoinBarcodeModal({
             };
           }
         ).BarcodeDetector;
+        const detector = BarcodeDetectorCtor
+          ? new BarcodeDetectorCtor({ formats: ['qr_code', 'code_128'] })
+          : null;
+        const jsQR = detector ? null : (await import('jsqr')).default;
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        if (!context) throw new Error('Pemindai kamera tidak dapat dimulai.');
 
-        if (!BarcodeDetectorCtor) {
-          setScannerStatus(
-            'Kamera aktif, namun browser ini belum mendukung pemindaian QR langsung di dalam tab. Pindai QR dengan aplikasi kamera bawaan ponsel Anda agar tautan Handrawina langsung terbuka.'
-          );
-          return;
-        }
-
-        setScannerStatus('Arahkan kamera ke QR Code Handrawina milik rekan Anda...');
-        const detector = new BarcodeDetectorCtor({ formats: ['qr_code', 'code_128'] });
+        setScannerStatus('Arahkan kamera ke QR Handrawina. Pemindaian berlangsung langsung di perangkat ini...');
         scanInterval = window.setInterval(async () => {
-          if (cancelled || !videoEl || videoEl.readyState < 2) return;
+          if (cancelled || scanInProgress || !videoEl || videoEl.readyState < 2) return;
+          scanInProgress = true;
           try {
-            const barcodes = await detector.detect(videoEl);
-            const firstRaw = barcodes[0]?.rawValue;
+            let firstRaw: string | undefined;
+            if (detector) {
+              const barcodes = await detector.detect(videoEl);
+              firstRaw = barcodes[0]?.rawValue;
+            } else if (jsQR && context && videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+              const scale = Math.min(1, 640 / videoEl.videoWidth);
+              canvas.width = Math.max(1, Math.round(videoEl.videoWidth * scale));
+              canvas.height = Math.max(1, Math.round(videoEl.videoHeight * scale));
+              context.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+              const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+              firstRaw = jsQR(pixels.data, pixels.width, pixels.height, {
+                inversionAttempts: 'dontInvert',
+              })?.data;
+            }
             if (firstRaw) {
               const parsed = parseHandrawinaJoinInput(firstRaw);
               if (parsed.kind !== 'invalid') {
@@ -354,8 +368,10 @@ export function JoinBarcodeModal({
             }
           } catch {
             // Keep scanning
+          } finally {
+            scanInProgress = false;
           }
-        }, 450);
+        }, 350);
       } catch {
         if (!cancelled) {
           setScannerStatus(

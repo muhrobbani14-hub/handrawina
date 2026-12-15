@@ -11,7 +11,15 @@ service cloud.firestore {
     // Global Primitives (Phase 3)
     // =========================================================
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && (
+          !('handrawinaDeviceId' in request.auth.token)
+          || (
+            request.auth.token.handrawinaDeviceId is string
+            && request.auth.token.handrawinaDeviceId.matches('^dev_[a-zA-Z0-9_-]{8,64}$')
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid)/devices/$(request.auth.token.handrawinaDeviceId))
+          )
+        );
     }
 
     // Verified Google user OR authenticated Phone+PIN account (virtual phone identity domain)
@@ -22,7 +30,7 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return request.auth != null && (
+      return isSignedIn() && (
         request.auth.token.email_verified == true
         || isPhoneAccount()
         || (request.auth.token.phone_number is string && request.auth.token.phone_number.size() >= 8)
@@ -1311,7 +1319,10 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(deviceId)
           && request.auth.uid == userId
+          && deviceId == 'dev_primary_web'
           && isValidPairedDevice(incoming())
+          && incoming().isPrimary == true
+          && incoming().deviceIndex == 0
           && incoming().deviceId == deviceId
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time

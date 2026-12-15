@@ -420,7 +420,7 @@ export default function App() {
     (params: OutgoingCallLaunchParams) => {
       if (!cloud.identityKeyLinked) {
         setCloudBannerNotice(
-          'Tautkan perangkat ini melalui QR Pairing dari perangkat lama sebelum melakukan panggilan E2EE.'
+          'Tautkan laptop ini melalui QR di halaman awal menggunakan HP utama sebelum melakukan panggilan E2EE.'
         );
         setJoinModalMode('pair');
         setJoinModalOpen(true);
@@ -518,7 +518,7 @@ export default function App() {
     ) => {
       if (!cloud.identityKeyLinked) {
         setCloudBannerNotice(
-          'Tautkan perangkat ini melalui QR Pairing dari perangkat lama sebelum bergabung ke panggilan E2EE.'
+          'Tautkan laptop ini melalui QR di halaman awal menggunakan HP utama sebelum bergabung ke panggilan E2EE.'
         );
         setJoinModalMode('pair');
         setJoinModalOpen(true);
@@ -798,7 +798,7 @@ export default function App() {
     if (!pendingQrCode || !isCloudMultiUser || cloud.cloudBootstrapping) return;
     const codeToRedeem = pendingQrCode;
     setPendingQrCode(null);
-    if (codeToRedeem.startsWith('HND-PAIR-')) {
+    if (codeToRedeem.startsWith('HND-PAIR-') || codeToRedeem.startsWith('HND-LINK-')) {
       setJoinModalMode('pair');
       setJoinModalCode(codeToRedeem);
       setJoinModalOpen(true);
@@ -1358,8 +1358,7 @@ export default function App() {
           className="relative z-30 bg-amber-950/95 border-b border-amber-300/35 px-4 sm:px-6 py-2 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-3"
         >
           <span>
-            Kunci E2EE perangkat ini berbeda dari identitas akun. Tautkan dari perangkat lama
-            sebelum memakai panggilan terenkripsi.
+            Kunci E2EE perangkat ini berbeda dari identitas akun. Kembali ke halaman awal dan tautkan perangkat ini dengan QR dari HP utama sebelum memakai panggilan terenkripsi.
           </span>
           <button
             type="button"
@@ -1587,14 +1586,6 @@ export default function App() {
             onOpenJoinBarcode={handleOpenJoinBarcode}
             onCreateIdentityBackup={cloud.createIdentityBackup}
             onRestoreIdentityBackup={cloud.restoreIdentityBackup}
-            onPairDevice={async (name, platform) => {
-              const token = await cloud.mintQrToken('pair');
-              const result = await cloud.redeemQrCode({
-                code: token.code,
-                memberName: `${name} (${platform})`,
-              });
-              if (!result.ok) throw new Error(result.message);
-            }}
             onRevokeDevice={cloud.revokeDevice}
           />
           </Suspense>
@@ -1740,7 +1731,7 @@ export default function App() {
             open
             initialMode={joinModalMode}
             initialCode={joinModalCode}
-            pairingRole={cloud.identityKeyLinked ? 'offer' : 'receive'}
+            pairingRole="receive"
             onMintToken={(mode) => cloud.mintQrToken(mode, activeCall?.roomCode ?? null)}
             onRedeemCode={cloud.redeemQrCode}
             onClose={() => {

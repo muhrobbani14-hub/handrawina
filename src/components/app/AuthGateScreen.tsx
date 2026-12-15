@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   ArrowRight,
   Eye,
@@ -13,6 +14,7 @@ import {
 import type { AppSettings } from '../../types/handrawina';
 import { COUNTRY_DIAL_OPTIONS } from '../../utils/phoneAuthAndContacts';
 import { CinematicBackdrop } from './CinematicBackdrop';
+import { DevicePairingLogin } from './DevicePairingLogin';
 
 interface AuthGateScreenProps {
   pendingQrCode: string | null;
@@ -45,6 +47,11 @@ export function AuthGateScreen({
   onPhoneSignIn,
   onPhoneRegister,
 }: AuthGateScreenProps) {
+  const isDesktopWeb = typeof window !== 'undefined' &&
+    !Capacitor.isNativePlatform() &&
+    window.matchMedia('(min-width: 1024px)').matches &&
+    !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) &&
+    navigator.maxTouchPoints <= 1;
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
   const [countryCode, setCountryCode] = useState('+62');
   const [phoneInput, setPhoneInput] = useState('');
@@ -156,7 +163,8 @@ export function AuthGateScreen({
 
         {/* Right Phone Login / Register Card (first on mobile so CTA is immediately visible) */}
         <section className="order-1 lg:order-2 lg:col-span-5 bg-stone-950/90 backdrop-blur-2xl border border-amber-200/20 rounded-2xl p-6 sm:p-7 flex flex-col justify-between shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
-          <div className="space-y-4">
+          <DevicePairingLogin />
+          <div className={`space-y-4 ${isDesktopWeb ? 'hidden' : ''}`}>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-3">
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#FDBA74] to-[#B47A38] text-stone-950 flex items-center justify-center shadow-lg">

@@ -91,6 +91,7 @@ import {
   type UserDirectoryPage,
   type ConversationMessagePageInfo,
 } from '../services/handrawinaFirestore';
+import { approveDevicePairing } from '../services/devicePairing';
 import {
   endCallRoom,
   subscribeIncomingCalls,
@@ -1139,6 +1140,17 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     }) => {
       if (!firebaseUser || !identityKey) {
         return { ok: false, message: 'Silakan masuk dengan nomor telepon terlebih dahulu.' };
+      }
+      if (params.code.toUpperCase().startsWith('HND-LINK-')) {
+        return {
+          ...(await approveDevicePairing({
+            code: params.code.toUpperCase(),
+            user: firebaseUser,
+            identityKey,
+            deviceLabel: params.memberName,
+          })),
+          mode: 'pair' as const,
+        };
       }
       const result = await redeemFirestoreQrToken({
         code: params.code,

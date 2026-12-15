@@ -101,7 +101,7 @@ export function isAuthorizedWebPushMessage(params: {
   );
 }
 
-function getAdminApp() {
+export function getFirebaseAdminApp() {
   const existingApp = getApps().find((app) => app.name === ADMIN_APP_NAME);
   if (existingApp) return existingApp;
 
@@ -140,8 +140,8 @@ function getAdminApp() {
   );
 }
 
-function getAdminFirestore() {
-  return getFirestore(getAdminApp(), firebaseConfig.firestoreDatabaseId);
+export function getFirebaseAdminFirestore() {
+  return getFirestore(getFirebaseAdminApp(), firebaseConfig.firestoreDatabaseId);
 }
 
 function getWebPushSubscriptionId(endpoint: string): string {
@@ -156,7 +156,7 @@ function getUserId(uid: string): string {
 }
 
 function getNotificationSubscriptionCollection(uid: string) {
-  return getAdminFirestore()
+  return getFirebaseAdminFirestore()
     .collection('users')
     .doc(getUserId(uid))
     .collection('notificationSubscriptions');
@@ -169,7 +169,7 @@ export async function registerWebPushSubscription(
   if (!isValidWebPushSubscription(subscription)) {
     throw new WebPushAuthorizationError('Langganan Web Push tidak valid.');
   }
-  const firestore = getAdminFirestore();
+  const firestore = getFirebaseAdminFirestore();
   const subscriptionId = getWebPushSubscriptionId(subscription.endpoint);
   const subscriptionRef = firestore.collection('_webPushSubscriptions').doc(subscriptionId);
   const userSubscriptionRef = getNotificationSubscriptionCollection(uid).doc(subscriptionId);
@@ -211,7 +211,7 @@ export async function unregisterWebPushSubscription(
   if (!isValidWebPushSubscription(subscription)) {
     throw new WebPushAuthorizationError('Langganan Web Push tidak valid.');
   }
-  const firestore = getAdminFirestore();
+  const firestore = getFirebaseAdminFirestore();
   const subscriptionId = getWebPushSubscriptionId(subscription.endpoint);
   const subscriptionRef = firestore.collection('_webPushSubscriptions').doc(subscriptionId);
   const userSubscriptionRef = getNotificationSubscriptionCollection(uid).doc(subscriptionId);
@@ -224,7 +224,7 @@ export async function unregisterWebPushSubscription(
 }
 
 export async function unregisterLegacyWebPushToken(uid: string, token: string): Promise<void> {
-  const firestore = getAdminFirestore();
+  const firestore = getFirebaseAdminFirestore();
   const tokenId = createHash('sha256').update(token).digest('hex');
   const tokenRef = firestore.collection('_webPushTokens').doc(tokenId);
   const userTokenRef = firestore
@@ -275,7 +275,7 @@ export async function sendWebPushForMessage(params: {
     throw new WebPushAuthorizationError('Identitas pesan tidak valid.');
   }
 
-  const app = getAdminApp();
+  const app = getFirebaseAdminApp();
   const firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
   const conversationRef = firestore.collection('conversations').doc(params.conversationId);
   const messageRef = conversationRef.collection('messages').doc(params.messageId);
@@ -405,7 +405,7 @@ export async function sendWebPushForCall(params: {
     throw new WebPushAuthorizationError('Identitas panggilan tidak valid.');
   }
 
-  const firestore = getAdminFirestore();
+  const firestore = getFirebaseAdminFirestore();
   const collectionName = params.callType === 'group' ? 'groupCallRooms' : 'callRooms';
   const callRef = firestore.collection(collectionName).doc(params.callRoomCode);
   const callSnapshot = await callRef.get();

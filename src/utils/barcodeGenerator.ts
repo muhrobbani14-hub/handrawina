@@ -85,7 +85,7 @@ export type ParsedJoinToken =
   | { kind: 'invalid'; raw: string };
 
 /**
- * Parses either a raw Handrawina code (HND-PAIR-..., HND-INV-..., HND-VID-...)
+ * Parses either a raw Handrawina code (HND-PAIR/HND-LINK-..., HND-INV-..., HND-VID-...)
  * or a scanned QR deep-link URL containing ?join= or ?call= query params.
  */
 export function parseHandrawinaJoinInput(input: string): ParsedJoinToken {
@@ -107,6 +107,9 @@ export function parseHandrawinaJoinInput(input: string): ParsedJoinToken {
   }
 
   const upper = candidate.toUpperCase();
+  if (/^HND-LINK-[A-F0-9]{24}$/.test(upper)) {
+    return { kind: 'pair', code: upper };
+  }
   if (/^HND-PAIR-[A-Z0-9]{4,16}$/.test(upper)) {
     return { kind: 'pair', code: upper };
   }

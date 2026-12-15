@@ -637,7 +637,7 @@ export async function bootstrapAuthenticatedUser(
         deviceId: primaryDeviceId,
         ownerUid: uid,
         deviceIndex: 0,
-        name: 'Browser Utama Handrawina',
+        name: 'Perangkat Utama Handrawina',
         platform: 'Web',
         isPrimary: true,
         online: true,
@@ -828,7 +828,7 @@ export async function searchUserDirectoryPage(
   }
 }
 
-interface IdentityKeyBundleBackup {
+export interface IdentityKeyBundleBackup {
   privateJwk?: JsonWebKey;
   publicJwk?: JsonWebKey;
   fingerprintHex?: string;
@@ -887,6 +887,13 @@ async function restoreIdentityKeyFromBundle(
     })
   );
   return identityKey;
+}
+
+export async function restoreIdentityKeyForDevicePairing(
+  uid: string,
+  bundle: IdentityKeyBundleBackup
+): Promise<PersistentIdentityKey> {
+  return restoreIdentityKeyFromBundle(uid, bundle);
 }
 
 async function restoreIdentityKeyFromTransfer(

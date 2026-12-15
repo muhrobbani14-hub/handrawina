@@ -345,7 +345,7 @@ export function JoinBarcodeModal({
                   setMode('pair');
                   setRedeemFeedback({
                     ok: true,
-                    text: 'QR perangkat terbaca. Masukkan kode rahasia transfer, lalu pulihkan kunci.',
+                    text: 'QR pairing laptop terbaca. Tekan Gabung untuk meninjau dan menyetujui perangkat.',
                   });
                 } else {
                   void handleRedeem(parsed.code);
@@ -498,8 +498,7 @@ export function JoinBarcodeModal({
 
           {mode === 'pair' && pairingRole === 'receive' && (
             <p className="rounded-md border border-amber-300/25 bg-amber-300/10 px-3 py-2 text-xs leading-relaxed text-amber-100">
-              Buka QR Pairing di perangkat lama yang masih tertaut. Pindai QR perangkat lama
-              menggunakan kamera perangkat ini, lalu masukkan kode transfer rahasia dari perangkat lama.
+              Pindai QR yang tampil di laptop baru. Pastikan nama perangkat yang diminta sesuai sebelum menyetujui pairing.
             </p>
           )}
 
@@ -534,7 +533,7 @@ export function JoinBarcodeModal({
                   mode === 'invite'
                     ? 'Minta pengguna lain memindai QR ini (atau buka tautannya) dari akun Handrawina mereka untuk terhubung.'
                     : mode === 'pair'
-                    ? 'Pindai di perangkat baru dengan akun yang sama, lalu masukkan kode transfer rahasia.'
+                    ? 'Alur pairing dimulai dari QR di laptop baru; pindai QR menggunakan HP ini.'
                     : 'Pindai untuk bergabung langsung ke panggilan Video Call WebRTC P2P terenkripsi.'
                 }
               />
@@ -632,10 +631,10 @@ export function JoinBarcodeModal({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              {mode === 'pair' && (
+              {mode === 'pair' && redeemInput.toUpperCase().includes('HND-PAIR-') && (
                 <div className="sm:col-span-3">
                   <label htmlFor="device-transfer-secret" className="block text-xs text-stone-300 mb-1">
-                    Kode transfer dari perangkat lama
+                    Kode transfer QR lama
                   </label>
                   <input
                     id="device-transfer-secret"

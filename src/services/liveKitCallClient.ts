@@ -5,6 +5,7 @@ import {
   RoomEvent,
 } from 'livekit-client';
 import { apiUrl } from './apiUrl';
+import type { LiveKitCallKeyEnvelope } from '../crypto/liveKitCallKey';
 
 export type LiveKitCallType = 'direct' | 'group';
 
@@ -13,6 +14,47 @@ export interface LiveKitAccessToken {
   roomName: string;
   token: string;
   displayName: string;
+}
+
+export async function requestDirectCallRoom(params: {
+  user: User;
+  roomCode: string;
+  conversationId: string;
+  peerUid: string;
+  hostName: string;
+  mode: 'audio' | 'video';
+  e2eeKeyEnvelope: LiveKitCallKeyEnvelope;
+}): Promise<void> {
+  const response = await fetch(apiUrl('/api/livekit/direct-call/rooms'), {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${await params.user.getIdToken()}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      roomCode: params.roomCode,
+      conversationId: params.conversationId,
+      peerUid: params.peerUid,
+      hostName: params.hostName,
+      mode: params.mode,
+      e2eeKeyEnvelope: params.e2eeKeyEnvelope,
+    }),
+  });
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error('Server panggilan mengirim respons yang tidak dapat dibaca.');
+  }
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Server panggilan mengirim respons yang tidak valid.');
+  }
+  const data = payload as Record<string, unknown>;
+  if (!response.ok) {
+    throw new Error(
+      typeof data.error === 'string' ? data.error : 'Server gagal membuat ruang panggilan.'
+    );
+  }
 }
 
 export async function requestLiveKitAccessToken(params: {

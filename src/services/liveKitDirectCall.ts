@@ -4,7 +4,6 @@ import {
   getDoc,
   onSnapshot,
   serverTimestamp,
-  setDoc,
   updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -21,6 +20,7 @@ import { loadOrCreateUserIdentityKey, type PersistentIdentityKey } from './handr
 import {
   createE2EELiveKitRoom,
   enableLiveKitE2EE,
+  requestDirectCallRoom,
   requestLiveKitAccessToken,
 } from './liveKitCallClient';
 
@@ -216,31 +216,15 @@ export async function connectLiveKitDirectCall(
           })),
         },
       };
-      failureStage = 'check_call_room_id';
-      const existingRoomSnapshot = await getDoc(callRef);
-      if (existingRoomSnapshot.exists()) {
-        throw new Error('Kode ruang panggilan sudah digunakan. Mulai ulang panggilan untuk membuat kode baru.');
-      }
       failureStage = 'create_call_room';
-      await setDoc(callRef, {
+      await requestDirectCallRoom({
+        user: params.user,
         roomCode: params.roomCode,
-        mode: params.mode,
-        status: 'ringing',
         conversationId: params.conversationId,
-        hostUid: params.user.uid,
+        peerUid: params.peerUid,
         hostName: displayName,
-        calleeUid: '',
-        calleeName: '',
-        participantIds: [params.user.uid, params.peerUid],
-        offerSdp: '',
-        offerType: '',
-        answerSdp: '',
-        answerType: '',
-        protectIpViaTurn: false,
-        liveKitRoomName: '',
+        mode: params.mode,
         e2eeKeyEnvelope: envelope,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
       params.onCallRoomReady();
     } else {

@@ -100,6 +100,7 @@ import {
 import {
   hasSavedWebPushSubscription,
   hasStoredWebPushSubscription,
+  getPushPermission,
   isWebPushClientConfigured,
   notifyWebPushRecipients,
   registerWebPushNotifications,
@@ -393,14 +394,14 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
       return;
     }
 
-    setWebPushPermission(
-      typeof window !== 'undefined' && 'Notification' in window
-        ? Notification.permission
-        : 'unsupported'
-    );
+    void getPushPermission().then((permission) => {
+      if (active) setWebPushPermission(permission);
+    });
     if (!hasSavedWebPushSubscription()) {
       setWebPushEnabled(false);
-      return;
+      return () => {
+        active = false;
+      };
     }
 
     void registerWebPushNotifications()
@@ -919,13 +920,9 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     try {
       await registerWebPushNotifications({ requestPermission: true });
       setWebPushEnabled(true);
-      setWebPushPermission(Notification.permission);
+      setWebPushPermission(await getPushPermission());
     } catch (error) {
-      setWebPushPermission(
-        typeof window !== 'undefined' && 'Notification' in window
-          ? Notification.permission
-          : 'unsupported'
-      );
+      setWebPushPermission(await getPushPermission());
       setWebPushError(
         error instanceof Error ? error.message : 'Notifikasi perangkat gagal diaktifkan.'
       );
@@ -938,11 +935,7 @@ export function useFirebaseHandrawina(activeConvId: string): FirebaseHandrawinaS
     try {
       await unregisterWebPushNotifications();
       setWebPushEnabled(false);
-      setWebPushPermission(
-        typeof window !== 'undefined' && 'Notification' in window
-          ? Notification.permission
-          : 'unsupported'
-      );
+      setWebPushPermission(await getPushPermission());
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Notifikasi perangkat gagal dinonaktifkan.';

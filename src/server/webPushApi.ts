@@ -3,6 +3,7 @@ import firebaseConfig from '../../firebase-applet-config.json' with { type: 'jso
 import { verifyFirebaseIdToken } from './firebaseIdToken.ts';
 import {
   normalizeWebPushSubscription,
+  registerNativePushToken,
   registerWebPushSubscription,
   sendWebPushForCall,
   sendWebPushForMessage,
@@ -20,6 +21,7 @@ interface VerifiedUser {
 interface WebPushApiDependencies {
   verifyIdToken?: (idToken: string) => Promise<VerifiedUser>;
   registerSubscription?: (uid: string, subscription: WebPushSubscription) => Promise<void>;
+  registerNativeToken?: (uid: string, token: string, platform: 'android') => Promise<void>;
   unregisterSubscription?: (uid: string, subscription: WebPushSubscription) => Promise<void>;
   unregisterLegacyToken?: (uid: string, token: string) => Promise<void>;
   notifyMessage?: (params: {
@@ -86,6 +88,10 @@ function isValidLegacyToken(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length >= 20 && value.length <= 4096;
 }
 
+function isValidNativePushToken(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() === value && value.length >= 20 && value.length <= 4096;
+}
+
 function isValidFirestoreId(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 }
@@ -99,6 +105,7 @@ export function createWebPushApi(
     ((idToken: string) => verifyFirebaseIdToken(idToken, firebaseConfig.apiKey));
   const registerSubscription =
     dependencies.registerSubscription ?? registerWebPushSubscription;
+  const registerNativeToken = dependencies.registerNativeToken ?? registerNativePushToken;
   const unregisterSubscription =
     dependencies.unregisterSubscription ?? unregisterWebPushSubscription;
   const unregisterLegacyToken =
@@ -115,6 +122,21 @@ export function createWebPushApi(
         throw new ApiError(400, 'Langganan Web Push tidak valid.');
       }
       await registerSubscription(user.uid, subscription);
+      res.status(201).json({ ok: true });
+    } catch (error) {
+      const response = getErrorResponse(error);
+      res.status(response.status).json({ error: response.message });
+    }
+  });
+
+  router.post('/api/push/register-native', async (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    try {
+      const user = await authenticateRequest(req, verifyIdToken);
+      if (!isValidNativePushToken(req.body?.token) || req.body?.platform !== 'android') {
+        throw new ApiError(400, 'Token notifikasi Android tidak valid.');
+      }
+      await registerNativeToken(user.uid, req.body.token, 'android');
       res.status(201).json({ ok: true });
     } catch (error) {
       const response = getErrorResponse(error);

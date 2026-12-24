@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   Bell,
   Ban,
@@ -724,20 +725,22 @@ export function SettingsWorkspace({
                       Notifikasi Pesan
                     </h2>
                     <p className="text-xs text-stone-300 mt-0.5">
-                      Push notification Web hanya menampilkan pemberitahuan generik. Isi pesan dan lampiran E2EE tidak dikirim ke layanan notifikasi.
+                      Push hanya menampilkan pemberitahuan generik. Isi pesan dan lampiran E2EE tidak dikirim ke layanan notifikasi.
                     </p>
                   </div>
                   <div className="rounded-md border border-amber-200/15 bg-stone-950/60 p-4 space-y-3">
                     <div className="flex items-center justify-between gap-4">
                       <div>
                         <div className="text-sm font-medium text-stone-100">
-                          Status izin browser
+                          {Capacitor.getPlatform() === 'android' ? 'Status izin perangkat' : 'Status izin browser'}
                         </div>
                         <div className="text-xs text-stone-400 mt-0.5">
                           {webPushPermission === 'granted'
                             ? 'Diizinkan'
                             : webPushPermission === 'denied'
-                              ? 'Ditolak di pengaturan browser'
+                              ? Capacitor.getPlatform() === 'android'
+                                ? 'Ditolak di pengaturan Android'
+                                : 'Ditolak di pengaturan browser'
                               : webPushPermission === 'unsupported'
                                 ? 'Tidak didukung'
                                 : 'Belum diminta'}
@@ -757,11 +760,15 @@ export function SettingsWorkspace({
                       </button>
                     </div>
                     <p className="text-xs text-stone-400">
-                      Perlu HTTPS (atau localhost), kunci VAPID publik, dan kredensial Firebase Admin di server.
+                      {Capacitor.getPlatform() === 'android'
+                        ? 'Notifikasi APK menggunakan Firebase Cloud Messaging dan izin notifikasi Android.'
+                        : 'Perlu HTTPS (atau localhost), kunci VAPID publik, dan kredensial Firebase Admin di server.'}
                     </p>
-                    <p className="text-xs text-stone-400">
-                      Untuk iPhone/iPad, pasang Handrawina ke Layar Utama dari Safari lalu buka dari ikonnya. Web Push memerlukan iOS/iPadOS 16.4 atau lebih baru.
-                    </p>
+                    {Capacitor.getPlatform() !== 'android' && (
+                      <p className="text-xs text-stone-400">
+                        Untuk iPhone/iPad, pasang Handrawina ke Layar Utama dari Safari lalu buka dari ikonnya. Web Push memerlukan iOS/iPadOS 16.4 atau lebih baru.
+                      </p>
+                    )}
                     {webPushError && (
                       <p role="alert" className="text-xs text-red-300">
                         {webPushError}

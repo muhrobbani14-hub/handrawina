@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { cert, getApps, initializeApp, type ServiceAccount } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
+import { getMessaging } from 'firebase-admin/messaging';
 import { sendNotification, setVapidDetails } from 'web-push';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 
@@ -240,6 +241,96 @@ export async function unregisterLegacyWebPushToken(uid: string, token: string): 
   });
 }
 
+export async function registerNativePushToken(
+  uid: string,
+  token: string,
+  platform: 'android'
+): Promise<void> {
+  if (typeof token !== 'string' || token.length < 20 || token.length > 4096 || token.trim() !== token) {
+    throw new WebPushAuthorizationError('Token notifikasi perangkat tidak valid.');
+  }
+  const firestore = getFirebaseAdminFirestore();
+  const tokenId = createHash('sha256').update(token).digest('hex');
+  const tokenRef = firestore.collection('_webPushTokens').doc(tokenId);
+  const userTokenRef = firestore
+    .collection('users')
+    .doc(getUserId(uid))
+    .collection('notificationTokens')
+    .doc(tokenId);
+  await firestore.runTransaction(async (transaction) => {
+    const existing = await transaction.get(tokenRef);
+    const previousOwnerUid = existing.data()?.ownerUid;
+    if (typeof previousOwnerUid === 'string' && previousOwnerUid !== uid && /^[a-zA-Z0-9_-]{1,128}$/.test(previousOwnerUid)) {
+      transaction.delete(
+        firestore.collection('users').doc(previousOwnerUid).collection('notificationTokens').doc(tokenId)
+      );
+    }
+    const registration = { token, platform, ownerUid: uid, updatedAt: FieldValue.serverTimestamp() };
+    transaction.set(tokenRef, registration);
+    transaction.set(userTokenRef, { token, platform, updatedAt: FieldValue.serverTimestamp() });
+  });
+}
+
+interface NativePushTarget {
+  uid: string;
+  token: string;
+  ref: FirebaseFirestore.DocumentReference;
+}
+
+async function getNativePushTargets(
+  firestore: FirebaseFirestore.Firestore,
+  uids: string[]
+): Promise<NativePushTarget[]> {
+  const snapshots = await Promise.all(
+    uids.map((uid) => firestore.collection('users').doc(uid).collection('notificationTokens').get())
+  );
+  const targets = snapshots.flatMap((snapshot, index) =>
+    snapshot.docs.flatMap((document) => {
+      const value = document.data();
+      return typeof value.token === 'string' && value.platform === 'android'
+        ? [{ uid: uids[index], token: value.token, ref: document.ref }]
+        : [];
+    })
+  );
+  return Array.from(new Map(targets.map((target) => [target.token, target])).values());
+}
+
+async function sendNativePush(
+  targets: NativePushTarget[],
+  notification: { title: string; body: string },
+  data: Record<string, string>,
+  ttlSeconds: number
+): Promise<void> {
+  if (targets.length === 0) return;
+  const firestore = getFirebaseAdminFirestore();
+  const messaging = getMessaging(getFirebaseAdminApp());
+  const invalidTokens: Promise<unknown>[] = [];
+  let firstFailure: Error | undefined;
+  for (let offset = 0; offset < targets.length; offset += 500) {
+    const batch = targets.slice(offset, offset + 500);
+    const result = await messaging.sendEachForMulticast({
+      tokens: batch.map((target) => target.token),
+      notification,
+      data,
+      android: { priority: 'high', ttl: ttlSeconds * 1000 },
+    });
+    result.responses.forEach((response, index) => {
+      const code = response.error?.code;
+      if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token') {
+        const target = batch[index];
+        invalidTokens.push(target.ref.delete());
+        invalidTokens.push(
+          firestore.collection('_webPushTokens').doc(createHash('sha256').update(target.token).digest('hex')).delete()
+        );
+      } else if (response.error && !firstFailure) {
+        firstFailure = response.error;
+      }
+    });
+  }
+  await Promise.all(invalidTokens);
+  if (firstFailure) throw firstFailure;
+}
+
 function getWebPushConfiguration(): void {
   const publicKey = process.env.WEB_PUSH_PUBLIC_KEY?.trim() ?? '';
   const privateKey = process.env.WEB_PUSH_PRIVATE_KEY?.trim() ?? '';
@@ -349,9 +440,10 @@ export async function sendWebPushForMessage(params: {
       subscriptionDocuments.map((entry) => [entry.subscription.endpoint, entry])
     ).values()
   );
-  if (uniqueSubscriptions.length === 0) return;
+  const nativeTargets = await getNativePushTargets(firestore, unmutedRecipientUids);
+  if (uniqueSubscriptions.length === 0 && nativeTargets.length === 0) return;
 
-  getWebPushConfiguration();
+  if (uniqueSubscriptions.length > 0) getWebPushConfiguration();
   const dispatchRef = messageRef.collection('pushDispatch').doc('sent');
   const claimed = await firestore.runTransaction(async (transaction) => {
     const dispatch = await transaction.get(dispatchRef);
@@ -364,9 +456,12 @@ export async function sendWebPushForMessage(params: {
   });
   if (!claimed) return;
 
-  const payload = JSON.stringify({
+  const notification = {
     title: 'Pesan baru',
     body: 'Kamu menerima pesan baru di Handrawina.',
+  };
+  const payload = JSON.stringify({
+    ...notification,
     conversationId: params.conversationId,
   });
   try {
@@ -390,6 +485,12 @@ export async function sendWebPushForMessage(params: {
       const failedPush = outcomes.find((outcome) => outcome !== null);
       if (failedPush) throw failedPush;
     }
+    await sendNativePush(
+      nativeTargets,
+      notification,
+      { type: 'message', conversationId: params.conversationId },
+      3600
+    );
   } catch (error) {
     await dispatchRef.delete();
     throw error;
@@ -476,9 +577,10 @@ export async function sendWebPushForCall(params: {
   const uniqueSubscriptions = Array.from(
     new Map(subscriptionDocuments.map((entry) => [entry.subscription.endpoint, entry])).values()
   );
-  if (uniqueSubscriptions.length === 0) return;
+  const nativeTargets = await getNativePushTargets(firestore, recipientUids);
+  if (uniqueSubscriptions.length === 0 && nativeTargets.length === 0) return;
 
-  getWebPushConfiguration();
+  if (uniqueSubscriptions.length > 0) getWebPushConfiguration();
   const dispatchRef = callRef.collection('pushDispatch').doc('sent');
   const claimed = await firestore.runTransaction(async (transaction) => {
     const dispatch = await transaction.get(dispatchRef);
@@ -498,6 +600,10 @@ export async function sendWebPushForCall(params: {
     callRoomCode: params.callRoomCode,
     callType: params.callType,
   });
+  const nativeNotification = {
+    title: 'Panggilan masuk · Handrawina',
+    body: params.callType === 'group' ? 'Kamu diundang ke panggilan grup.' : 'Kamu menerima panggilan langsung.',
+  };
   try {
     const outcomes = await Promise.all(
       uniqueSubscriptions.map(async (entry) => {
@@ -516,6 +622,12 @@ export async function sendWebPushForCall(params: {
     );
     const failedPush = outcomes.find((outcome) => outcome !== null);
     if (failedPush) throw failedPush;
+    await sendNativePush(
+      nativeTargets,
+      nativeNotification,
+      { type: 'incoming-call', callRoomCode: params.callRoomCode, callType: params.callType },
+      60
+    );
   } catch (error) {
     await dispatchRef.delete();
     throw error;

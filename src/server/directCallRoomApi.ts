@@ -2,7 +2,7 @@ import express from 'express';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue } from 'firebase-admin/firestore';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
-import { getFirebaseAdminApp, getFirebaseAdminFirestore } from './webPushAdmin';
+import { getFirebaseAdminApp, getFirebaseAdminFirestore } from './webPushAdmin.ts';
 
 interface VerifiedCaller {
   uid: string;

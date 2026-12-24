@@ -136,12 +136,39 @@ export async function connectLiveKitDirectCall(
     await refreshVerifiedCallIdentity(params.user);
     const tokenClaims = (await getIdTokenResult(params.user)).claims;
     const tokenEmail = typeof tokenClaims.email === 'string' ? tokenClaims.email : '';
+    const deviceIdClaim =
+      typeof tokenClaims.handrawinaDeviceId === 'string'
+        ? tokenClaims.handrawinaDeviceId
+        : '';
+    const deviceIdClaimValid = /^dev_[a-zA-Z0-9_-]{8,64}$/.test(deviceIdClaim);
+    let deviceIdDocumentStatus:
+      | 'not_present'
+      | 'invalid_claim'
+      | 'exists'
+      | 'missing'
+      | 'lookup_denied'
+      | 'lookup_error' = !deviceIdClaim ? 'not_present' : 'invalid_claim';
+    if (deviceIdClaimValid) {
+      try {
+        const deviceSnapshot = await getDoc(
+          doc(db, 'users', params.user.uid, 'devices', deviceIdClaim)
+        );
+        deviceIdDocumentStatus = deviceSnapshot.exists() ? 'exists' : 'missing';
+      } catch (deviceLookupError) {
+        const lookupCode = getErrorCode(deviceLookupError);
+        deviceIdDocumentStatus =
+          lookupCode === 'permission-denied' ? 'lookup_denied' : 'lookup_error';
+      }
+    }
     authDiagnostics = {
       uid: params.user.uid,
       emailVerified: tokenClaims.email_verified === true,
       phoneNumberClaimPresent:
         typeof tokenClaims.phone_number === 'string' && tokenClaims.phone_number.length >= 8,
       virtualPhoneEmailClaimMatches: /^[0-9]{8,15}@phone\.handrawina\.app$/.test(tokenEmail),
+      deviceIdClaimPresent: Boolean(deviceIdClaim),
+      deviceIdClaimValid,
+      deviceIdDocumentStatus,
     };
     if (params.direction === 'outgoing') {
       failureStage = 'validate_conversation_membership';

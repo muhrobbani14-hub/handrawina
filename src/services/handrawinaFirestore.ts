@@ -2376,6 +2376,7 @@ export function subscribeUserConversations(
   onChange: (records: FirestoreConversationRecord[]) => void
 ): Unsubscribe {
   const safeUid = sanitizeFirestoreId(uid, 'user');
+  const attemptedPreviewScrubs = new Set<string>();
   const q = query(
     collection(db, 'conversations'),
     where('participantIds', 'array-contains', safeUid)
@@ -2384,18 +2385,21 @@ export function subscribeUserConversations(
     q,
     (snapshot) => {
       const stalePreviewDocs = snapshot.docs.filter(
-        (d) => String(d.data().lastMessageText ?? '') !== 'Pesan terenkripsi'
+        (d) =>
+          String(d.data().lastMessageText ?? '') !== 'Pesan terenkripsi' &&
+          !attemptedPreviewScrubs.has(d.id)
       ).slice(0, 450);
       if (stalePreviewDocs.length > 0) {
         const batch = writeBatch(db);
         for (const conversationDoc of stalePreviewDocs) {
+          attemptedPreviewScrubs.add(conversationDoc.id);
           batch.update(conversationDoc.ref, {
             lastMessageText: 'Pesan terenkripsi',
             updatedAt: serverTimestamp(),
           });
         }
         void batch.commit().catch((error) => {
-          handleFirestoreError(error, OperationType.UPDATE, 'conversations/previews');
+          console.warn('Unable to clear legacy plaintext chat previews from Firestore.', error);
         });
       }
 

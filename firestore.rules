@@ -1734,6 +1734,14 @@ service cloud.firestore {
         && request.auth.uid in incoming().participantIds
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
+      // Allow participants to scrub old plaintext conversation previews even
+      // when a legacy conversation document does not match the current schema.
+      allow update: if isVerifiedUser()
+        && isValidId(convId)
+        && request.auth.uid in existing().participantIds
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'updatedAt'])
+        && incoming().lastMessageText == 'Pesan terenkripsi'
+        && incoming().updatedAt == request.time;
       // Legacy conversations may lack newer optional schema fields. Keep pin
       // updates narrow so they can safely change only their bounded pin list.
       allow update: if isVerifiedUser()

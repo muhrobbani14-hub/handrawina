@@ -178,6 +178,9 @@ export async function connectLiveKitDirectCall(
           keyEnvelopeCount: envelope.keyEnvelopes.length,
           wrappedKeys: envelope.keyEnvelopes.map((item) => ({
             recipientUidValid: /^[a-zA-Z0-9_-]{1,128}$/.test(item.recipientUid),
+            recipientIsCallerOrPeer: [params.user.uid, params.peerUid].includes(item.recipientUid),
+            jwkKty: item.ephemeralPublicKeyJwk.kty ?? null,
+            jwkCrv: item.ephemeralPublicKeyJwk.crv ?? null,
             jwkFieldNames: Object.keys(item.ephemeralPublicKeyJwk),
             xLength: item.ephemeralPublicKeyJwk.x?.length ?? 0,
             yLength: item.ephemeralPublicKeyJwk.y?.length ?? 0,

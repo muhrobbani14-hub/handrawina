@@ -1742,6 +1742,21 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'updatedAt'])
         && incoming().lastMessageText == 'Pesan terenkripsi'
         && incoming().updatedAt == request.time;
+      // Message sends update this summary atomically with the message. Keep the
+      // write valid for legacy conversations that do not satisfy the newest
+      // full conversation schema yet.
+      allow update: if isVerifiedUser()
+        && isValidId(convId)
+        && request.auth.uid in existing().participantIds
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'lastMessageText', 'lastMessageSenderUid', 'lastMessageAt', 'lastActiveText', 'updatedAt'
+        ])
+        && incoming().lastMessageText == 'Pesan terenkripsi'
+        && incoming().lastMessageSenderUid == request.auth.uid
+        && incoming().lastMessageAt == request.time
+        && incoming().lastActiveText is string
+        && incoming().lastActiveText.size() <= 40
+        && incoming().updatedAt == request.time;
       // Legacy conversations may lack newer optional schema fields. Keep pin
       // updates narrow so they can safely change only their bounded pin list.
       allow update: if isVerifiedUser()

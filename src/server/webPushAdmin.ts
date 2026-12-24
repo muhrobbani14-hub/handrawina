@@ -312,7 +312,14 @@ async function sendNativePush(
       tokens: batch.map((target) => target.token),
       notification,
       data,
-      android: { priority: 'high', ttl: ttlSeconds * 1000 },
+      android: {
+        priority: 'high',
+        ttl: ttlSeconds * 1000,
+        notification: {
+          channelId: data.type === 'incoming-call' ? 'handrawina-calls' : 'handrawina-messages',
+          sound: 'default',
+        },
+      },
     });
     result.responses.forEach((response, index) => {
       const code = response.error?.code;

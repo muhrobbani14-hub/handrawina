@@ -1,5 +1,10 @@
 {
   "appId": "com.handrawina.app",
   "appName": "Handrawina",
-  "webDir": "dist"
+  "webDir": "dist",
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["alert", "sound"]
+    }
+  }
 }

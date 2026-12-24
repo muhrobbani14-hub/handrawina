@@ -339,6 +339,23 @@ async function registerNativePushNotifications(options: {
     throw new Error('Izin notifikasi belum diberikan di pengaturan Android.');
   }
 
+  await Promise.all([
+    PushNotifications.createChannel({
+      id: 'handrawina-messages',
+      name: 'Pesan Handrawina',
+      description: 'Notifikasi pesan baru Handrawina.',
+      importance: 4,
+      vibration: true,
+    }),
+    PushNotifications.createChannel({
+      id: 'handrawina-calls',
+      name: 'Panggilan Handrawina',
+      description: 'Peringatan panggilan masuk Handrawina.',
+      importance: 5,
+      vibration: true,
+    }),
+  ]);
+
   const registrationToken = await new Promise<string>(async (resolve, reject) => {
     let settled = false;
     let registrationListener: Awaited<ReturnType<typeof PushNotifications.addListener>> | null = null;
